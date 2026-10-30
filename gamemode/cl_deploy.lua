@@ -131,6 +131,11 @@ function CON.Deploy.Build()
 		net.SendToServer()
 		if IsValid( LocalPlayer() ) and LocalPlayer():Alive() then
 			chat.AddText( Color( 140, 200, 255 ), "[Contention] ", color_white, "Loadout queued — applies on your next respawn." )
+			-- make the spawn part of the queue legible: while alive this
+			-- button cannot redeploy you, it primes your NEXT spawn
+			if self.selectedSpawnLabel then
+				chat.AddText( Color( 140, 200, 255 ), "[Contention] ", color_white, "Next deployment uses " .. self.selectedSpawnLabel .. "." )
+			end
 		else
 			frame:Remove()
 		end
@@ -171,8 +176,14 @@ CON.DeployListBuild = function( entries )
 			row:DockMargin( 0, 2, 0, 2 )
 			row:SetTall( 26 )
 			row:SetText( e.label )
-			row:SetTextColor( Color( 40, 40, 40 ) )
+			-- selection feedback survives the 2s auto-refresh rebuilds: the
+			-- chosen row stays green (matched by index, the same wire form
+			-- the server uses). Without this the highlight blinked off the
+			-- moment the refresh reprinted the list.
+			row:SetTextColor( ( e.idx == self.selectedIdx ) and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
 			row.DoClick = function()
+				self.selectedIdx = e.idx
+				self.selectedSpawnLabel = e.label
 				net.Start( "con_spawn_sel" )
 				net.WriteUInt( e.idx, 13 )
 				net.SendToServer()

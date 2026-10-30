@@ -709,8 +709,13 @@ end
 function GM:PlayerDeath( victim, inflictor, attacker )
 	victim.conDiedAt = CurTime()
 	victim.conReady = false
-	victim.conSpawnChosen = nil
 	victim:SetNWFloat( "con_diedat", CurTime() )
+	-- conSpawnChosen deliberately SURVIVES death: the natural flow is
+	-- "click Combine Base, click DEPLOY" and the F4 DEPLOY click only sets
+	-- conReady while dead - wiping the choice here sent the respawn to an
+	-- auto-picked point instead (live report: "Choose Base" listed but
+	-- deploying elsewhere). PlayerSpawn consumes-and-clears it; StartRound
+	-- and team switching are the only thing that resets it.
 
 	if CON.Round.state ~= 1 then return end
 	if not CON.IsCombatTeam( victim:Team() ) then return end
