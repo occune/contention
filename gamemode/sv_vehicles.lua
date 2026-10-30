@@ -167,6 +167,20 @@ end
 
 function CON.Vehicles.Explode( veh, reason )
 	local st = LIVE[ veh ]
+	if not st and not IsValid( veh ) then
+		hook.Run( "ContentionVehicleDestroyed", veh )
+		return
+	end
+
+	-- clear the registry FIRST: every later step is best-effort and must never
+	-- leave a live entry behind. (A live entry that survived the explode made
+	-- the out-of-world Think re-explode the same vehicle every tick - the
+	-- console spam wall.) st is captured above so the spawner cooldown still
+	-- arms, and the EntityRemoved death watch stays quiet: this IS a
+	-- vehicle-system kill.
+	LIVE[ veh ] = nil
+	TAU[ veh ] = nil
+
 	if IsValid( veh ) then
 		print( "[Contention] Vehicle " .. ( st and st.type or "?" ) .. " destroyed via " .. tostring( reason or "damage" ) )
 
@@ -180,14 +194,16 @@ function CON.Vehicles.Explode( veh, reason )
 			end
 		end
 
-		CON.Explosion( pos, 380, 130, veh, veh )
+		local pos = veh:WorldSpaceCenter()
+		-- pcall so a rogue error inside the effect call can never abort the
+		-- teardown halfway and leave the wreck behind (the removal is the part
+		-- that stops the repeat-kills)
+		pcall( CON.Explosion, pos, 380, 130, veh, veh )
 
 		if st and IsValid( st.spawner ) then
 			st.spawner:SetNWFloat( "con_cooldown", CurTime() + CON.GetConfig( "VehicleRespawnTime", 40 ) )
 		end
 
-		LIVE[ veh ] = nil
-		TAU[ veh ] = nil
 		veh:Remove()
 	end
 	hook.Run( "ContentionVehicleDestroyed", veh )

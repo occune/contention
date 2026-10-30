@@ -40,6 +40,28 @@ function ENT:Think()
 
 	local cooldown = self:GetNWFloat( "con_cooldown", 0 )
 	if not live and CurTime() >= cooldown then
+		-- ground guard: a saved marker with nothing solid below (placed from
+		-- the flycam over the map void) used to keep dumping its vehicle into
+		-- the void on every map load, one "fell out of the world" line after
+		-- another. Verify ground before spawning; refuse (quietly, after one
+		-- note) until the marker is moved or deleted.
+		local pos = self:GetPos()
+		local tr = util.TraceLine( {
+			start = pos + Vector( 0, 0, 16 ),
+			endpos = pos - Vector( 0, 0, 512 ),
+			mask = MASK_SOLID,
+		} )
+		if not tr.Hit then
+			if not self.warnedNoGround then
+				self.warnedNoGround = true
+				print( string.format(
+					"[Contention] Vehicle spawn point at (%.0f %.0f %.0f) has no ground below it; not spawning until it is moved or deleted.",
+					pos.x, pos.y, pos.z ) )
+			end
+			self:SetNWFloat( "con_cooldown", CurTime() + 10 ) -- keep re-checking
+			return
+		end
+
 		self.spawned = CON.Vehicles.SpawnVehicle( self:GetNWString( "con_vehtype", "jalopy" ), self )
 		if not IsValid( self.spawned ) then
 			self.spawned = nil
