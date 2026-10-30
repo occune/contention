@@ -139,6 +139,9 @@ Your body is fully despawned while editing — invisible, unsolid, out of play
 - **Spawn points**: Neutral (binds to the nearest capture point — flag becomes spawnable
   when owned) or Team-fixed (base spawn usable anywhere).
 - **Vehicle spawns**: jeep (Tau Cannon) / APC / helicopter, team or both.
+- **Zeus marker spheres** draw from a server-streamed list (index-addressed),
+  so capture/spawn markers stay visible, selectable and movable from the
+  flycam even when they sit outside your body's network range.
 - **File panel**: SAVE (data/contention/maps/<map>.json), LOAD, WIPE, re-letter.
 - **Bot spawner**: pick the team + count; SPAWN BOTS adds that many bots to
   that team (no split, nothing spawns at round start). DELETE ALL BOTS

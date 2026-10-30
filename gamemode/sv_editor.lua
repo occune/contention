@@ -91,6 +91,72 @@ function CON.Editor.CreateVehicle( pos, vehKey, teamId )
 	return e
 end
 
+-- Marker list ----------------------------------------------------------------
+-- SERVER-DRIVEN render data for the Zeus editor. Point-typed capture/spawn
+-- markers are NEVER networked while they sit outside the player body's PVS
+-- (the flycam places them all over the map while the body stays parked, so
+-- that is the normal case - same root cause as the F4 spawn list), so the
+-- client cannot enumerate them: spheres were invisible and crosshair
+-- selection found nothing. This list streams kind + edict index + position,
+-- and ops address markers by that index.
+function CON.Editor.SendMarkers( ply )
+	local out = {}
+	for _, e in ipairs( CON.Register.capture ) do
+		if IsValid( e ) then
+			table.insert( out, { kind = 1, idx = e:EntIndex(), pos = e:GetPos(), radius = e:GetNWFloat( "con_radius", 300 ) } )
+		end
+	end
+	for _, e in ipairs( CON.Register.spawn ) do
+		if IsValid( e ) then
+			table.insert( out, { kind = 2, idx = e:EntIndex(), pos = e:GetPos(), team = e:GetNWInt( "con_team", 0 ) } )
+		end
+	end
+	for _, e in ipairs( CON.Register.vehicle ) do
+		if IsValid( e ) then
+			table.insert( out, { kind = 3, idx = e:EntIndex(), pos = e:GetPos(), team = e:GetNWInt( "con_team", 0 ) } )
+		end
+	end
+
+	-- the wire form caps the list at 8 bits; an absurd marker count is
+	-- truncated (and loudly noted) rather than silently malformed
+	local count = #out
+	if count > 255 then
+		print( "[Contention] Marker list truncated to 255 (had " .. count .. ")." )
+		count = 255
+	end
+
+	net.Start( "con_markers" )
+	net.WriteUInt( count, 8 )
+	for i = 1, count do
+		local m = out[ i ]
+		net.WriteUInt( m.kind, 2 )
+		net.WriteUInt( m.idx, 13 )
+		net.WriteVector( m.pos )
+		if m.kind == 1 then
+			net.WriteFloat( m.radius )
+		else
+			net.WriteUInt( m.team, 3 )
+		end
+	end
+	net.Send( ply )
+end
+
+function CON.Editor.Broadcast()
+	for _, ply in ipairs( player.GetAll() ) do
+		CON.Editor.SendMarkers( ply )
+	end
+end
+
+-- Reconcile: re-stream the list while a session is open, so deletions and
+-- moves made elsewhere (or missed pushes) heal themselves.
+timer.Create( "contention_editor_markers", 3, 0, function()
+	for _, ply in ipairs( player.GetAll() ) do
+		if ply:GetNWBool( "con_editing", false ) then
+			CON.Editor.SendMarkers( ply )
+		end
+	end
+end )
+
 -- Placement along the editor's detached camera ray: the client streams the
 -- eye position and view direction with the op, we trace out and nudge the
 -- hit point off the surface. (Replaces the old trace from the player's own
@@ -231,10 +297,29 @@ net.Receive( "con_editor", function( len, ply )
 	if op == OP.SESSION then
 		if net.ReadBool() then
 			enterSession( ply )
+			CON.Editor.SendMarkers( ply ) -- fresh render list from the body-parked world
 		else
 			CON.EditorEndSession( ply )
 		end
 		return
+	end
+
+	-- marker ops carry the target's EDICT INDEX (see con_markers): point-
+	-- typed markers are un-networked outside the player's PVS, so the old
+	-- net.ReadEntity always resolved NULL there. Resolve here where full
+	-- world knowledge lives, and re-validate the class.
+	local function readMarker( wantCapture )
+		local idx = net.ReadUInt( 13 )
+		local e = ( idx ~= 0 ) and Entity( idx ) or nil
+		if not IsValid( e ) then return nil end
+		local cls = e:GetClass()
+		if cls ~= "contention_capture_point"
+			and cls ~= "contention_spawn_point"
+			and cls ~= "contention_vehicle_spawn" then
+			return nil
+		end
+		if wantCapture and cls ~= "contention_capture_point" then return nil end
+		return e
 	end
 
 	-- placement ops stream the editor camera's eye position + view direction;
@@ -274,6 +359,7 @@ net.Receive( "con_editor", function( len, ply )
 			if IsValid( e ) then
 				CON.Chat( ply, "Capture point placed." )
 				CON.BroadcastSpawnList()
+				CON.Editor.Broadcast()
 			else
 				CON.Chat( ply, "Capture point failed to create (see console)." )
 			end
@@ -286,6 +372,7 @@ net.Receive( "con_editor", function( len, ply )
 			if IsValid( e ) then
 				CON.Chat( ply, "Spawn point placed." )
 				CON.BroadcastSpawnList()
+				CON.Editor.Broadcast()
 			else
 				CON.Chat( ply, "Spawn point failed to create (see console)." )
 			end
@@ -300,19 +387,21 @@ net.Receive( "con_editor", function( len, ply )
 			if IsValid( e ) then
 				CON.Chat( ply, "Vehicle spawn placed (" .. veh .. ")." )
 				CON.BroadcastSpawnList()
+				CON.Editor.Broadcast()
 			else
 				CON.Chat( ply, "Vehicle spawn failed to create (see console)." )
 			end
 		end
 	elseif op == OP.DELETE then
-		local e = net.ReadEntity()
+		local e = readMarker()
 		if IsValid( e ) then
 			e:Remove()
 			CON.Chat( ply, "Removed." )
 			CON.BroadcastSpawnList()
+			CON.Editor.Broadcast()
 		end
 	elseif op == OP.MOVE then
-		local e = net.ReadEntity()
+		local e = readMarker()
 		local isVehicle = IsValid( e ) and e:GetClass() == "contention_vehicle_spawn"
 		local pos = okPlace( isVehicle )
 		if IsValid( e ) and pos then
@@ -321,18 +410,20 @@ net.Receive( "con_editor", function( len, ply )
 			if e.ReassignLink then e:ReassignLink() end
 			CON.Chat( ply, "Moved." )
 			CON.BroadcastSpawnList()
+			CON.Editor.Broadcast()
 		end
 	elseif op == OP.ADJ_RADIUS then
-		local e = net.ReadEntity()
+		local e = readMarker( true )
 		local sign = net.ReadBool()
 		if IsValid( e ) and e.SetNWFloat then
 			local r = e:GetNWFloat( "con_radius", 300 ) + ( sign and 50 or -50 )
 			r = math.Clamp( r, 120, 3000 )
 			e:SetNWFloat( "con_radius", r )
 			CON.Chat( ply, "Capture radius: " .. math.Round( r ) )
+			CON.Editor.Broadcast()
 		end
 	elseif op == OP.ADJ_TIME then
-		local e = net.ReadEntity()
+		local e = readMarker( true )
 		local dir = net.ReadBool()
 		if IsValid( e ) then
 			local t = 1 / math.max( e:GetNWFloat( "con_capturespeed", 1 / 14 ), 0.02 )
@@ -379,10 +470,12 @@ net.Receive( "con_editor", function( len, ply )
 		CON.Editor.LoadMapData()
 		CON.Chat( ply, "Attempted to load map data (see console for result)." )
 		CON.BroadcastSpawnList()
+		CON.Editor.Broadcast()
 	elseif op == OP.WIPE then
 		CON.Editor.Wipe()
 		CON.Chat( ply, "All placements cleared (unsaved)." )
 		CON.BroadcastSpawnList()
+		CON.Editor.Broadcast()
 	elseif op == OP.RENUMBER then
 		for _, cp in ipairs( CON.Register.capture ) do
 			if IsValid( cp ) then cp:SetNWString( "con_name", "" ) end

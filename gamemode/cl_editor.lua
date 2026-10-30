@@ -12,7 +12,11 @@ CON.EditorClient = {
 	selVehTeam = 0,
 	botCount = 8,
 	botTeam = 1,
-	selected = nil,
+	selIdx = nil,   -- crosshair-selected marker, from the server list
+	selKind = nil,  -- 1 capture, 2 spawn, 3 vehicle
+	selPos = nil,
+	selRadius = nil,
+	markers = {},   -- server-streamed editor marker list (see con_markers)
 	aimPos = nil,
 	cam = { pos = nil, yaw = 0, pitch = 0, prevAttack = false },
 }
@@ -40,7 +44,10 @@ local function closeEditor()
 	local ec = CON.EditorClient
 	ec.open = false
 	ec.uiMouse = false
-	ec.selected = nil
+	ec.selIdx = nil
+	ec.selKind = nil
+	ec.selPos = nil
+	ec.selRadius = nil
 	ec.aimPos = nil
 	if IsValid( ec.frame ) then ec.frame:Remove() end
 
@@ -98,29 +105,29 @@ local function performTool()
 		net.WriteVector( cam.pos )
 		net.WriteVector( fwd )
 	elseif ec.tool == "delete" then
-		if not IsValid( ec.selected ) then
+		if not ec.selIdx then
 			chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Nothing under the crosshair to delete." )
 			return
 		end
 		net.WriteUInt( 4, 8 )
-		net.WriteEntity( ec.selected )
+		net.WriteUInt( ec.selIdx, 13 )
 	elseif ec.tool == "move" then
-		if not IsValid( ec.selected ) then
+		if not ec.selIdx then
 			chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Nothing under the crosshair to move." )
 			return
 		end
 		net.WriteUInt( 5, 8 )
-		net.WriteEntity( ec.selected )
+		net.WriteUInt( ec.selIdx, 13 )
 		net.WriteVector( cam.pos )
 		net.WriteVector( fwd )
 	elseif ec.tool == "radiusPlus" or ec.tool == "radiusMinus" or ec.tool == "timePlus" or ec.tool == "timeMinus" then
-		if not IsValid( ec.selected ) or ec.selected:GetClass() ~= "contention_capture_point" then
-			chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Crosshair-select a capture point first (green marker)." )
+		if not ec.selIdx or ec.selKind ~= 1 then
+			chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Crosshair-select a capture point first (large sphere)." )
 			return
 		end
 		local op = ( ec.tool == "radiusPlus" and 6 ) or ( ec.tool == "radiusMinus" and 6 or ( ec.tool == "timePlus" and 7 or 7 ) )
 		net.WriteUInt( op, 8 )
-		net.WriteEntity( ec.selected )
+		net.WriteUInt( ec.selIdx, 13 )
 		net.WriteBool( ( ec.tool == "radiusPlus" or ec.tool == "timePlus" ) )
 	else
 		return
@@ -392,6 +399,11 @@ hook.Add( "ShouldDrawLocalPlayer", "con_editor_hidebody", function()
 end )
 
 -- Crosshair selection preview -------------------------------------------------
+-- Selection now comes from the server-streamed marker list (see the
+-- con_markers receiver): point-typed capture/spawn markers outside the
+-- body's PVS are never networked, so ents.FindByClass found nothing there -
+-- spheres were invisible and move/delete/radius tools silently refused
+-- while aiming at them.
 hook.Add( "Think", "con_editor_select", function()
 	local ec = CON.EditorClient
 	if not ec.open then return end
@@ -403,17 +415,16 @@ hook.Add( "Think", "con_editor_select", function()
 	} )
 
 	local best, bestDist = nil, 300
-	for _, cls in ipairs( { "contention_capture_point", "contention_spawn_point", "contention_vehicle_spawn" } ) do
-		for _, e in ipairs( ents.FindByClass( cls ) ) do
-			if IsValid( e ) then
-				local d = tr.HitPos:Distance( e:GetPos() )
-				if d < bestDist then
-					best, bestDist = e, d
-				end
-			end
+	for _, m in ipairs( ec.markers ) do
+		local d = tr.HitPos:Distance( m.pos )
+		if d < bestDist then
+			best, bestDist = m, d
 		end
 	end
-	ec.selected = best
+	ec.selIdx = best and best.idx or nil
+	ec.selKind = best and best.kind or nil
+	ec.selPos = best and best.pos or nil
+	ec.selRadius = best and best.radius or nil
 	ec.aimPos = tr.HitPos
 end )
 
@@ -426,15 +437,36 @@ hook.Add( "PostDrawTranslucentRenderables", "con_editor_render", function( bDept
 		render.DrawSphere( ec.aimPos + Vector( 0, 0, 2 ), 10, 12, 12, Color( 90, 150, 255, 130 ) )
 	end
 
-	local sel = ec.selected
-	if IsValid( sel ) then
+	if ec.selIdx and ec.selPos then
 		render.SetColorMaterial()
-		if sel:GetClass() == "contention_capture_point" then
-			render.DrawSphere( sel:GetPos(), sel:GetNWFloat( "con_radius", 300 ), 24, 16, Color( 120, 255, 120, 60 ) )
+		if ec.selKind == 1 then
+			render.DrawSphere( ec.selPos, ec.selRadius or 300, 24, 16, Color( 120, 255, 120, 60 ) )
 		else
-			render.DrawSphere( sel:GetPos(), 26, 14, 12, Color( 120, 255, 120, 160 ) )
+			render.DrawSphere( ec.selPos, 26, 14, 12, Color( 120, 255, 120, 160 ) )
 		end
 	end
+end )
+
+-- Server stream of editor markers: kind 1 capture (radius attached), 2 spawn,
+-- 3 vehicle (team attached). This is the ONLY data the editor needs to render
+-- and select - the marker entities themselves may not exist client-side at
+-- all when the flycam is far from the parked body.
+net.Receive( "con_markers", function()
+	local n = net.ReadUInt( 8 )
+	local markers = {}
+	for _ = 1, n do
+		local kind = net.ReadUInt( 2 )
+		local idx = net.ReadUInt( 13 )
+		local pos = net.ReadVector()
+		local team, radius = 0, 0
+		if kind == 1 then
+			radius = net.ReadFloat()
+		else
+			team = net.ReadUInt( 3 )
+		end
+		table.insert( markers, { kind = kind, idx = idx, pos = pos, team = team, radius = radius } )
+	end
+	CON.EditorClient.markers = markers
 end )
 
 -- Reticle + status line -------------------------------------------------------
