@@ -119,6 +119,17 @@ function CON.Deploy.Build()
 
 		table.sort( entries, function( a, b ) return tostring( a.label ) < tostring( b.label ) end )
 
+		-- without Contention placements available, offer the map's own
+		-- info_player_* spawn spots (deployment fallback)
+		if #entries == 0 then
+			for _, e in ipairs( CON.GetMapSpawns( myTeam ) ) do
+				if IsValid( e ) then
+					table.insert( entries, { ent = e, label = "Map Spawn" } )
+				end
+			end
+			table.sort( entries, function( a, b ) return tostring( a.label ) < tostring( b.label ) end )
+		end
+
 		local col = CON.Colors[ myTeam ] or CON.Colors.neutral
 		for _, e in ipairs( entries ) do
 			local row = list:Add( "DButton" )

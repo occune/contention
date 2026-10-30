@@ -43,6 +43,8 @@ Console:
 | Sniper     | Contention Sniper (zoom) + Respawn Beacon Kit       | temporary team spawn point |
 
 F4 opens the deploy menu (class + spawn). Changing class while alive applies on respawn.
+If no Contention spawn point is available for your team, deployment falls back to
+the map's own `info_player_*` spawn spots ("Map Spawn" entries in the menu).
 The `con_deploy` console command opens the same menu if you've rebound F4.
 
 ## Vehicles

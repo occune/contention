@@ -185,6 +185,9 @@ function CON.Bots.FindTarget( ply )
 			local veh = e:InVehicle() and e:GetVehicle() or nil
 			if IsValid( veh ) then tp = veh:GetPos() end
 			local d = eye:Distance( tp )
+			-- point-blank targets never need a line-of-sight check: keeps bots
+			-- exchanging fire when both teams collect on a capture point
+			if d < 350 then return e end
 			if d < bestD and canSee( ply, tp + Vector( 0, 0, 20 ) ) then
 				best, bestD = e, d
 			end

@@ -102,3 +102,35 @@ function CON.Scanner( classnames )
 	end
 	return out
 end
+
+-- Map default spawn points (engine info_player_* ents) ----------------------
+-- Deployment fallback when no Contention spawn point is available for a team:
+-- team-specific classes are preferred, shared classes after.
+CON.MapSpawnPriority = {
+	[ CON.TEAM_COMBINE ] = { "info_player_combine", "info_player_start", "info_player_deathmatch" },
+	[ CON.TEAM_RESISTANCE ] = { "info_player_rebel", "info_player_start", "info_player_deathmatch" },
+}
+CON.MapSpawnAny = { "info_player_deathmatch", "info_player_start", "info_player_rebel", "info_player_combine" }
+
+function CON.GetMapSpawns( teamId )
+	local order = CON.MapSpawnPriority[ teamId ] or CON.MapSpawnAny
+	local out = {}
+	for _, cls in ipairs( order ) do
+		for _, e in ipairs( ents.FindByClass( cls ) ) do
+			table.insert( out, e )
+		end
+	end
+	if #out == 0 then
+		for _, cls in ipairs( CON.MapSpawnAny ) do
+			for _, e in ipairs( ents.FindByClass( cls ) ) do
+				table.insert( out, e )
+			end
+		end
+	end
+	return out
+end
+
+function CON.IsMapSpawn( ent )
+	if not IsValid( ent ) then return false end
+	return string.find( ent:GetClass(), "^info_player_", 1, false ) ~= nil
+end

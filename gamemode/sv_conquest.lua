@@ -6,8 +6,99 @@ function CON.ResetFlags()
 		cp:SetNWInt( "con_owner", 0 )
 		cp:SetNWFloat( "con_progress", 0 )
 		cp:SetNWBool( "con_contested", false )
+		cp:SetNWInt( "con_capturing", 0 )
+		cp.progressTeam = 0
 	end
 end
+
+-- Capture loop ---------------------------------------------------------------
+-- One fixed server timer drives every capture point. Progress state stays on
+-- the entity (NW vars + progressTeam), just like the old per-entity Think.
+local function processCapture( cp )
+	if not IsValid( cp ) then return end
+
+	local radius = cp:GetNWFloat( "con_radius", 300 )
+	local pos = cp:GetPos()
+	local counts = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
+
+	for _, ply in ipairs( player.GetAll() ) do
+		if ply:Alive() and CON.IsCombatTeam( ply:Team() ) then
+			local ppos = ply:GetPos()
+			if ply:InVehicle() and IsValid( ply:GetVehicle() ) then
+				ppos = ply:GetVehicle():GetPos()
+			end
+			-- flat distance ignores height differences inside the zone
+			local d = Vector( ppos.x - pos.x, ppos.y - pos.y, 0 ):Length()
+			if d <= radius then
+				counts[ ply:Team() ] = counts[ ply:Team() ] + 1
+			end
+		end
+	end
+
+	local a = counts[ CON.TEAM_COMBINE ]
+	local b = counts[ CON.TEAM_RESISTANCE ]
+	local owner = cp:GetNWInt( "con_owner", 0 )
+	local progress = cp:GetNWFloat( "con_progress", 0 )
+
+	if a > 0 and b > 0 then
+		-- contested: nobody gains or loses
+		cp:SetNWBool( "con_contested", true )
+		return
+	end
+	cp:SetNWBool( "con_contested", false )
+
+	local present = a > 0 and CON.TEAM_COMBINE or ( b > 0 and CON.TEAM_RESISTANCE or nil )
+
+	if present then
+		local speed = cp:GetNWFloat( "con_capturespeed", 1 / 14 )
+		local count = math.min( ( a > 0 ) and a or b, CON.GetConfig( "CaptureMaxCappers", 3 ) )
+		local rate = speed * ( 1 + ( count - 1 ) * 0.5 )
+
+		if owner == present then
+			-- already ours: any leftover enemy progress is fought back
+			if progress > 0 then
+				progress = CON.Clamp01( progress - rate * 0.2 )
+				cp:SetNWFloat( "con_progress", progress )
+			end
+			return
+		end
+
+		if cp.progressTeam ~= present then
+			cp.progressTeam = present
+			progress = 0
+		end
+
+		progress = CON.Clamp01( progress + rate * 0.2 )
+		cp:SetNWFloat( "con_progress", progress )
+		cp:SetNWInt( "con_capturing", present )
+
+		if progress >= 1 then
+			cp:SetNWInt( "con_owner", present )
+			progress = 0
+			cp:SetNWFloat( "con_progress", 0 )
+			CON.ChatAll( CON.TeamName( present ) .. " captured " .. cp:GetNWString( "con_name", "a point" ) .. "!" )
+			local fx = EffectData()
+			fx:SetOrigin( pos + Vector( 0, 0, 40 ) )
+			util.Effect( "Explosion", fx )
+		end
+	else
+		if progress > 0 then
+			local decayscale = cp:GetNWFloat( "con_decayscale", 1/28 )
+			progress = math.max( 0, progress - decayscale * 0.2 )
+			cp:SetNWFloat( "con_progress", progress )
+			if progress == 0 then
+				cp.progressTeam = 0
+				cp:SetNWInt( "con_capturing", 0 )
+			end
+		end
+	end
+end
+
+timer.Create( "contention_capture", 0.2, 0, function()
+	for _, cp in ipairs( CON.GetCapturePoints() ) do
+		processCapture( cp )
+	end
+end )
 
 -- Air support ---------------------------------------------------------------
 CON.AirSupport = { active = {} }

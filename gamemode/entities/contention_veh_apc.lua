@@ -19,10 +19,13 @@ local RIDE_HEIGHT = 46
 local MAX_SPEED = 240
 
 function ENT:Initialize()
-	if not util.IsValidModel( ENT.Model ) then
+	local model = self.Model or "models/combine_apc.mdl"
+	-- self.Model (not the global ENT) : the loader nils ENT after registration,
+	-- so methods can only reach class fields through the instance itself.
+	if not util.IsValidModel( model ) then
 		self:SetModel( "models/hunter/plates/plate2x3.mdl" )
 	else
-		self:SetModel( ENT.Model )
+		self:SetModel( model )
 	end
 
 	self:SetHealth( 200 ) -- cosmetic; real HP lives in CON.Vehicles.Live

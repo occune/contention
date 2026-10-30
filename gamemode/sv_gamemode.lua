@@ -218,6 +218,13 @@ function CON.GetSpawnablesForPlayer( ply )
 			table.insert( out, { ent = b, label = "Squad Beacon", kind = "beacon" } )
 		end
 	end
+
+	-- no Contention placements for this team: expose the map's own spawn spots
+	if #out == 0 then
+		for _, e in ipairs( CON.GetMapSpawns( teamId ) ) do
+			table.insert( out, { ent = e, label = "Map Spawn", kind = "map" } )
+		end
+	end
 	return out
 end
 
@@ -239,6 +246,8 @@ function CON.ChooseSpawnPos( ply )
 			ok = chosen:GetNWInt( "con_owner", 0 ) == teamId
 		elseif chosen:GetClass() == "contention_spawn_point" then
 			ok = spawnAvailable( chosen, teamId )
+		elseif CON.IsMapSpawn( chosen ) then
+			ok = true
 		end
 		if ok then
 			return jitterSpawnPos( chosen:GetPos() ), chosen:GetAngles()
@@ -260,6 +269,13 @@ function CON.ChooseSpawnPos( ply )
 		if b:GetNWInt( "con_owner", 0 ) == teamId then
 			return jitterSpawnPos( b:GetPos() ), angle_zero
 		end
+	end
+
+	-- no Contention placements at all: fall back to the map's own spawn spots
+	local mapSpawns = CON.GetMapSpawns( teamId )
+	if #mapSpawns > 0 then
+		local sp = mapSpawns[ math.random( #mapSpawns ) ]
+		return jitterSpawnPos( sp:GetPos() ), sp:GetAngles()
 	end
 	return nil, nil
 end
@@ -453,8 +469,7 @@ end )
 net.Receive( "con_spawn_sel", function( len, ply )
 	local sp = net.ReadEntity()
 	if not IsValid( sp ) then return end
-	local cls = sp:GetClass()
-	if cls ~= "contention_spawn_point" and cls ~= "contention_respawn_beacon" then return end
+	if sp:GetClass() ~= "contention_spawn_point" and sp:GetClass() ~= "contention_respawn_beacon" and not CON.IsMapSpawn( sp ) then return end
 	ply.conSpawnChosen = sp
 end )
 
