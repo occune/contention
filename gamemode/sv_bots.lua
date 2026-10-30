@@ -603,13 +603,30 @@ function CON.Bots.Drive( ply, cmd )
 	-- movement toward path
 	local moveTarget = nil
 	local jumpLeg = false
+	local pos = ply:GetPos()
 	if state.path and state.pathAt <= #state.path then
 		moveTarget = state.path[ state.pathAt ]
 		jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
-		if ply:GetPos():Distance( moveTarget ) < 76 then
-			state.pathAt = math.min( state.pathAt + 1, #state.path )
-			moveTarget = state.path[ state.pathAt ]
-			jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
+
+		if jumpLeg then
+			-- climb legs are HELD until the bot is actually on top: plain 3D
+			-- proximity used to consume the marker from BELOW (the wall
+			-- between bot and marker shrinks the 3D distance), the waypoint
+			-- popped and the bot lost its jump pressure right at the mount
+			-- point (live report: bots struggle climbing over ledges).
+			-- Advance only when nearly overhead of the marker.
+			local dx, dy = moveTarget.x - pos.x, moveTarget.y - pos.y
+			if dx * dx + dy * dy < 56 * 56 and pos.z > moveTarget.z - 20 then
+				state.pathAt = math.min( state.pathAt + 1, #state.path )
+				moveTarget = state.path[ state.pathAt ]
+				jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
+			end
+		else
+			if pos:Distance( moveTarget ) < 76 then
+				state.pathAt = math.min( state.pathAt + 1, #state.path )
+				moveTarget = state.path[ state.pathAt ]
+				jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
+			end
 		end
 	end
 	if moveTarget then
@@ -621,27 +638,32 @@ function CON.Bots.Drive( ply, cmd )
 		cmd:SetForwardMove( ply:GetRunSpeed() and ply:GetRunSpeed() or 450 )
 		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
 
-		-- climb leg: the approached waypoint is reached by going UP (ledge,
-		-- stair step, ladder base); hopping into it mounts the connection.
-		-- A cooldown keeps a bot from machine-gunning hops at the same wall
-		-- when that edge turns out unclimbable.
-		if jumpLeg and ply:OnGround() and ply:GetPos():Distance( moveTarget ) < 96
-			and CurTime() > ( state.jumpCd or 0 ) then
-			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
-			state.jumpCd = CurTime() + 0.8
+		-- climb leg: hop INTO the base of the ledge to mount it. The trigger
+		-- reads HORIZONTAL closeness so the wall between bot and marker
+		-- keeps pressure on; graph rules guarantee these legs are genuinely
+		-- jumpable (rise <= 40u over a short run - the same cap the A* edge
+		-- filter uses). A cooldown stops machine-gun hopping while airborne.
+		if jumpLeg and ply:OnGround() and CurTime() > ( state.jumpCd or 0 ) then
+			local jdx, jdy = moveTarget.x - pos.x, moveTarget.y - pos.y
+			if jdx * jdx + jdy * jdy < 120 * 120 then
+				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+				state.jumpCd = CurTime() + 0.8
+			end
 		end
 
 		-- Steer against walls instead of grinding into them: direct steering
 		-- has no path knowledge, so on maps without a navmesh this sliding
-		-- keeps bots moving around corners toward the objective.
-		local fwd = ( moveTarget - ply:GetPos() ):GetNormalized()
+		-- keeps bots moving around corners toward the objective. During a
+		-- mount attempt the sliding is OFF: the bot must press straight
+		-- into the ledge face - tangential skim slides it off the climb.
+		local fwd = ( moveTarget - pos ):GetNormalized()
 		local slideTr = util.TraceLine( {
-			start = ply:GetPos() + Vector( 0, 0, 44 ),
-			endpos = ply:GetPos() + Vector( 0, 0, 44 ) + fwd * 92,
+			start = pos + Vector( 0, 0, 44 ),
+			endpos = pos + Vector( 0, 0, 44 ) + fwd * 92,
 			filter = ply,
 			mask = MASK_SOLID_BRUSHONLY,
 		} )
-		if slideTr.Hit then
+		if slideTr.Hit and not jumpLeg then
 			local tangent = slideTr.HitNormal:Cross( Vector( 0, 0, 1 ) )
 			if tangent:LengthSqr() > 0.01 then
 				tangent:Normalize()
