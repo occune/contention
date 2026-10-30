@@ -577,7 +577,7 @@ function CON.Bots.UpdateBehavior( ply, state )
 			local myTeam = ply:Team()
 			if ply:HasWeapon( "contention_turret_kit" ) and ply:GetNWInt( "con_turrets", 0 ) < CON.GetConfig( "MaxTurretsPerPlayer", 2 ) then
 				local nearbyT = false
-				for _, t in ipairs( ents.FindByClass( "contention_turret" ) ) do
+				for _, t in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
 					if t:GetNWInt( "con_owner", 0 ) == myTeam and t:GetPos():Distance( ply:GetPos() ) < 500 then nearbyT = true end
 				end
 				if not nearbyT then

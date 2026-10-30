@@ -84,7 +84,6 @@ local groups = {
 			"contention_capture_point.lua",
 			"contention_respawn_beacon.lua",
 			"contention_spawn_point.lua",
-			"contention_turret.lua",
 			"contention_veh_apc.lua",
 			"contention_veh_heli.lua",
 			"contention_vehicle_spawn.lua",

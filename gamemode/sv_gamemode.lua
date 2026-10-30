@@ -69,7 +69,12 @@ CON.SetupTeams()
 
 -- Round lifecycle -----------------------------------------------------------
 function CON.CleanupDynamic()
-	for _, c in ipairs( { "contention_turret", "contention_ammo_crate", "contention_respawn_beacon" } ) do
+	-- support turrets are real floor-turret NPCs; only OURS carry a con_owner
+	-- (never touches one an admin spawned outside the mode)
+	for _, e in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
+		if e:GetNWInt( "con_owner", 0 ) ~= 0 then e:Remove() end
+	end
+	for _, c in ipairs( { "contention_ammo_crate", "contention_respawn_beacon" } ) do
 		for _, e in ipairs( ents.FindByClass( c ) ) do e:Remove() end
 	end
 	CON.Vehicles.Cleanup()
@@ -606,6 +611,43 @@ function CON.GiveLoadout( ply )
 
 	if primary then ply:SelectWeapon( primary ) end
 end
+
+-- Support turret -------------------------------------------------------------
+-- The deployable is the REAL HL2 floor turret (npc_turret_floor) and fights
+-- with its own AI; these hooks only keep team relationships fresh (players,
+-- bots and our vehicles) and settle placer bookkeeping whenever a turret
+-- leaves the world for any reason.
+function CON.TurretRelations()
+	for _, t in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
+		local teamId = t:GetNWInt( "con_owner", 0 )
+		if teamId ~= 0 then
+			for _, ply in ipairs( player.GetAll() ) do
+				if CON.IsCombatTeam( ply:Team() ) then
+					t:AddEntityRelationship( ply, ply:Team() == teamId and D_LI or D_HT, 99 )
+				end
+			end
+			-- vehicles are prop-based scripted ents; relationships apply the
+			-- same way the gunship module handles them
+			for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
+				if other ~= t then
+					t:AddEntityRelationship( other, other:GetNWInt( "con_owner", 0 ) == teamId and D_LI or D_HT, 90 )
+				end
+			end
+		end
+	end
+end
+
+timer.Create( "contention_turret_relations", 4, 0, function()
+	CON.TurretRelations()
+end )
+
+hook.Add( "EntityRemoved", "contention_turret_account", function( ent )
+	if not ent.conContention then return end
+	local placer = ent.conContention
+	if IsValid( placer ) then
+		placer:SetNWInt( "con_turrets", math.max( 0, placer:GetNWInt( "con_turrets", 0 ) - 1 ) )
+	end
+end )
 
 -- Used by ammo crates (ammo pack gadget), also called by the welder's big-fix mode.
 local REFILL = {

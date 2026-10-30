@@ -153,7 +153,7 @@ gamemode/            gamemode core (rounds, tickets, classes, bots, vehicles, ed
                      classes, hand-registered by sh_register.lua (the engine only
                      auto-loads the lua/entities and lua/weapons workloads, and the
                      gamemode file system only maps <name>/gamemode/**)
-gamemode/entities/    capture/spawn/vehicle points, turret, ammo crate, beacon, APC, helicopter
+gamemode/entities/    capture/spawn/vehicle points, ammo crate, beacon, APC, helicopter
 gamemode/weapons/     contention_base + 4 class guns + 7 gadgets
 ```
 

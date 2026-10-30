@@ -48,12 +48,31 @@ function SWEP:PrimaryAttack()
 		return
 	end
 
-	local turret = ents.Create( "contention_turret" )
+	-- the deployable is the REAL combine floor turret (npc_turret_floor):
+	-- target acquisition, aiming and firing are its own combat AI, so no
+	-- hand-rolled target scanner exists here anymore. This side handles
+	-- deployment, ownership bookkeeping and lifetime only.
+	local turret = ents.Create( "npc_turret_floor" )
 	if not IsValid( turret ) then return end
-	turret:SetPos( tr.HitPos + tr.HitNormal * 6 )
+	turret:SetPos( tr.HitPos + tr.HitNormal * 2 )
 	turret:SetAngles( Angle( 0, ply:GetAngles().yaw, 0 ) )
 	turret:Spawn()
-	turret:SetupForPlayer( ply )
+	turret:Activate()
+	turret:SetMaxHealth( 350 )
+	turret:SetHealth( 350 )
+
+	turret:SetNWInt( "con_owner", ply:Team() )
+	-- placer bookkeeping travels on plain fields: the EntityRemoved hook
+	-- (sv_gamemode) reads these after the NPC dies/expires/gets swept -
+	-- NWtables are not guaranteed readable in that hook
+	turret.conContention = ply
+
+	local lifetime = CON.GetConfig( "TurretLifetime", 240 )
+	if lifetime > 0 then
+		timer.Simple( lifetime, function()
+			if IsValid( turret ) then turret:Remove() end
+		end )
+	end
 
 	ply:SetNWInt( "con_turrets", ply:GetNWInt( "con_turrets", 0 ) + 1 )
 	ply:EmitSound( "Weapon_PhysCannon.Pickup", 80 )

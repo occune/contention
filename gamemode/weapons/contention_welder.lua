@@ -38,11 +38,10 @@ local function findRepairTarget( ply )
 			if CON.Vehicles.IsLive( ent ) and ent:GetNWInt( "con_owner", 0 ) == ply:Team() then
 				return "vehicle", ent
 			end
-			-- friendly turret?
+			-- friendly turret? (real floor-turret NPC now)
 			local cls = ent:GetClass()
-			if cls == "contention_turret" and ent:GetNWInt( "con_owner", 0 ) == ply:Team() then
-				local hp = ent:GetNWFloat( "con_hp", 350 )
-				if hp < 350 then return "turret", ent end
+			if cls == "npc_turret_floor" and ent:GetNWInt( "con_owner", 0 ) == ply:Team() then
+				if ( ent:Health() or 0 ) < ent:GetMaxHealth() then return "turret", ent end
 			end
 		end
 	end
@@ -78,11 +77,10 @@ function SWEP:PrimaryAttack()
 			CON.Chat( ply, "Vehicle fully repaired!" )
 		end
 	else
-		local hp = ent:GetNWFloat( "con_hp", 350 )
-		local newhp = math.min( 350, hp + amount )
+		local hp = ent:Health() or 0
+		local newhp = math.min( ent:GetMaxHealth(), hp + amount )
 		if newhp > hp then
-			ent.health = newhp
-			ent:SetNWFloat( "con_hp", newhp )
+			ent:SetHealth( newhp )
 			local fx = EffectData()
 			fx:SetOrigin( ent:GetPos() + Vector( 0, 0, 18 ) )
 			fx:SetScale( 0.5 )
