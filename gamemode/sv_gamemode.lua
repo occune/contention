@@ -10,6 +10,7 @@ util.AddNetworkString( "con_spawnlist" )    -- client asks; server replies with 
 util.AddNetworkString( "con_editor" )       -- client -> server: editor ops
 util.AddNetworkString( "con_editor_perm" )  -- client -> server: ask for editor
 util.AddNetworkString( "con_editor_perm_res" ) -- server -> client: answer
+util.AddNetworkString( "con_markers" )      -- server -> client: editor marker list (index-addressed)
 util.AddNetworkString( "con_notify" )       -- server -> client: center notifications
 
 -- Global state --------------------------------------------------------------
@@ -799,12 +800,10 @@ function GM:PlayerDeathThink( ply )
 	if CurTime() - diedAt < CFG.RespawnDelay then return false end
 
 	if ply:IsBot() then
-		-- bots have no F4 deploy menu: on this build fake clients are NOT
-		-- respawned by acknowledging readiness (the boolean return parks
-		-- real clients in a respawnable state only - live report: dead bots
-		-- stayed corpses forever). They spawn themselves once the delay
-		-- lapses; the contention_bot_respawn sweep below is the backstop
-		-- for builds where this hook never even runs for bots.
+		-- bots have no F4 deploy menu: fake clients are NOT respawned by
+		-- acknowledging readiness (the boolean return parks clients in a
+		-- respawnable state only - live report: dead bots stayed corpses
+		-- forever). They spawn themselves once the delay lapses.
 		ply.conReady = true
 		ply:Spawn()
 		return true
@@ -814,25 +813,35 @@ function GM:PlayerDeathThink( ply )
 		-- humans: wait for deploy selection (deploy button sets conReady)
 		if CurTime() - diedAt > CFG.RespawnDelay + CFG.AutoDeployExtra then
 			ply.conReady = true
+		else
+			return false
 		end
 	end
 
-	return ply.conReady == true
+	-- READY: the boolean return does NOT spawn real clients either (the
+	-- same engine quirk the bots hit - live report: a dead human stayed a
+	-- corpse even after clicking DEPLOY on the chosen base). Spawn
+	-- directly, exactly like the bot branch.
+	if not ply:Alive() then ply:Spawn() end
+	return true
 end
 
--- Respawn sweep for bot players: PlayerDeathThink is the primary path, but
--- fake clients' death pipelines differ by build (the hook may not fire for
--- them at all), so this 0.5s pass respawns any bot whose respawn delay has
--- lapsed. The Alive()/state guards make it a no-op when the other path
--- already got there first.
-timer.Create( "contention_bot_respawn", 0.5, 0, function()
+-- Respawn sweep: PlayerDeathThink is the primary path, but the engine
+-- spawns nothing from the boolean return alone (see the explicit Spawn
+-- in that hook), and hook behavior for fake clients varies by build.
+-- This 0.5s pass over ALL combat players - bots AND humans - is the
+-- enforcement floor: bots auto-respawn after the delay, humans spawn on
+-- their DEPLOY readiness, everything falls through to auto-deploy.
+timer.Create( "contention_respawn_sweep", 0.5, 0, function()
 	if CON.Round.state == 2 then return end
-	for _, bot in ipairs( player.GetBots() ) do
-		if bot.conDiedAt and not bot:Alive() and CON.IsCombatTeam( bot:Team() )
-			and not bot:GetNWBool( "con_editing", false )
-			and CurTime() - bot.conDiedAt >= CFG.RespawnDelay then
-			bot.conReady = true
-			bot:Spawn()
+	for _, ply in ipairs( player.GetAll() ) do
+		if ply.conDiedAt and not ply:Alive() and CON.IsCombatTeam( ply:Team() )
+			and not ply:GetNWBool( "con_editing", false ) then
+			local elapsed = CurTime() - ply.conDiedAt
+			local ready = ply.conReady or ply:IsBot()
+			if elapsed >= CFG.RespawnDelay and ( ready or elapsed >= CFG.RespawnDelay + CFG.AutoDeployExtra ) then
+				ply:Spawn()
+			end
 		end
 	end
 end )
