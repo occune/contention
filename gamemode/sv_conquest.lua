@@ -107,6 +107,15 @@ end )
 -- Air support ---------------------------------------------------------------
 CON.AirSupport = { active = {} }
 
+-- Fresh round: every gunship dies with the round (live report:
+-- con_restart left the last air strike orbiting into the next one).
+function CON.AirSupport.Cleanup()
+	for _, entry in ipairs( CON.AirSupport.active ) do
+		if IsValid( entry.ent ) then entry.ent:Remove() end
+	end
+	CON.AirSupport.active = {}
+end
+
 function CON.AirSupport.SpawnGunship( caller, targetPos )
 	local cfg = CON.GetConfig( "GunshipDuration", 90 )
 	local pos = targetPos + Vector( 0, 0, 900 )

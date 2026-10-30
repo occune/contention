@@ -73,6 +73,11 @@ function CON.CleanupDynamic()
 		for _, e in ipairs( ents.FindByClass( c ) ) do e:Remove() end
 	end
 	CON.Vehicles.Cleanup()
+	-- Combine air support: the Think hook only prunes gunships on expiry,
+	-- so without this they survive a con_restart into the fresh round
+	if CON.AirSupport and CON.AirSupport.Cleanup then
+		CON.AirSupport.Cleanup()
+	end
 end
 
 function CON.StartRound()
