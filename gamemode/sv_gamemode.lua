@@ -88,6 +88,11 @@ function CON.StartRound()
 	for _, ply in ipairs( player.GetAll() ) do
 		ply.conSpawnChosen = nil
 		ply.conReady = false
+		-- release any live Zeus editor session so the frozen body rejoins
+		if ply:GetNWBool( "con_editing", false ) then
+			ply:SetNWBool( "con_editing", false )
+			ply:Freeze( false )
+		end
 		if CON.IsCombatTeam( ply:Team() ) then ply:Spawn() end
 	end
 
@@ -229,13 +234,57 @@ function CON.GetSpawnablesForPlayer( ply )
 	return out
 end
 
-local function jitterSpawnPos( pos )
+local SPAWN_RING_OFFSETS = { { 0, 1 }, { 70, 8 }, { 130, 8 } }
+
+-- A spot is usable when its standing hull is free of world geometry AND no
+-- living player or bot (NextBot bots are real Player ents) sits inside the
+-- 90u personal-space bubble (8100 = 90^2). Live test: players spawning
+-- stacked inside bot knots.
+local function canSpawnAt( pos )
+	local at = pos + Vector( 0, 0, 2 )
+	local tr = util.TraceHull( {
+		start = at,
+		endpos = at + Vector( 0, 0, 2 ),
+		mins = Vector( -16, -16, 0 ),
+		maxs = Vector( 16, 16, 72 ),
+		mask = MASK_SOLID,
+	} )
+	if tr.StartSolid then return false end
+	for _, e in ipairs( player.GetAll() ) do
+		if e:Alive() and e:GetPos():DistToSqr( pos ) < 8100 then
+			return false
+		end
+	end
+	return true
+end
+
+local function groundSpot( x, y )
 	local tr = util.TraceLine( {
-		start = pos + Vector( math.random( -50, 50 ), math.random( -50, 50 ), 24 ),
-		endpos = pos + Vector( math.random( -50, 50 ), math.random( -50, 50 ), 8 ),
+		start = Vector( x, y, 24 ),
+		endpos = Vector( x, y, 8 ),
 		mask = MASK_SOLID,
 	} )
 	return tr.HitPos + Vector( 0, 0, 4 )
+end
+
+local function jitterSpawnPos( pos )
+	-- candidate order: dead centre first, then two expanding rings fanned
+	-- evenly around the point with a random phase so repeated spawns land
+	-- in different spots
+	for _, ring in ipairs( SPAWN_RING_OFFSETS ) do
+		local off, count = ring[ 1 ], ring[ 2 ]
+		local phase = math.Rand( 0, math.pi * 2 )
+		for i = 1, count do
+			local yaw = phase + ( ( i - 1 ) / count ) * ( math.pi * 2 )
+			local cand = groundSpot( pos.x + math.cos( yaw ) * off, pos.y + math.sin( yaw ) * off )
+			if canSpawnAt( cand ) then
+				return cand
+			end
+		end
+	end
+	-- everything nearby is crowded or blocked: take the centre spot rather
+	-- than fail the spawn entirely
+	return groundSpot( pos.x, pos.y )
 end
 
 function CON.ChooseSpawnPos( ply )
@@ -452,6 +501,8 @@ function GM:PlayerCanPickupWeapon( ply, wep )
 end
 
 function GM:PlayerShouldTakeDamage( victim, attacker )
+	-- the parked editor body (Zeus flycam session) is out of the fight
+	if victim:GetNWBool( "con_editing", false ) then return false end
 	if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim then
 		if attacker:Team() ~= CON.TEAM_NONE and attacker:Team() == victim:Team() then return false end
 	end

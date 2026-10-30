@@ -180,7 +180,7 @@ function CON.Bots.FindTarget( ply )
 	local best, bestD = nil, 2200
 
 	for _, e in ipairs( player.GetAll() ) do
-		if e ~= ply and e:Alive() and CON.IsCombatTeam( e:Team() ) and e:Team() ~= myTeam then
+		if e ~= ply and not e:GetNWBool( "con_editing", false ) and e:Alive() and CON.IsCombatTeam( e:Team() ) and e:Team() ~= myTeam then
 			local tp = e:GetPos()
 			local veh = e:InVehicle() and e:GetVehicle() or nil
 			if IsValid( veh ) then tp = veh:GetPos() end

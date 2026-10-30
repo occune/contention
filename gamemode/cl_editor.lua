@@ -1,37 +1,134 @@
--- In-game editor UI (client). Console command: con_edit (host/admin or SP).
+-- In-game editor UI (client) — Zeus-style.
+-- con_edit enters a detached flycam: WASD + mouse freelook, LMB performs the
+-- active tool at the crosshair, LALT frees the mouse to click the tool panel,
+-- con_edit closes again. (Host/admin or singleplayer, verified server-side.)
 
-CON.EditorClient = { open = false, selected = nil, aimPos = nil, selTeam = 0, selVeh = "jalopy", selVehTeam = 0 }
+CON.EditorClient = {
+	open = false,
+	uiMouse = false,
+	tool = "capture",
+	selTeam = 0,
+	selVeh = "jalopy",
+	selVehTeam = 0,
+	selected = nil,
+	aimPos = nil,
+	cam = { pos = nil, yaw = 0, pitch = 0, prevAttack = false },
+}
 
-local function sendOp( op )
+local TOOL_NAMES = {
+	capture = "Place capture point",
+	spawn = "Place spawn point",
+	vehicle = "Place vehicle spawn",
+	delete = "Delete (green marker)",
+	move = "Move (green marker)",
+	radiusPlus = "Capture radius +",
+	radiusMinus = "Capture radius -",
+	timePlus = "Capture time +",
+	timeMinus = "Capture time -",
+}
+local TOOL_ORDER = { "capture", "spawn", "vehicle", "delete", "move", "radiusPlus", "radiusMinus", "timePlus", "timeMinus" }
+
+local function toolForward()
+	local cam = CON.EditorClient.cam
+	return Angle( cam.pitch, cam.yaw, 0 ):Forward()
+end
+
+-- Session plumbing -----------------------------------------------------------
+local function closeEditor()
+	local ec = CON.EditorClient
+	ec.open = false
+	ec.uiMouse = false
+	ec.selected = nil
+	ec.aimPos = nil
+	if IsValid( ec.frame ) then ec.frame:Remove() end
+
+	-- permission handler (op 12, bool): unfreeze the body server-side
 	net.Start( "con_editor" )
-	net.WriteUInt( op, 8 )
+	net.WriteUInt( 12, 8 )
+	net.WriteBool( false )
 	net.SendToServer()
 end
 
-local function sendOpEntity( op, ent )
-	if not IsValid( ent ) then
-		chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Aim at a placed marker first to select it." )
+local function startSession()
+	local ec = CON.EditorClient
+	if ec.open then return end
+
+	local ply = LocalPlayer()
+	local eye = IsValid( ply ) and ply:EyePos() or vector_origin
+	local ang = IsValid( ply ) and ply:EyeAngles() or angle_zero
+	ec.cam.pos = eye + Vector( 0, 0, 16 )
+	ec.cam.yaw = ang.yaw
+	ec.cam.pitch = math.Clamp( ang.pitch, -89, 89 )
+	ec.open = true
+
+	-- op 12, bool true: freeze body + mark session (damage-ignored)
+	net.Start( "con_editor" )
+	net.WriteUInt( 12, 8 )
+	net.WriteBool( true )
+	net.SendToServer()
+
+	-- panel builds hidden; LALT shows it
+	CON.EditorClient.Build()
+end
+
+-- Tool execution at the crosshair --------------------------------------------
+local function performTool()
+	local ec = CON.EditorClient
+	local cam = ec.cam
+	local fwd = toolForward()
+	local dirInvalid = fwd:LengthSqr() < 0.01
+
+	net.Start( "con_editor" )
+
+	if ec.tool == "capture" then
+		net.WriteUInt( 1, 8 )
+		net.WriteVector( cam.pos )
+		net.WriteVector( fwd )
+	elseif ec.tool == "spawn" then
+		net.WriteUInt( 2, 8 )
+		net.WriteUInt( ec.selTeam, 3 )
+		net.WriteVector( cam.pos )
+		net.WriteVector( fwd )
+	elseif ec.tool == "vehicle" then
+		net.WriteUInt( 3, 8 )
+		net.WriteString( ec.selVeh )
+		net.WriteUInt( ec.selVehTeam, 3 )
+		net.WriteVector( cam.pos )
+		net.WriteVector( fwd )
+	elseif ec.tool == "delete" then
+		if not IsValid( ec.selected ) then
+			chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Nothing under the crosshair to delete." )
+			return
+		end
+		net.WriteUInt( 4, 8 )
+		net.WriteEntity( ec.selected )
+	elseif ec.tool == "move" then
+		if not IsValid( ec.selected ) then
+			chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Nothing under the crosshair to move." )
+			return
+		end
+		net.WriteUInt( 5, 8 )
+		net.WriteEntity( ec.selected )
+		net.WriteVector( cam.pos )
+		net.WriteVector( fwd )
+	elseif ec.tool == "radiusPlus" or ec.tool == "radiusMinus" or ec.tool == "timePlus" or ec.tool == "timeMinus" then
+		if not IsValid( ec.selected ) or ec.selected:GetClass() ~= "contention_capture_point" then
+			chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Crosshair-select a capture point first (green marker)." )
+			return
+		end
+		local op = ( ec.tool == "radiusPlus" and 6 ) or ( ec.tool == "radiusMinus" and 6 or ( ec.tool == "timePlus" and 7 or 7 ) )
+		net.WriteUInt( op, 8 )
+		net.WriteEntity( ec.selected )
+		net.WriteBool( ( ec.tool == "radiusPlus" or ec.tool == "timePlus" ) )
+	else
 		return
 	end
-	net.Start( "con_editor" )
-	net.WriteUInt( op, 8 )
-	net.WriteEntity( ent )
+
+	if dirInvalid then return end
 	net.SendToServer()
 end
 
-local function sendOpCapture( op, plus )
-	local ent = CON.EditorClient.selected
-	if not IsValid( ent ) or ent:GetClass() ~= "contention_capture_point" then
-		chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Select a capture point first (aim at it)." )
-		return
-	end
-	net.Start( "con_editor" )
-	net.WriteUInt( op, 8 )
-	net.WriteEntity( ent )
-	net.WriteBool( plus )
-	net.SendToServer()
-end
-
+-- Panel ----------------------------------------------------------------------
 local function pickTeamButtons( holder, getter, setter )
 	local row = holder:Add( "DPanel" )
 	row:Dock( TOP )
@@ -43,18 +140,17 @@ local function pickTeamButtons( holder, getter, setter )
 	for i, item in ipairs( opts ) do
 		local b = row:Add( "DButton" )
 		b:Dock( LEFT )
-		b:SetWide( 101 )
+		b:SetWide( 100 )
 		b:SetText( item[1] )
 		b.DoClick = function()
 			setter( item[2] )
-			for j, other in ipairs( buttons ) do
+			for _, other in ipairs( buttons ) do
 				other:SetTextColor( other.thinkVal == item[2] and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
 			end
 		end
 		b.thinkVal = item[2]
 		buttons[ i ] = b
 	end
-	-- initial coloring
 	for _, b in ipairs( buttons ) do
 		b:SetTextColor( b.thinkVal == getter() and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
 	end
@@ -72,19 +168,23 @@ local function header( holder, text )
 end
 
 function CON.EditorClient.Build()
-	local self = CON.EditorClient
-	if IsValid( self.frame ) then self.frame:Remove() end
+	local ec = CON.EditorClient
+	if IsValid( ec.frame ) then ec.frame:Remove() end
 
 	local frame = vgui.Create( "DFrame" )
-	frame:SetSize( 340, 620 )
-	frame:SetPos( ScrW() - 360, 40 )
+	frame:SetSize( 330, 600 )
+	frame:SetPos( ScrW() - 350, 40 )
 	frame:SetTitle( "Contention Map Editor" )
 	frame:SetDeleteOnClose( true )
-	frame.OnClose = function() self.open = false end
-	-- Required for the panel to receive mouse and keyboard input.
+	-- closing the panel ends the whole session
+	frame.OnClose = function()
+		if ec.open then closeEditor() end
+	end
+	-- Required for the panel to receive mouse input once shown. While hidden,
+	-- the camera is in free-look mode and the mouse drives the view instead.
 	frame:MakePopup()
-	self.frame = frame
-	self.open = true
+	frame:Hide()
+	ec.frame = frame
 
 	local scroll = frame:Add( "DScrollPanel" )
 	scroll:Dock( FILL )
@@ -97,31 +197,35 @@ function CON.EditorClient.Build()
 		local b = list:Add( "DButton" )
 		b:Dock( TOP )
 		b:DockMargin( 0, 3, 0, 3 )
-		b:SetTall( 30 )
+		b:SetTall( 28 )
 		b:SetText( text )
 		b.DoClick = click
 		return b
 	end
 
-	header( list, "CAPTURE POINTS" )
-	btn( "Place capture point (look at ground)", function() sendOp( 1 ) end )
-	btn( "Selected: resize +", function() sendOpCapture( 6, true ) end )
-	btn( "Selected: resize -", function() sendOpCapture( 6, false ) end )
-	btn( "Selected: capture time +", function() sendOpCapture( 7, true ) end )
-	btn( "Selected: capture time -", function() sendOpCapture( 7, false ) end )
-	btn( "Selected: move to aim", function() sendOpEntity( 5, self.selected ) end )
-	btn( "Selected: delete", function() sendOpEntity( 4, self.selected ) end )
+	header( list, "CROSSHAIR TOOL (LMB to use)" )
+	local toolButtons = {}
+	for _, t in ipairs( TOOL_ORDER ) do
+		local b = list:Add( "DButton" )
+		b:Dock( TOP )
+		b:DockMargin( 0, 3, 0, 3 )
+		b:SetTall( 26 )
+		b:SetText( TOOL_NAMES[ t ] or t )
+		b.toolId = t
+		b:SetTextColor( ( ec.tool == t ) and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+		b.DoClick = function()
+			ec.tool = t
+			for _, other in ipairs( toolButtons ) do
+				other:SetTextColor( other.toolId == t and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+			end
+		end
+		table.insert( toolButtons, b )
+	end
 
-	header( list, "SPAWN POINTS" )
-	pickTeamButtons( list, function() return self.selTeam end, function( v ) self.selTeam = v end )
-	btn( "Place spawn point", function()
-		net.Start( "con_editor" )
-		net.WriteUInt( 2, 8 )
-		net.WriteUInt( self.selTeam, 3 )
-		net.SendToServer()
-	end )
+	header( list, "SPAWN POINT TEAM" )
+	pickTeamButtons( list, function() return ec.selTeam end, function( v ) ec.selTeam = v end )
 
-	header( list, "VEHICLE SPAWN POINTS" )
+	header( list, "VEHICLE TYPE + TEAM" )
 	local combo = list:Add( "DComboBox" )
 	combo:Dock( TOP )
 	combo:DockMargin( 0, 3, 0, 3 )
@@ -129,18 +233,15 @@ function CON.EditorClient.Build()
 	combo:AddChoice( "Jalopy (Tau Cannon)", "jalopy", true )
 	combo:AddChoice( "Combine APC", "apc" )
 	combo:AddChoice( "Combat Helicopter", "heli" )
-	combo.OnSelect = function( _, _, _, val ) self.selVeh = val end
-
-	pickTeamButtons( list, function() return self.selVehTeam end, function( v ) self.selVehTeam = v end )
-	btn( "Place vehicle spawn", function()
-		net.Start( "con_editor" )
-		net.WriteUInt( 3, 8 )
-		net.WriteString( self.selVeh )
-		net.WriteUInt( self.selVehTeam, 3 )
-		net.SendToServer()
-	end )
+	combo.OnSelect = function( _, _, _, val ) ec.selVeh = val end
+	pickTeamButtons( list, function() return ec.selVehTeam end, function( v ) ec.selVehTeam = v end )
 
 	header( list, "MAP FILE" )
+	local function sendOp( op )
+		net.Start( "con_editor" )
+		net.WriteUInt( op, 8 )
+		net.SendToServer()
+	end
 	btn( "SAVE to data/contention/maps/<map>.json", function() sendOp( 8 ) end )
 	btn( "LOAD from file", function() sendOp( 9 ) end )
 	btn( "WIPE all placements (unsaved)", function() sendOp( 10 ) end )
@@ -148,40 +249,108 @@ function CON.EditorClient.Build()
 
 	local note = list:Add( "DLabel" )
 	note:Dock( TOP )
-	note:SetText( "Green marker = selected. Blue marker = placement position.\nNeutral spawns bind to the nearest capture point.\nBase spawns always belong to their team." )
 	note:SetTextColor( Color( 200, 200, 200 ) )
 	note:SizeToContents()
+	note:SetText( "Controls:\nWASD fly, SHIFT fast, SPACE/CTRL up-down\nMouse freelook, LMB uses the active tool\nLALT release mouse (this panel)\ncon_edit again to leave\nGreen marker = crosshair selection.\nNeutral spawns bind to the nearest capture point.\nBase spawns always belong to their team." )
 end
 
 net.Receive( "con_editor_perm_res", function()
 	local allowed = net.ReadBool()
-	if allowed then
-		CON.EditorClient.Build()
-	else
+	if not allowed then
 		chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "The in-game editor is host/admin only in this configuration." )
+		return
 	end
+	startSession()
 end )
 
 concommand.Add( "con_edit", function()
-	if CON.EditorClient.open then
-		if IsValid( CON.EditorClient.frame ) then CON.EditorClient.frame:Remove() end
-		CON.EditorClient.open = false
+	local ec = CON.EditorClient
+	if ec.open then
+		closeEditor()
 		return
 	end
 	net.Start( "con_editor_perm" )
 	net.SendToServer()
 end )
 
--- Selection preview ----------------------------------------------------------
-hook.Add( "Think", "con_editor_select", function()
+-- Zeus-style LALT: toggle between mouse-panel mode and free camera mode.
+hook.Add( "PlayerButtonDown", "con_editor_alt", function( ply, btn )
+	if ply ~= LocalPlayer() then return end
+	if not IsFirstTimePredicted() then return end
+	local ec = CON.EditorClient
+	if not ec.open then return end
+	if btn ~= KEY_LALT then return end
+
+	ec.uiMouse = not ec.uiMouse
+	if IsValid( ec.frame ) then
+		if ec.uiMouse then ec.frame:Show() else ec.frame:Hide() end
+	end
+end )
+
+-- Flycam input ----------------------------------------------------------------
+-- CreateMove keeps the mouse deltas alive even while the movement itself is
+-- swallowed, which is what lets a local camera fly while the player stands.
+hook.Add( "CreateMove", "con_editor_fly", function( cmd )
+	local ec = CON.EditorClient
+	if not ec.open or ec.uiMouse then return end
+
+	local cam = ec.cam
+	cam.yaw = math.NormalizeAngle( cam.yaw - cmd:GetMouseX() * 0.0022 )
+	cam.pitch = math.Clamp( cam.pitch - cmd:GetMouseY() * 0.0022, -89, 89 )
+
+	local btn = cmd:GetButtons()
+	local fwd = Angle( 0, cam.yaw, 0 ):Forward()
+	local right = Angle( 0, cam.yaw, 0 ):Right()
+	local move = Vector()
+	if bit.band( btn, IN_FORWARD ) ~= 0 then move = move + fwd end
+	if bit.band( btn, IN_BACK ) ~= 0 then move = move - fwd end
+	if bit.band( btn, IN_MOVELEFT ) ~= 0 then move = move - right end
+	if bit.band( btn, IN_MOVERIGHT ) ~= 0 then move = move + right end
+	if bit.band( btn, IN_JUMP ) ~= 0 then move = move + Vector( 0, 0, 1 ) end
+	if bit.band( btn, IN_DUCK ) ~= 0 then move = move - Vector( 0, 0, 1 ) end
+
+	local speed = 480
+	if bit.band( btn, IN_SPEED ) ~= 0 then speed = speed * 3 end
+	cam.pos = cam.pos + move * speed * FrameTime()
+
+	-- primary released -> perform the active tool at the crosshair
+	local attack = bit.band( btn, IN_ATTACK ) ~= 0
+	if cam.prevAttack and not attack then
+		performTool()
+	end
+	cam.prevAttack = attack
+
+	cmd:SetViewAngles( Angle( cam.pitch, cam.yaw, 0 ) )
+	cmd:ClearButtons()
+	cmd:ClearMovement()
+	return true
+end )
+
+-- Camera rendering ------------------------------------------------------------
+hook.Add( "CalcView", "con_editor_flycam", function( ply, origin, angles, fov )
 	if not CON.EditorClient.open then return end
-	local ply = LocalPlayer()
-	if not IsValid( ply ) then return end
+	local cam = CON.EditorClient.cam
+	return {
+		origin = cam.pos,
+		angles = Angle( cam.pitch, cam.yaw, 0 ),
+		fov = fov,
+		drawviewer = false,
+	}
+end )
+
+hook.Add( "ShouldDrawLocalPlayer", "con_editor_hidebody", function()
+	if CON.EditorClient.open then return false end
+end )
+
+-- Crosshair selection preview -------------------------------------------------
+hook.Add( "Think", "con_editor_select", function()
+	local ec = CON.EditorClient
+	if not ec.open then return end
 
 	local tr = util.TraceLine( {
-		start = ply:GetShootPos(),
-		endpos = ply:GetShootPos() + ply:GetAimVector() * 1200,
-		filter = ply,
+		start = ec.cam.pos,
+		endpos = ec.cam.pos + toolForward() * 1400,
+		mask = MASK_SOLID,
 	} )
 
 	local best, bestDist = nil, 300
@@ -195,20 +364,20 @@ hook.Add( "Think", "con_editor_select", function()
 			end
 		end
 	end
-	CON.EditorClient.selected = best
-	CON.EditorClient.aimPos = tr.HitPos
+	ec.selected = best
+	ec.aimPos = tr.HitPos
 end )
 
 hook.Add( "PostDrawTranslucentRenderables", "con_editor_render", function( bDepth, bSkybox )
 	if bSkybox or not CON.EditorClient.open then return end
 
-	local self = CON.EditorClient
-	if self.aimPos then
+	local ec = CON.EditorClient
+	if ec.aimPos then
 		render.SetColorMaterial()
-		render.DrawSphere( self.aimPos + Vector( 0, 0, 2 ), 10, 12, 12, Color( 90, 150, 255, 130 ) )
+		render.DrawSphere( ec.aimPos + Vector( 0, 0, 2 ), 10, 12, 12, Color( 90, 150, 255, 130 ) )
 	end
 
-	local sel = self.selected
+	local sel = ec.selected
 	if IsValid( sel ) then
 		render.SetColorMaterial()
 		if sel:GetClass() == "contention_capture_point" then
@@ -217,4 +386,23 @@ hook.Add( "PostDrawTranslucentRenderables", "con_editor_render", function( bDept
 			render.DrawSphere( sel:GetPos(), 26, 14, 12, Color( 120, 255, 120, 160 ) )
 		end
 	end
+end )
+
+-- Reticle + status line -------------------------------------------------------
+hook.Add( "HUDPaint", "con_editor_hud", function()
+	local ec = CON.EditorClient
+	if not ec.open then return end
+
+	if not ec.uiMouse then
+		local cx, cy = ScrW() / 2, ScrH() / 2
+		surface.SetDrawColor( 80, 220, 120, 220 )
+		surface.DrawRect( cx - 2, cy - 2, 4, 4 )
+	end
+
+	-- dark strip so the hints read against bright maps
+	surface.SetDrawColor( 0, 0, 0, 150 )
+	surface.DrawRect( 0, 0, ScrW(), 58 )
+
+	draw.SimpleText( "Tool: " .. ( TOOL_NAMES[ ec.tool ] or ec.tool ), "DermaDefaultBold", 14, 8, Color( 160, 255, 170 ) )
+	draw.SimpleText( "WASD fly · SHIFT fast · SPACE/CTRL up/down · LMB tool · LALT " .. ( ec.uiMouse and "fly again (panel hidden)" or "release mouse (panel)" ) .. " · con_edit quit", "DermaDefault", 14, 32, Color( 210, 220, 230 ) )
 end )

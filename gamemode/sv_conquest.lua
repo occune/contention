@@ -22,7 +22,8 @@ local function processCapture( cp )
 	local counts = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
 
 	for _, ply in ipairs( player.GetAll() ) do
-		if ply:Alive() and CON.IsCombatTeam( ply:Team() ) then
+		-- parked editor bodies (Zeus sessions) do not count as presence
+		if ply:Alive() and CON.IsCombatTeam( ply:Team() ) and not ply:GetNWBool( "con_editing", false ) then
 			local ppos = ply:GetPos()
 			if ply:InVehicle() and IsValid( ply:GetVehicle() ) then
 				ppos = ply:GetVehicle():GetPos()

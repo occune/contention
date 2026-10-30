@@ -1,5 +1,8 @@
 -- In-game map editor: spawn points, capture points, vehicle respawn points.
--- Placement is done by looking at the ground and clicking "place" in the UI.
+-- Zeus-style: the editor's camera detaches and flies freely; the active tool
+-- places at the crosshair. Every placement op streams the camera's eye
+-- position and view direction (see flyPlacement). The body freezes and is
+-- marked con_editing for the session (out of play, damage-ignored).
 -- Data persists to data/contention/maps/<map>.json.
 
 CON.Editor = {}
@@ -21,6 +24,7 @@ local OP = {
 	LOAD = 9,
 	WIPE = 10,
 	RENUMBER = 11,
+	SESSION = 12, -- flycam session start/stop (freezes the editor body)
 }
 
 local function canEdit( ply )
@@ -83,25 +87,20 @@ function CON.Editor.CreateVehicle( pos, vehKey, teamId )
 	return e
 end
 
-local function placementPos( ply )
-	local tr = CON.TraceEye( ply, 2000, { ply } )
+-- Placement along the editor's detached camera ray: the client streams the
+-- eye position and view direction with the op, we trace out and nudge the
+-- hit point off the surface. (Replaces the old trace from the player's own
+-- eyes, which the Zeus flycam made meaningless.)
+local function flyPlacement( src, dir )
+	if src == nil or dir == nil then return nil end
+	if dir:LengthSqr() < 0.001 then return nil end
+	local tr = util.TraceLine( {
+		start = src,
+		endpos = src + dir:GetNormalized() * 6000,
+		mask = MASK_SOLID,
+	} )
 	if not tr.Hit then return nil end
 	return tr.HitPos + tr.HitNormal * 4
-end
-
-local function nearTarget( ply, filterCls )
-	local tr = CON.TraceEye( ply, 1200, { ply } )
-	local best, bestDist
-	for _, e in ipairs( filterCls ) do
-		if IsValid( e ) then
-			local d = tr.HitPos:Distance( e:GetPos() )
-			if bestDist == nil or d < bestDist then
-				best, bestDist = e, d
-			end
-		end
-	end
-	if bestDist ~= nil and bestDist < 300 then return best end
-	return nil
 end
 
 -- Persistence ---------------------------------------------------------------
@@ -197,17 +196,36 @@ net.Receive( "con_editor_perm", function( len, ply )
 	net.Send( ply )
 end )
 
+local function endSession( ply )
+	if not IsValid( ply ) then return end
+	ply:SetNWBool( "con_editing", false )
+	ply:Freeze( false )
+end
+
 net.Receive( "con_editor", function( len, ply )
 	if not canEdit( ply ) then return end
 	local op = net.ReadUInt( 8 )
 
+	-- flycam session: the editor's body freezes while their camera flies
+	if op == OP.SESSION then
+		if net.ReadBool() then
+			ply:SetNWBool( "con_editing", true )
+			ply:Freeze( true )
+		else
+			endSession( ply )
+		end
+		return
+	end
+
+	-- placement ops stream the editor camera's eye position + view direction;
+	-- the placement lands where that crosshair ray hits the world. Reads left
+	-- to right: ops 2 and 3 carry their team/vehicle payload before the ray.
 	local function okPlace()
-		local pos = placementPos( ply )
+		local pos = flyPlacement( net.ReadVector(), net.ReadVector() )
 		if not pos then
-			CON.Chat( ply, "Look at the ground to place here." )
+			CON.Chat( ply, "Aim the crosshair at the ground to place there." )
 			return nil
 		end
-		if pos:Distance( ply:GetPos() ) > 3000 then return nil end
 		return pos
 	end
 

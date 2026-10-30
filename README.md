@@ -46,6 +46,9 @@ F4 opens the deploy menu (class + spawn). Changing class while alive applies on 
 The menu also has a team-switch button (switching respawns you on the other side).
 If no Contention spawn point is available for your team, deployment falls back to
 the map's own `info_player_*` spawn spots ("Map Spawn" entries in the menu).
+Spawn spots are de-crowded: candidates fan out in expanding rings and positions
+inside geometry or within 90u of a living player/bot are rejected, so nobody
+spawns stacked inside the bot knot.
 The `con_deploy` console command opens the same menu if you've rebound F4.
 
 ## Vehicles
@@ -58,16 +61,23 @@ The `con_deploy` console command opens the same menu if you've rebound F4.
 
 Vehicle spawns are placed in the editor; destroyed vehicles respawn after a delay.
 
-## Map editor
+## Map editor (Zeus-style)
 
-Type `con_edit` in console (host/admin in multiplayer — everyone in singleplayer):
+Type `con_edit` in console (host/admin in multiplayer — everyone in singleplayer).
+Your body freezes and goes out of play while a detached flycam takes over:
 
-- **Capture points**: place at aim point, + / - radius and capture time while selected.
+- **Controls**: WASD fly, SHIFT fast, SPACE up / CTRL down, mouse freelook,
+  **LMB** uses the active tool at the crosshair, **LALT** frees the mouse for
+  the tool panel (press again to fly), `con_edit` again to quit.
+- **Tools**: capture / spawn / vehicle placement, delete, move; radius and
+  capture-time adjust apply to the crosshair-selected capture point.
+- **Capture points**: place where the crosshair ray hits the ground.
 - **Spawn points**: Neutral (binds to the nearest capture point — flag becomes spawnable
   when owned) or Team-fixed (base spawn usable anywhere).
 - **Vehicle spawns**: jalopy / APC / helicopter, team or both.
-- **File tab**: SAVE (data/contention/maps/<map>.json), LOAD, WIPE, re-letter.
-- Selection is category-agnostic: aim at a marker; green = selected, blue = placement.
+- **File panel**: SAVE (data/contention/maps/<map>.json), LOAD, WIPE, re-letter.
+- Selection: aim the crosshair at a marker; green sphere = selected.
+- Round start releases any editor session still open.
 
 ## Architecture
 
