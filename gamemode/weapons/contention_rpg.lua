@@ -1,0 +1,117 @@
+AddCSLuaFile()
+
+-- Resistance Support: rocket launcher. Single-shot tube, splash damage.
+-- Fires the engine's rpg_missile, so blast physics and kill credit stay
+-- engine-handled; team damage is still gated by GM:PlayerShouldTakeDamage
+-- and vehicles/turrets route through the scripted-health hooks.
+
+SWEP.PrintName = "RPG"
+SWEP.Author = "contention"
+SWEP.Base = "weapon_base"
+SWEP.Category = "Contention"
+SWEP.Spawnable = false
+SWEP.AdminOnly = false
+SWEP.DrawCrosshair = true
+SWEP.ContentionGun = true
+
+SWEP.HoldType = "rpg"
+SWEP.ViewModel = "models/weapons/v_rpg.mdl"
+SWEP.WorldModel = "models/weapons/w_rocket_launcher.mdl"
+
+SWEP.Primary = {
+	Ammo = "RPG_Round",
+	ClipSize = 1,
+	Delay = 1.4,
+}
+SWEP.Secondary = { ClipSize = -1, Delay = 0.25 }
+
+-- Loadout bookkeeping: CON.GiveLoadout tops the reserve up with this.
+SWEP.ContentionReserve = 3
+
+local ROCKET_SPEED = 1450
+local RELOAD_TIME = 2.6
+
+function SWEP:Initialize()
+	self:SetHoldType( self.HoldType )
+end
+
+function SWEP:Deploy()
+	self:SetHoldType( self.HoldType )
+	self:SendWeaponAnim( ACT_VM_DRAW )
+	self:SetNextPrimaryFire( CurTime() + 0.6 )
+	return true
+end
+
+-- Dry-fire handling shared with the other guns: auto-reload with reserve
+-- rockets left, click otherwise.
+function SWEP:CanFire()
+	if self:Clip1() > 0 then return true end
+	local ply = self:GetOwner()
+	if IsValid( ply ) and ply:GetAmmoCount( self.Primary.Ammo ) > 0 then
+		self:Reload()
+	else
+		self:EmitSound( "Weapon_Pistol.Empty", 70 )
+		self:SetNextPrimaryFire( CurTime() + 0.5 )
+	end
+	return false
+end
+
+function SWEP:PrimaryAttack()
+	if not self:CanFire() then return end
+	local ply = self:GetOwner()
+	if not IsValid( ply ) then return end
+
+	self:SetNextPrimaryFire( CurTime() + self.Primary.Delay )
+	self:SetClip1( self:Clip1() - 1 )
+
+	self:EmitSound( "Weapon_RPG.NeoSingle", 95, math.random( 96, 104 ) )
+	self:SendWeaponAnim( ACT_VM_PRIMARYATTACK )
+	ply:ViewPunch( Angle( 3.2, math.Rand( -1.4, 1.4 ), 0 ) )
+	ply:MuzzleFlash()
+
+	if not SERVER then return end
+
+	-- nudged past the wide launcher hull so the missile never clips the
+	-- shooter's own collision on the exit frame
+	local dir = ply:GetAimVector()
+	local rocket = ents.Create( "rpg_missile" )
+	if not IsValid( rocket ) then return end
+	rocket:SetOwner( ply )
+	rocket:SetPos( ply:GetShootPos() + dir * 40 )
+	rocket:SetAngles( dir:Angle() )
+	rocket:Spawn()
+	rocket:SetVelocity( dir * ROCKET_SPEED )
+end
+
+function SWEP:Reload()
+	if self.reloading then return end
+	local ply = self:GetOwner()
+	if not IsValid( ply ) then return end
+	if self:Clip1() >= self.Primary.ClipSize then return end
+	if ply:GetAmmoCount( self.Primary.Ammo ) <= 0 then return end
+
+	self.reloading = true
+	self:SendWeaponAnim( ACT_VM_RELOAD )
+	self:SetNextPrimaryFire( CurTime() + RELOAD_TIME )
+
+	timer.Simple( RELOAD_TIME, function()
+		if not IsValid( self ) or not IsValid( ply ) or not ply:Alive() then
+			return
+		end
+		self.reloading = false
+		local take = math.min( self.Primary.ClipSize - self:Clip1(), ply:GetAmmoCount( self.Primary.Ammo ) )
+		if take > 0 then
+			ply:RemoveAmmo( take, self.Primary.Ammo )
+			self:SetClip1( self:Clip1() + take )
+		end
+		self:SendWeaponAnim( ACT_VM_IDLE )
+	end )
+end
+
+function SWEP:SecondaryAttack()
+	self:SetNextSecondaryFire( CurTime() + self.Secondary.Delay )
+end
+
+function SWEP:OnDrop()
+	self.reloading = false
+end

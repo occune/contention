@@ -74,7 +74,7 @@ Bot movement facts:
 | Class      | Loadout                                            | Gadget |
 |------------|----------------------------------------------------|--------|
 | Assault    | Contention SMG + Stim + Medkit                      | heal teammates |
-| Support    | Contention AR2 + Turret Kit + Ammo Pack (R)         | Combine Support carries a Gunship Call instead of the ammo pack |
+| Support    | Contention AR2 + Turret Kit + Ammo Pack (R) + RPG (Resistance) | Combine Support carries a Gunship Call instead of the ammo pack |
 | Engineer   | Contention SMG + Contention Shotgun + Welding Tool  | repair vehicles & turrets |
 | Sniper     | Contention Sniper (zoom) + Respawn Beacon Kit       | temporary team spawn point |
 

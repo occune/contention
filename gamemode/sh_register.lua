@@ -101,6 +101,7 @@ local groups = {
 			"contention_beacon_kit.lua",
 			"contention_gunship_smoke.lua",
 			"contention_medkit.lua",
+			"contention_rpg.lua",
 			"contention_shotgun.lua",
 			"contention_smg.lua",
 			"contention_sniper.lua",

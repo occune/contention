@@ -611,6 +611,7 @@ end
 local REFILL = {
 	["SMG1"] = 120,
 	["AR2"] = 90,
+	["RPG_Round"] = 4,
 	["Buckshot"] = 32,
 	["357"] = 18,
 }
