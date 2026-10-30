@@ -2,7 +2,9 @@
 -- Requires a listen server with >1 player slot (bots take player slots).
 
 CON.Bots = {}
-CON.Bots.desired = { [CON.TEAM_COMBINE] = CON.GetConfig( "BotsPerTeam", 3 ), [CON.TEAM_RESISTANCE] = CON.GetConfig( "BotsPerTeam", 3 ) }
+-- Bot armies are NOT spawned at game start: desired stays 0/0 until bots are
+-- queued from the editor's bot spawner (editor op 13) or the con_bots command.
+CON.Bots.desired = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
 CON.Bots.bots = {}            -- entity -> state
 CON.Bots.pendingTeam = nil
 CON.Bots.pendingClass = "assault"
@@ -521,13 +523,4 @@ concommand.Add( "con_bots", function( ply, _, args )
 		CON.Bots.desired[ CON.TEAM_RESISTANCE ] = math.max( a, 0 )
 	end
 	CON.Bots.Sync()
-end )
-
--- Auto-fill at startup ------------------------------------------------------
-hook.Add( "ContentionInitialized", "contention_bots_autofill", function()
-	if CON.GetConfig( "BotsPerTeam", 3 ) > 0 and not game.SinglePlayer() then
-		timer.Simple( 2, function()
-			CON.Bots.Sync()
-		end )
-	end
 end )

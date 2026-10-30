@@ -10,6 +10,7 @@ CON.EditorClient = {
 	selTeam = 0,
 	selVeh = "jalopy",
 	selVehTeam = 0,
+	botCount = 8,
 	selected = nil,
 	aimPos = nil,
 	cam = { pos = nil, yaw = 0, pitch = 0, prevAttack = false },
@@ -246,6 +247,25 @@ function CON.EditorClient.Build()
 	btn( "LOAD from file", function() sendOp( 9 ) end )
 	btn( "WIPE all placements (unsaved)", function() sendOp( 10 ) end )
 	btn( "Re-letter capture points", function() sendOp( 11 ) end )
+
+	header( list, "BOT SPAWNER" )
+	local slider = list:Add( "DNumSlider" )
+	slider:Dock( TOP )
+	slider:SetTall( 26 )
+	slider:SetText( "Bot count (split across teams)" )
+	slider:SetMin( 0 )
+	slider:SetMax( 32 )
+	slider:SetDecimals( 0 )
+	slider:SetValue( ec.botCount )
+	slider.OnValueChanged = function( _, val )
+		ec.botCount = math.Round( math.Clamp( tonumber( val ) or 0, 0, 32 ) )
+	end
+	btn( "SPAWN BOTS", function()
+		net.Start( "con_editor" )
+		net.WriteUInt( 13, 8 )
+		net.WriteUInt( math.max( 0, math.floor( ec.botCount or 0 ) ), 6 )
+		net.SendToServer()
+	end )
 
 	local note = list:Add( "DLabel" )
 	note:Dock( TOP )

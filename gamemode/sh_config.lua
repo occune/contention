@@ -55,8 +55,9 @@ CON.Config = {
 	-- Editor
 	EditorAllowed = "host_or_admin", -- "host_or_admin" or "everyone"
 
-	-- Offline play / bots (need a listen server with >1 player slot, not singleplayer)
-	BotsPerTeam = 3,
+	-- Offline play / bots (need a listen server with >1 player slot, not
+	-- singleplayer). Bot armies are only created from the editor bot spawner
+	-- or the con_bots command - nothing spawns at game start.
 	BotAllowed = true,
 }
 

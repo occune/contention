@@ -20,11 +20,14 @@ with navmesh-based waypoint paths when a navmesh exists and direct steering othe
 
 Bots consume player slots, so they need a **listen server** — in the GMod menu use
 *Start New Game* and pick a player count above 1 (offline LAN play). They will not
-spawn in singleplayer; the gamemode prints a warning if you try.
+spawn in singleplayer; the gamemode prints a warning if you try. **No bots spawn
+at round start** — you build your own army:
 
-Console:
-- `con_bots 3` — 3 bots on each team (`con_bots 2 4` for uneven)
-- `con_restart` — restart the round
+- Editor (`con_edit`): **Bot spawner** section — set the count (split evenly
+  across both teams) and press SPAWN BOTS.
+- Console:
+  - `con_bots 3` — 3 bots on each team (`con_bots 2 4` for uneven)
+  - `con_restart` — restart the round
 
 ## Round flow (Conquest)
 
@@ -44,8 +47,7 @@ Console:
 
 F4 opens the deploy menu (class + spawn). Changing class while alive applies on respawn.
 The menu also has a team-switch button (switching respawns you on the other side).
-If no Contention spawn point is available for your team, deployment falls back to
-the map's own `info_player_*` spawn spots ("Map Spawn" entries in the menu).
+With no Contention spawn point available, the engine's own spawn selection applies.
 Spawn spots are de-crowded: candidates fan out in expanding rings and positions
 inside geometry or within 90u of a living player/bot are rejected, so nobody
 spawns stacked inside the bot knot.
@@ -76,6 +78,8 @@ Your body freezes and goes out of play while a detached flycam takes over:
   when owned) or Team-fixed (base spawn usable anywhere).
 - **Vehicle spawns**: jalopy / APC / helicopter, team or both.
 - **File panel**: SAVE (data/contention/maps/<map>.json), LOAD, WIPE, re-letter.
+- **Bot spawner**: pick the count and SPAWN BOTS — the army is split evenly
+  across both teams (no bots are spawned at round start).
 - Selection: aim the crosshair at a marker; green sphere = selected.
 - Round start releases any editor session still open.
 

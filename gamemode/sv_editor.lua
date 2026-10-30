@@ -25,6 +25,7 @@ local OP = {
 	WIPE = 10,
 	RENUMBER = 11,
 	SESSION = 12, -- flycam session start/stop (freezes the editor body)
+	SPAWN_BOTS = 13, -- set the bot army size (split across both teams)
 }
 
 local function canEdit( ply )
@@ -283,6 +284,31 @@ net.Receive( "con_editor", function( len, ply )
 			t = math.Clamp( t + ( dir and 2 or -2 ), 4, 120 )
 			e:SetNWFloat( "con_capturespeed", 1 / t )
 			CON.Chat( ply, "Capture time: " .. math.Round( t ) .. "s" )
+		end
+	elseif op == OP.SPAWN_BOTS then
+		-- desired counts are the standing army; CON.Bots.Sync queues the
+		-- creations with a 0.4s stagger per bot. The total is split evenly
+		-- across both teams and clamped to the free player slots.
+		local count = net.ReadUInt( 6 )
+		if count == 0 then
+			CON.Bots.desired[ CON.TEAM_COMBINE ] = 0
+			CON.Bots.desired[ CON.TEAM_RESISTANCE ] = 0
+			CON.Bots.Sync()
+			CON.Chat( ply, "Bot queue cleared (existing bots stay)." )
+		else
+			local combine = math.ceil( count / 2 )
+			local resistance = count - combine
+			local freeSlots = math.max( game.MaxPlayers() - player.GetCount(), 0 )
+			local total = math.min( count, freeSlots )
+			if total < count then
+				combine = math.ceil( total / 2 )
+				resistance = total - combine
+				CON.ChatAll( "Not enough player slots for " .. count .. " bots; queueing " .. total .. "." )
+			end
+			CON.Bots.desired[ CON.TEAM_COMBINE ] = combine
+			CON.Bots.desired[ CON.TEAM_RESISTANCE ] = resistance
+			CON.Bots.Sync()
+			CON.Chat( ply, string.format( "Bots queued: %d combine / %d resistance (total %d).", combine, resistance, total ) )
 		end
 	elseif op == OP.SAVE then
 		if CON.Editor.Save() then

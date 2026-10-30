@@ -132,14 +132,6 @@ function CON.Deploy.Build()
 			end
 		end
 
-		-- map default spawns are ALWAYS offered; Contention-specific points
-		-- take precedence where they exist, but map spawns stay selectable
-		for _, e in ipairs( CON.GetMapSpawns( myTeam ) ) do
-			if IsValid( e ) then
-				table.insert( entries, { ent = e, label = "Map Spawn" } )
-			end
-		end
-
 		table.sort( entries, function( a, b ) return tostring( a.label ) < tostring( b.label ) end )
 
 		local col = CON.Colors[ myTeam ] or CON.Colors.neutral
