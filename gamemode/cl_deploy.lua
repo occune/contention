@@ -130,15 +130,13 @@ function CON.Deploy.Build()
 		net.Start( "con_deploy" )
 		net.SendToServer()
 		if IsValid( LocalPlayer() ) and LocalPlayer():Alive() then
-			chat.AddText( Color( 140, 200, 255 ), "[Contention] ", color_white, "Loadout queued — applies on your next respawn." )
-			-- make the spawn part of the queue legible: while alive this
-			-- button cannot redeploy you, it primes your NEXT spawn
-			if self.selectedSpawnLabel then
-				chat.AddText( Color( 140, 200, 255 ), "[Contention] ", color_white, "Next deployment uses " .. self.selectedSpawnLabel .. "." )
-			end
-		else
-			frame:Remove()
+			-- alive-DEPLOY is a redeploy request: the server kills you
+			-- (normal death ticket) and the respawn clock restarts at your
+			-- chosen point. This branch used to only queue a chat line and
+			-- LEAVE THE MENU OPEN, which read as "nothing happened".
+			chat.AddText( Color( 140, 200, 255 ), "[Contention] ", color_white, "Redeploying at " .. ( self.selectedSpawnLabel or "the next respawn point" ) .. "." )
 		end
+		frame:Remove()
 	end
 
 	-- auto-refresh the spawn list every 2s while open

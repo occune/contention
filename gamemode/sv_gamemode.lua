@@ -752,6 +752,14 @@ function GM:PlayerDeath( victim, inflictor, attacker )
 	victim.conDiedAt = CurTime()
 	victim.conReady = false
 	victim:SetNWFloat( "con_diedat", CurTime() )
+
+	-- alive F4 DEPLOY = redeploy request (see the con_deploy receiver):
+	-- re-arm respawn immediately while the executin kill runs, so the
+	-- redeploy comes back after the plain respawn delay at the queued point
+	if victim.conRedeploy then
+		victim.conRedeploy = nil
+		victim.conReady = true
+	end
 	-- conSpawnChosen deliberately SURVIVES death: the natural flow is
 	-- "click Combine Base, click DEPLOY" and the F4 DEPLOY click only sets
 	-- conReady while dead - wiping the choice here sent the respawn to an
@@ -928,9 +936,25 @@ net.Receive( "con_team", function( len, ply )
 end )
 
 net.Receive( "con_deploy", function( len, ply )
+	if CON.Round.state == 2 then return end
 	if not ply:Alive() then
 		ply.conReady = true
+		return
 	end
+	-- alive DEPLOY is a redeploy request, not a teleport: it charges the
+	-- normal death (PlayerDeath takes the ticket), and the respawn delay
+	-- still runs before you come back. The queued spawn choice survives
+	-- the kill (PlayerDeath no longer wipes it) so the redeploy lands
+	-- exactly on the F4 row that was picked.
+	if ply:GetNWBool( "con_editing", false ) then
+		CON.Chat( ply, "Finish the Zeus edit before deploying." )
+		return
+	end
+	-- consumed in GM:PlayerDeath, which re-arms conReady immediately -
+	-- safer than setting it after Kill() here, because whether the death
+	-- pipeline runs synchronously inside the call varies by build
+	ply.conRedeploy = true
+	ply:Kill()
 end )
 
 -- Startup -------------------------------------------------------------------

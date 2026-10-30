@@ -55,7 +55,8 @@ Bot movement facts:
 - Both teams start with tickets. Each death costs a ticket.
 - Holding MORE capture points bleeds the losing team's tickets.
 - A team loses when its tickets hit 0; most tickets wins when the timer ends.
-- Respawns: pick any friendly-held point or base spawn in the F4 menu, then DEPLOY.
+- Respawns: dead players pick a friendly-held point or base spawn in the F4 menu, then DEPLOY respawns there after the delay.
+- While alive, DEPLOY is a **redeploy** request: it costs a normal death (ticket) and you respawn at the chosen point after the respawn delay. Zeus editing must end first.
 
 ### Objective UI (Battlefield-style)
 
