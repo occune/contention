@@ -23,8 +23,9 @@ Bots consume player slots, so they need a **listen server** — in the GMod menu
 spawn in singleplayer; the gamemode prints a warning if you try. **No bots spawn
 at round start** — you build your own army:
 
-- Editor (`con_edit`): **Bot spawner** section — set the count (split evenly
-  across both teams) and press SPAWN BOTS.
+- Editor (`con_edit`): **Bot spawner** section — pick the team + count and
+  press SPAWN BOTS (queueing adds that many bots to that one team);
+  DELETE ALL BOTS removes every bot on the server.
 - Console:
   - `con_bots 3` — 3 bots on each team (`con_bots 2 4` for uneven)
   - `con_restart` — restart the round
@@ -80,8 +81,9 @@ Your body freezes and goes out of play while a detached flycam takes over:
   when owned) or Team-fixed (base spawn usable anywhere).
 - **Vehicle spawns**: jalopy / APC / helicopter, team or both.
 - **File panel**: SAVE (data/contention/maps/<map>.json), LOAD, WIPE, re-letter.
-- **Bot spawner**: pick the count and SPAWN BOTS — the army is split evenly
-  across both teams (no bots are spawned at round start).
+- **Bot spawner**: pick the team + count; SPAWN BOTS adds that many bots to
+  that team (no split, nothing spawns at round start). DELETE ALL BOTS
+  wipes every bot.
 - Selection: aim the crosshair at a marker; green sphere = selected.
 - Round start releases any editor session still open.
 

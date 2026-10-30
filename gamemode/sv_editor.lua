@@ -25,7 +25,8 @@ local OP = {
 	WIPE = 10,
 	RENUMBER = 11,
 	SESSION = 12, -- flycam session start/stop (freezes the editor body)
-	SPAWN_BOTS = 13, -- set the bot army size (split across both teams)
+	SPAWN_BOTS = 13, -- queue bots (count + one combat team, no split)
+	DELETE_BOTS = 14, -- remove every bot on the server
 }
 
 local function canEdit( ply )
@@ -286,30 +287,36 @@ net.Receive( "con_editor", function( len, ply )
 			CON.Chat( ply, "Capture time: " .. math.Round( t ) .. "s" )
 		end
 	elseif op == OP.SPAWN_BOTS then
-		-- desired counts are the standing army; CON.Bots.Sync queues the
-		-- creations with a 0.4s stagger per bot. The total is split evenly
-		-- across both teams and clamped to the free player slots.
+		-- desired counts are the standing army: the count goes to ONE team
+		-- (no split) and accumulates on repeated presses. CON.Bots.Sync tops
+		-- the team up to that target with a 0.4s stagger per bot.
 		local count = net.ReadUInt( 6 )
-		if count == 0 then
-			CON.Bots.desired[ CON.TEAM_COMBINE ] = 0
-			CON.Bots.desired[ CON.TEAM_RESISTANCE ] = 0
-			CON.Bots.Sync()
-			CON.Chat( ply, "Bot queue cleared (existing bots stay)." )
-		else
-			local combine = math.ceil( count / 2 )
-			local resistance = count - combine
-			local freeSlots = math.max( game.MaxPlayers() - player.GetCount(), 0 )
-			local total = math.min( count, freeSlots )
-			if total < count then
-				combine = math.ceil( total / 2 )
-				resistance = total - combine
-				CON.ChatAll( "Not enough player slots for " .. count .. " bots; queueing " .. total .. "." )
-			end
-			CON.Bots.desired[ CON.TEAM_COMBINE ] = combine
-			CON.Bots.desired[ CON.TEAM_RESISTANCE ] = resistance
-			CON.Bots.Sync()
-			CON.Chat( ply, string.format( "Bots queued: %d combine / %d resistance (total %d).", combine, resistance, total ) )
+		local teamId = net.ReadUInt( 3 )
+		if not CON.IsCombatTeam( teamId ) then
+			CON.Chat( ply, "Bot spawner needs a team: Combine or Resistance." )
+			return
 		end
+		local teamName = CON.TeamName( teamId )
+		local base = CON.Bots.desired[ teamId ] or 0
+		if count == 0 then
+			CON.Bots.desired[ teamId ] = 0
+			CON.Bots.Sync() -- kicks the surplus of that team
+			CON.Chat( ply, "Bot queue for " .. teamName .. " emptied (live bots are kicked to match)." )
+			return
+		end
+		local want = math.min( base + count, game.MaxPlayers() )
+		CON.Bots.desired[ teamId ] = want
+		CON.Bots.Sync()
+		CON.Chat( ply, string.format( "Bots queued: +%d %s (target %d, was %d).", count, teamName, want, base ) )
+	elseif op == OP.DELETE_BOTS then
+		CON.Bots.desired[ CON.TEAM_COMBINE ] = 0
+		CON.Bots.desired[ CON.TEAM_RESISTANCE ] = 0
+		CON.Bots.Sync() -- kicks every registered bot + cancels queued spawns
+		-- sweep stragglers not managed by the registry (e.g. console `bot`)
+		for _, bot in ipairs( player.GetBots() ) do
+			if IsValid( bot ) then bot:Kick( "Bots removed" ) end
+		end
+		CON.Chat( ply, "All bots removed." )
 	elseif op == OP.SAVE then
 		if CON.Editor.Save() then
 			CON.Chat( ply, "Saved map data." )

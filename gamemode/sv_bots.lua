@@ -100,6 +100,11 @@ function CON.Bots.CountTeamBots( teamId )
 end
 
 function CON.Bots.Sync()
+	-- a later Sync supersedes the staggered spawn timers queued by an
+	-- earlier one (matters for rapidly repeated spawner presses / delete-all)
+	CON.Bots.syncGen = ( CON.Bots.syncGen or 0 ) + 1
+	local gen = CON.Bots.syncGen
+
 	-- prune dead handles
 	for bot, state in pairs( CON.Bots.bots ) do
 		if not IsValid( bot ) then CON.Bots.bots[ bot ] = nil end
@@ -108,8 +113,21 @@ function CON.Bots.Sync()
 		local want = CON.Bots.desired[ teamId ] or 0
 		local have = CON.Bots.CountTeamBots( teamId )
 		if have < want then
-			for i = 1, ( want - have ) do
-				timer.Simple( i * 0.4, function() CON.Bots.CreateBot( teamId ) end )
+			-- only queue as many creations as there are free player slots,
+			-- so an oversized target stalls with a console note instead of
+			-- spamming "no free player slots" chat for every pending bot
+			local need = want - have
+			local slack = math.max( game.MaxPlayers() - player.GetCount(), 0 )
+			local queued = math.min( need, slack )
+			for i = 1, queued do
+				timer.Simple( i * 0.4, function()
+					if gen ~= CON.Bots.syncGen then return end
+					CON.Bots.CreateBot( teamId )
+				end )
+			end
+			if need > queued then
+				print( string.format( "[Contention] Bot target %d on %s exceeds free player slots (%d); queue truncated.",
+					want, CON.TeamName( teamId ), slack ) )
 			end
 		elseif have > want then
 			local excess = have - want

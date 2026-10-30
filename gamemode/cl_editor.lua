@@ -11,15 +11,16 @@ CON.EditorClient = {
 	selVeh = "jalopy",
 	selVehTeam = 0,
 	botCount = 8,
+	botTeam = 1,
 	selected = nil,
 	aimPos = nil,
 	cam = { pos = nil, yaw = 0, pitch = 0, prevAttack = false },
 }
 
 local TOOL_NAMES = {
-	capture = "Place capture point",
-	spawn = "Place spawn point",
-	vehicle = "Place vehicle spawn",
+	capture = "Capture point",
+	spawn = "Spawn point",
+	vehicle = "Vehicle spawn",
 	delete = "Delete (green marker)",
 	move = "Move (green marker)",
 	radiusPlus = "Capture radius +",
@@ -130,13 +131,12 @@ local function performTool()
 end
 
 -- Panel ----------------------------------------------------------------------
-local function pickTeamButtons( holder, getter, setter )
+local function pickTeamButtons( holder, getter, setter, opts )
+	opts = opts or { { "Neutral", 0 }, { "Combine", 1 }, { "Resistance", 2 } }
 	local row = holder:Add( "DPanel" )
 	row:Dock( TOP )
 	row:DockMargin( 0, 2, 0, 2 )
 	row:SetTall( 26 )
-
-	local opts = { { "Neutral", 0 }, { "Combine", 1 }, { "Resistance", 2 } }
 	local buttons = {}
 	for i, item in ipairs( opts ) do
 		local b = row:Add( "DButton" )
@@ -208,6 +208,16 @@ function CON.EditorClient.Build()
 
 	header( list, "CROSSHAIR TOOL (LMB to use)" )
 	local toolButtons = {}
+
+	-- single switch point so config rows (spawn team, vehicle type/team) can
+	-- activate their own tool just like clicking the tool button does
+	local function setTool( t )
+		ec.tool = t
+		for _, other in ipairs( toolButtons ) do
+			other:SetTextColor( other.toolId == t and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+		end
+	end
+
 	for _, t in ipairs( TOOL_ORDER ) do
 		local b = list:Add( "DButton" )
 		b:Dock( TOP )
@@ -217,18 +227,18 @@ function CON.EditorClient.Build()
 		b.toolId = t
 		b:SetTextColor( ( ec.tool == t ) and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
 		b.DoClick = function()
-			ec.tool = t
-			for _, other in ipairs( toolButtons ) do
-				other:SetTextColor( other.toolId == t and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
-			end
+			setTool( t )
 		end
 		table.insert( toolButtons, b )
 	end
 
-	header( list, "SPAWN POINT TEAM" )
-	pickTeamButtons( list, function() return ec.selTeam end, function( v ) ec.selTeam = v end )
+	header( list, "SPAWN TOOL — TEAM" )
+	pickTeamButtons( list, function() return ec.selTeam end, function( v )
+		ec.selTeam = v
+		setTool( "spawn" )
+	end )
 
-	header( list, "VEHICLE TYPE + TEAM" )
+	header( list, "VEHICLE TOOL — TYPE + TEAM" )
 	local combo = list:Add( "DComboBox" )
 	combo:Dock( TOP )
 	combo:DockMargin( 0, 3, 0, 3 )
@@ -236,8 +246,14 @@ function CON.EditorClient.Build()
 	combo:AddChoice( "Jalopy (Tau Cannon)", "jalopy", true )
 	combo:AddChoice( "Combine APC", "apc" )
 	combo:AddChoice( "Combat Helicopter", "heli" )
-	combo.OnSelect = function( _, _, _, val ) ec.selVeh = val end
-	pickTeamButtons( list, function() return ec.selVehTeam end, function( v ) ec.selVehTeam = v end )
+	combo.OnSelect = function( _, _, _, val )
+		ec.selVeh = val
+		setTool( "vehicle" )
+	end
+	pickTeamButtons( list, function() return ec.selVehTeam end, function( v )
+		ec.selVehTeam = v
+		setTool( "vehicle" )
+	end )
 
 	header( list, "MAP FILE" )
 	local function sendOp( op )
@@ -251,10 +267,12 @@ function CON.EditorClient.Build()
 	btn( "Re-letter capture points", function() sendOp( 11 ) end )
 
 	header( list, "BOT SPAWNER" )
+	pickTeamButtons( list, function() return ec.botTeam end, function( v ) ec.botTeam = v end,
+		{ { "Combine", 1 }, { "Resistance", 2 } } )
 	local slider = list:Add( "DNumSlider" )
 	slider:Dock( TOP )
 	slider:SetTall( 26 )
-	slider:SetText( "Bot count (split across teams)" )
+	slider:SetText( "Bots to queue on that team" )
 	slider:SetMin( 0 )
 	slider:SetMax( 32 )
 	slider:SetDecimals( 0 )
@@ -266,6 +284,12 @@ function CON.EditorClient.Build()
 		net.Start( "con_editor" )
 		net.WriteUInt( 13, 8 )
 		net.WriteUInt( math.max( 0, math.floor( ec.botCount or 0 ) ), 6 )
+		net.WriteUInt( ec.botTeam, 3 )
+		net.SendToServer()
+	end )
+	btn( "DELETE ALL BOTS", function()
+		net.Start( "con_editor" )
+		net.WriteUInt( 14, 8 )
 		net.SendToServer()
 	end )
 
