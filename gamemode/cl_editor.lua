@@ -176,10 +176,12 @@ function CON.EditorClient.Build()
 	frame:SetSize( 330, 600 )
 	frame:SetPos( ScrW() - 350, 40 )
 	frame:SetTitle( "Contention Map Editor" )
-	frame:SetDeleteOnClose( true )
-	-- closing the panel ends the whole session
-	frame.OnClose = function()
-		if ec.open then closeEditor() end
+	-- closing the panel window must NOT end the Zeus session: it just hands
+	-- the mouse back to the flycam. Only con_edit ends the session.
+	frame:SetDeleteOnClose( false )
+	frame.OnClose = function( pnl )
+		ec.uiMouse = false
+		pnl:Hide()
 	end
 	-- Required for the panel to receive mouse input once shown. While hidden,
 	-- the camera is in free-look mode and the mouse drives the view instead.
@@ -316,7 +318,9 @@ hook.Add( "CreateMove", "con_editor_fly", function( cmd )
 
 	local cam = ec.cam
 	cam.yaw = math.NormalizeAngle( cam.yaw - cmd:GetMouseX() * 0.0022 )
-	cam.pitch = math.Clamp( cam.pitch - cmd:GetMouseY() * 0.0022, -89, 89 )
+	-- mouse up must look UP: the OS delta is positive-down and pitch is
+	-- positive-down too, so the raw delta carries over in the same sign
+	cam.pitch = math.Clamp( cam.pitch + cmd:GetMouseY() * 0.0022, -89, 89 )
 
 	local btn = cmd:GetButtons()
 	local fwd = Angle( 0, cam.yaw, 0 ):Forward()
@@ -419,10 +423,24 @@ hook.Add( "HUDPaint", "con_editor_hud", function()
 		surface.DrawRect( cx - 2, cy - 2, 4, 4 )
 	end
 
-	-- dark strip so the hints read against bright maps
-	surface.SetDrawColor( 0, 0, 0, 150 )
-	surface.DrawRect( 0, 0, ScrW(), 58 )
+	-- The status block anchors top-RIGHT and sizes to its own text: the
+	-- game's ticket bar sits top-left and the round timer / flag strip sit
+	-- centre-top, so neither the full-width strip nor a left strip avoids
+	-- covering them. Auto-width keeps it out of both on any resolution.
+	local toolLine = "Tool: " .. ( TOOL_NAMES[ ec.tool ] or ec.tool )
+	local altText = ec.uiMouse and "LALT fly again" or "LALT panel"
+	local hintLine = "WASD fly · SHIFT fast · SPACE/CTRL up-down · LMB tool · " .. altText .. " · con_edit quit"
 
-	draw.SimpleText( "Tool: " .. ( TOOL_NAMES[ ec.tool ] or ec.tool ), "DermaDefaultBold", 14, 8, Color( 160, 255, 170 ) )
-	draw.SimpleText( "WASD fly · SHIFT fast · SPACE/CTRL up/down · LMB tool · LALT " .. ( ec.uiMouse and "fly again (panel hidden)" or "release mouse (panel)" ) .. " · con_edit quit", "DermaDefault", 14, 32, Color( 210, 220, 230 ) )
+	surface.SetFont( "DermaDefaultBold" )
+	local wTool = surface.GetTextSize( toolLine )
+	surface.SetFont( "DermaDefault" )
+	local wHint = surface.GetTextSize( hintLine )
+
+	-- dark block so the hints read against bright maps
+	local bw = math.max( wTool, wHint ) + 24
+	surface.SetDrawColor( 0, 0, 0, 150 )
+	surface.DrawRect( ScrW() - bw, 0, bw, 44 )
+
+	draw.SimpleText( toolLine, "DermaDefaultBold", ScrW() - 12, 6, Color( 160, 255, 170 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )
+	draw.SimpleText( hintLine, "DermaDefault", ScrW() - 12, 24, Color( 210, 220, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )
 end )

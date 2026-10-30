@@ -70,7 +70,9 @@ Your body freezes and goes out of play while a detached flycam takes over:
 
 - **Controls**: WASD fly, SHIFT fast, SPACE up / CTRL down, mouse freelook,
   **LMB** uses the active tool at the crosshair, **LALT** frees the mouse for
-  the tool panel (press again to fly), `con_edit` again to quit.
+  the tool panel (press again to fly; closing the panel window does the same),
+  `con_edit` again to quit. The status block anchors to the top-right corner
+  so it never covers the ticket bar or the timer/flag strip.
 - **Tools**: capture / spawn / vehicle placement, delete, move; radius and
   capture-time adjust apply to the crosshair-selected capture point.
 - **Capture points**: place where the crosshair ray hits the ground.
