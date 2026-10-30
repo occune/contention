@@ -114,11 +114,17 @@ function CON.Deploy.Build()
 				else
 					local link = sp:GetNWEntity( "con_link" )
 					if not IsValid( link ) then
-						skip = true
-					elseif link:GetNWInt( "con_owner", 0 ) ~= myTeam then
-						skip = true
+						-- unclaimed: open ground any team may use
+						label = "Open ground spawn"
 					else
-						label = link:GetNWString( "con_name", "?" )
+						local owner = link:GetNWInt( "con_owner", 0 )
+						if owner == 0 then
+							label = "Open ground (" .. link:GetNWString( "con_name", "?" ) .. ")"
+						elseif owner ~= myTeam then
+							skip = true
+						else
+							label = link:GetNWString( "con_name", "?" )
+						end
 					end
 				end
 				if not skip then

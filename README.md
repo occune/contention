@@ -53,10 +53,12 @@ Spawn availability: fixed-team markers belong to that team; neutral markers belo
 to whoever owns their nearest capture point. An **unclaimed** neutral marker (no
 capture point linked, or its point not owned by anyone yet) is open ground used
 by either team as a last resort — editor test maps holding only spawn markers
-deploy there instead of falling through to engine spawns.
+deploy there, and the F4 deploy menu lists these as "Open ground spawn".
 Spawn spots are de-crowded: candidates fan out in expanding rings and positions
 inside geometry or within 90u of a living player/bot are rejected, so nobody
-spawns stacked inside the bot knot.
+spawns stacked inside the bot knot. Entities that DO end up overlapping each
+other (a live-fire knot of players and bots) are rendered translucent until
+they separate.
 The `con_deploy` console command opens the same menu if you've rebound F4.
 
 ## Vehicles

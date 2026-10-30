@@ -319,15 +319,28 @@ function CON.Bots.NavPath( from, to, goalPos )
 
 		local curG = gScore[ cur ] or 0
 		local curPos = cur:GetCenter()
-		local function relax( nb )
+		local function relax( nb, viaLadder )
 			local a = validNavArea( nb )
 			if not a or closed[ a ] then return end
-			local g = curG + curPos:Distance( a:GetCenter() )
+			local aPos = a:GetCenter()
+			-- adjacency includes drop-down hops: a ledge a player can only be
+			-- pushed UP is not climbable on foot. Edges whose rise exceeds
+			-- jump height (~40u) over a short horizontal run are walls; skip
+			-- them so routes go AROUND tall obstacles instead of demanding a
+			-- march up an impossible face (live report: bots kept hopping at
+			-- obviously too-tall obstacles). Ladder edges bypass the filter -
+			-- they are genuine vertical climbs.
+			if not viaLadder
+				and ( aPos.z - curPos.z ) > 40
+				and Vector( aPos.x, aPos.y, 0 ):Distance( Vector( curPos.x, curPos.y, 0 ) ) < 120 then
+				return
+			end
+			local g = curG + curPos:Distance( aPos )
 			local oldG = gScore[ a ]
 			if oldG == nil or g < oldG then
 				gScore[ a ] = g
 				parent[ a ] = cur
-				local f = g + a:GetCenter():Distance( goalPos )
+				local f = g + aPos:Distance( goalPos )
 				if inOpen[ a ] then
 					for _, node2 in ipairs( open ) do
 						if node2.area == a then node2.f = f break end
@@ -345,11 +358,11 @@ function CON.Bots.NavPath( from, to, goalPos )
 		if not LADDER_FAILED then
 			local upList = LADDER.up[ cur ]
 			if upList then
-				for _, nb in ipairs( upList ) do relax( nb ) end
+				for _, nb in ipairs( upList ) do relax( nb, true ) end
 			end
 			local downList = LADDER.down[ cur ]
 			if downList then
-				for _, nb in ipairs( downList ) do relax( nb ) end
+				for _, nb in ipairs( downList ) do relax( nb, true ) end
 			end
 		end
 	end
@@ -538,10 +551,23 @@ function CON.Bots.Drive( ply, cmd )
 	local wantFire = false
 	local tPos = nil
 
+	-- prune dead/removed targets immediately: a corpse is a perfectly valid
+	-- entity, so without this a bot keeps firing at a death spot until the
+	-- (0.2s cadence) behavior pass gets around to replacing the target
+	if state.target and not IsValid( state.target ) then state.target = nil end
+	if state.target and state.target:IsPlayer() and not state.target:Alive() then state.target = nil end
+
 	if IsValid( state.target ) then
 		local tEnt = state.target
 		tPos = tEnt:IsPlayer() and ( tEnt:InVehicle() and tEnt:GetVehicle():GetPos() + Vector( 0, 0, 30 ) or tEnt:WorldSpaceCenter() ) or tEnt:WorldSpaceCenter()
 		dirAng = ( tPos - eye ):Angle()
+		-- point-blank tracking snaps straight on: the continuous lerp read to
+		-- the tester like bots never aiming at someone in front of them
+		if eye:Distance( tPos ) < 500 then
+			state.aimAng = dirAng
+		else
+			state.aimAng = LerpAngle( dtAim, state.aimAng, dirAng )
+		end
 	else
 		if state.path and state.pathAt <= #state.path then
 			local wp = state.path[ state.pathAt ]
@@ -549,9 +575,8 @@ function CON.Bots.Drive( ply, cmd )
 		else
 			dirAng = state.aimAng
 		end
+		state.aimAng = LerpAngle( dtAim, state.aimAng, dirAng )
 	end
-
-	state.aimAng = LerpAngle( dtAim, state.aimAng, dirAng )
 	cmd:SetViewAngles( state.aimAng )
 
 	-- fire gate
@@ -592,9 +617,13 @@ function CON.Bots.Drive( ply, cmd )
 		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
 
 		-- climb leg: the approached waypoint is reached by going UP (ledge,
-		-- stair step, ladder base); hopping into it mounts the connection
-		if jumpLeg and ply:OnGround() and ply:GetPos():Distance( moveTarget ) < 96 then
+		-- stair step, ladder base); hopping into it mounts the connection.
+		-- A cooldown keeps a bot from machine-gunning hops at the same wall
+		-- when that edge turns out unclimbable.
+		if jumpLeg and ply:OnGround() and ply:GetPos():Distance( moveTarget ) < 96
+			and CurTime() > ( state.jumpCd or 0 ) then
 			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+			state.jumpCd = CurTime() + 0.8
 		end
 
 		-- Steer against walls instead of grinding into them: direct steering

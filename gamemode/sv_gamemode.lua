@@ -203,6 +203,14 @@ local function spawnAvailable( sp, teamId )
 	return link:GetNWInt( "con_owner", 0 ) == teamId
 end
 
+-- An UNCLAIMED neutral spawn (no capture link, or its linked point owned by
+-- nobody yet) is open ground: deployable by either team as a last resort.
+-- Once a team captures the linked point the spawn is theirs alone again.
+local function spawnOpen( sp )
+	local link = sp:GetNWEntity( "con_link" )
+	return not IsValid( link ) or link:GetNWInt( "con_owner", 0 ) == 0
+end
+
 function CON.GetSpawnablesForPlayer( ply )
 	local teamId = ply:Team()
 	local out = {}
@@ -222,6 +230,13 @@ function CON.GetSpawnablesForPlayer( ply )
 	for _, b in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
 		if b:GetNWInt( "con_owner", 0 ) == teamId then
 			table.insert( out, { ent = b, label = "Squad Beacon", kind = "beacon" } )
+		end
+	end
+	-- unclaimed neutral markers: open ground, listed so the deploy menu
+	-- matches what automatic spawning will actually use
+	for _, sp in ipairs( CON.Register.spawn ) do
+		if IsValid( sp ) and sp:GetNWInt( "con_team", 0 ) == 0 and spawnOpen( sp ) then
+			table.insert( out, { ent = sp, label = "Open ground spawn", kind = "spawn" } )
 		end
 	end
 	return out
@@ -288,7 +303,7 @@ function CON.ChooseSpawnPos( ply )
 		if chosen:GetClass() == "contention_respawn_beacon" then
 			ok = chosen:GetNWInt( "con_owner", 0 ) == teamId
 		elseif chosen:GetClass() == "contention_spawn_point" then
-			ok = spawnAvailable( chosen, teamId )
+			ok = spawnAvailable( chosen, teamId ) or spawnOpen( chosen )
 		end
 		if ok then
 			return jitterSpawnPos( chosen:GetPos() ), chosen:GetAngles()
@@ -311,24 +326,70 @@ function CON.ChooseSpawnPos( ply )
 			return jitterSpawnPos( b:GetPos() ), angle_zero
 		end
 	end
-	-- last resort: an UNCLAIMED neutral spawn (no capture link, or linked to
-	-- a point nobody owns yet) is open ground any team may use. Without this
-	-- a map holding only spawn markers - no team bases, no captured points -
-	-- had zero available spawns and every deployment (bots included) fell
-	-- through to the engine's default map spawns instead (live test: bots
-	-- never appeared on the placed spawn points). As soon as a team captures
-	-- a linked point the spawn belongs to them and the enemy drops back to
-	-- the other options.
+	-- last resort: an unclaimed neutral spawn is open ground any team may
+	-- use (see spawnOpen), so a map holding only spawn markers - no bases,
+	-- no captured points - deploys there instead of falling through to the
+	-- engine's default map spawns
 	for _, sp in ipairs( CON.Register.spawn ) do
-		if IsValid( sp ) and sp:GetNWInt( "con_team", 0 ) == 0 then
-			local link = sp:GetNWEntity( "con_link" )
-			if not IsValid( link ) or link:GetNWInt( "con_owner", 0 ) == 0 then
-				return jitterSpawnPos( sp:GetPos() ), sp:GetAngles()
-			end
+		if IsValid( sp ) and sp:GetNWInt( "con_team", 0 ) == 0 and spawnOpen( sp ) then
+			return jitterSpawnPos( sp:GetPos() ), sp:GetAngles()
 		end
 	end
 	return nil, nil
 end
+
+-- Overlap ghosting ------------------------------------------------------------
+-- Bots are real Player entities and live fire keeps knotting players and bots
+-- together; hull-locked entities look and feel terrible (live-tester request:
+-- make overlapping entities TRANSPARENT until they separate). Every 0.33s any
+-- living combat player whose hull intersects another's is rendered translucent
+-- until they clear each other again.
+local function hullsOverlap( a, b )
+	local pa, pb = a:GetPos(), b:GetPos()
+	if math.abs( pa.x - pb.x ) >= 32 then return false end
+	if math.abs( pa.y - pb.y ) >= 32 then return false end
+	return math.abs( pa.z - pb.z ) < 72
+end
+
+timer.Create( "contention_ghost_overlap", 0.33, 0, function()
+	local living = {}
+	for _, e in ipairs( player.GetAll() ) do
+		if e:Alive() and CON.IsCombatTeam( e:Team() ) then table.insert( living, e ) end
+	end
+
+	local ghosted = {}
+	for i = 1, #living do
+		for j = i + 1, #living do
+			if hullsOverlap( living[ i ], living[ j ] ) then
+				ghosted[ living[ i ] ] = true
+				ghosted[ living[ j ] ] = true
+			end
+		end
+	end
+
+	-- only touch rendering on state changes so a stable overlap never
+	-- re-networks color updates
+	local function setGhost( e, ghost )
+		e.conGhost = ghost and true or nil
+		e:SetRenderMode( ghost and RENDERMODE_TRANSALPHA or RENDERMODE_NORMAL )
+		e:SetColor( ghost and Color( 255, 255, 255, 70 ) or color_white )
+	end
+
+	for _, e in ipairs( living ) do
+		if ghosted[ e ] and not e.conGhost then
+			setGhost( e, true )
+		elseif not ghosted[ e ] and e.conGhost then
+			setGhost( e, false )
+		end
+	end
+
+	-- dead or respawned entities drop any ghost state they were carrying
+	for _, e in ipairs( player.GetAll() ) do
+		if e.conGhost and ( not e:Alive() or not CON.IsCombatTeam( e:Team() ) ) then
+			setGhost( e, false )
+		end
+	end
+end )
 
 -- Loadout -------------------------------------------------------------------
 function CON.GiveLoadout( ply )
@@ -420,6 +481,13 @@ function GM:PlayerSpawn( ply )
 	ply:SetNWString( "con_class", ply.conClass or "assault" )
 	ply:SetNWFloat( "con_spawnedat", CurTime() )
 	ply.conReady = false
+
+	-- clear overlap ghosting carried across a death/respawn
+	if ply.conGhost then
+		ply.conGhost = nil
+		ply:SetRenderMode( RENDERMODE_NORMAL )
+		ply:SetColor( color_white )
+	end
 
 	CON.GiveLoadout( ply )
 

@@ -51,6 +51,26 @@ function CON.Vehicles.GetDef( key )
 	return DEF_LOOKUP[ key ]
 end
 
+-- Playability check for a vehicle spawn position: solid ground below AND,
+-- when a nav mesh exists, the spot must sit near the mesh - i.e. inside the
+-- actual playfield. Placements traced off the Zeus flycam can land on distant
+-- 3D-skybox geometry or the sealed map void (every Lua trace treats those as
+-- solid; live test: editor-placed heli/jalopy spawns dropped their vehicles
+-- far below the world instantly). A marker outside the playfield must never
+-- raise a vehicle.
+function CON.Vehicles.CanSpawnAt( pos )
+	local tr = util.TraceLine( {
+		start = pos + Vector( 0, 0, 16 ),
+		endpos = pos - Vector( 0, 0, 2048 ),
+		mask = MASK_SOLID,
+	} )
+	if not tr.Hit then return false, "no ground below" end
+	if navmesh.IsLoaded() and not navmesh.GetNearestNavArea( pos, true, 1500 ) then
+		return false, "spot is far outside the nav mesh playfield"
+	end
+	return true
+end
+
 -- Registered BEFORE ent:Spawn(): contact / crush damage can fire during the
 -- spawn's own physics wake. Without a LIVE entry at that moment such damage
 -- bypasses the vehicle-health hook (its "return true" suppression) and lands
@@ -182,7 +202,10 @@ function CON.Vehicles.Explode( veh, reason )
 	TAU[ veh ] = nil
 
 	if IsValid( veh ) then
-		print( "[Contention] Vehicle " .. ( st and st.type or "?" ) .. " destroyed via " .. tostring( reason or "damage" ) )
+		print( string.format( "[Contention] Vehicle %s destroyed via %s at (%.0f %.0f %.0f)",
+			st and st.type or "?",
+			tostring( reason or "damage" ),
+			veh:GetPos().x, veh:GetPos().y, veh:GetPos().z ) )
 
 		-- kill occupants
 		for _, ply in ipairs( player.GetAll() ) do
