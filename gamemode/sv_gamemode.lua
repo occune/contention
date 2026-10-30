@@ -704,13 +704,22 @@ end
 function GM:PlayerDeathThink( ply )
 	if not CON.IsCombatTeam( ply:Team() ) then return false end
 	if CON.Round.state == 2 then return false end
-	if CON.Round.state == 0 then return true end
 
 	local diedAt = ply.conDiedAt or CurTime()
+	-- the delay applies in every open state - warmup has live fire too, so
+	-- the old blanket state-0 fast-respawn is unified with the normal flow
 	if CurTime() - diedAt < CFG.RespawnDelay then return false end
 
 	if ply:IsBot() then
+		-- bots have no F4 deploy menu: on this build fake clients are NOT
+		-- respawned by acknowledging readiness (the boolean return parks
+		-- real clients in a respawnable state only - live report: dead bots
+		-- stayed corpses forever). They spawn themselves once the delay
+		-- lapses; the contention_bot_respawn sweep below is the backstop
+		-- for builds where this hook never even runs for bots.
 		ply.conReady = true
+		ply:Spawn()
+		return true
 	end
 
 	if not ply.conReady then
@@ -722,6 +731,23 @@ function GM:PlayerDeathThink( ply )
 
 	return ply.conReady == true
 end
+
+-- Respawn sweep for bot players: PlayerDeathThink is the primary path, but
+-- fake clients' death pipelines differ by build (the hook may not fire for
+-- them at all), so this 0.5s pass respawns any bot whose respawn delay has
+-- lapsed. The Alive()/state guards make it a no-op when the other path
+-- already got there first.
+timer.Create( "contention_bot_respawn", 0.5, 0, function()
+	if CON.Round.state == 2 then return end
+	for _, bot in ipairs( player.GetBots() ) do
+		if bot.conDiedAt and not bot:Alive() and CON.IsCombatTeam( bot:Team() )
+			and not bot:GetNWBool( "con_editing", false )
+			and CurTime() - bot.conDiedAt >= CFG.RespawnDelay then
+			bot.conReady = true
+			bot:Spawn()
+		end
+	end
+end )
 
 function GM:PlayerCanPickupWeapon( ply, wep )
 	local cls = wep:GetClass()
