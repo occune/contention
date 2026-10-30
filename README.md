@@ -49,6 +49,11 @@ at round start** — you build your own army:
 F4 opens the deploy menu (class + spawn). Changing class while alive applies on respawn.
 The menu also has a team-switch button (switching respawns you on the other side).
 With no Contention spawn point available, the engine's own spawn selection applies.
+Spawn availability: fixed-team markers belong to that team; neutral markers belong
+to whoever owns their nearest capture point. An **unclaimed** neutral marker (no
+capture point linked, or its point not owned by anyone yet) is open ground used
+by either team as a last resort — editor test maps holding only spawn markers
+deploy there instead of falling through to engine spawns.
 Spawn spots are de-crowded: candidates fan out in expanding rings and positions
 inside geometry or within 90u of a living player/bot are rejected, so nobody
 spawns stacked inside the bot knot.

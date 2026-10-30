@@ -369,8 +369,11 @@ function CON.Bots.UpdatePath( ply, state )
 	local goalIdent = tostring( math.floor( goal.x / 100 ) ) .. ":" .. tostring( math.floor( goal.y / 100 ) )
 	local now = CurTime()
 
-	-- where am I actually standing on the mesh?
-	local startArea, startId = validNavArea( navmesh.GetNavArea( ply:GetPos() + Vector( 0, 0, 2 ) ) )
+	-- where am I actually standing on the mesh? (GetNavArea's second
+	-- argument - how far BELOW the query point to search - is mandatory and
+	-- a missing one error-spammed the movement hook when the first capture
+	-- point appeared after the bots were already alive)
+	local startArea, startId = validNavArea( navmesh.GetNavArea( ply:GetPos() + Vector( 0, 0, 2 ), 120 ) )
 	if not startArea then
 		startArea, startId = validNavArea( navmesh.GetNearestNavArea( ply:GetPos() + Vector( 0, 0, 2 ), true ) )
 	end

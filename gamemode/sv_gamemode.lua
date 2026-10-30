@@ -311,6 +311,22 @@ function CON.ChooseSpawnPos( ply )
 			return jitterSpawnPos( b:GetPos() ), angle_zero
 		end
 	end
+	-- last resort: an UNCLAIMED neutral spawn (no capture link, or linked to
+	-- a point nobody owns yet) is open ground any team may use. Without this
+	-- a map holding only spawn markers - no team bases, no captured points -
+	-- had zero available spawns and every deployment (bots included) fell
+	-- through to the engine's default map spawns instead (live test: bots
+	-- never appeared on the placed spawn points). As soon as a team captures
+	-- a linked point the spawn belongs to them and the enemy drops back to
+	-- the other options.
+	for _, sp in ipairs( CON.Register.spawn ) do
+		if IsValid( sp ) and sp:GetNWInt( "con_team", 0 ) == 0 then
+			local link = sp:GetNWEntity( "con_link" )
+			if not IsValid( link ) or link:GetNWInt( "con_owner", 0 ) == 0 then
+				return jitterSpawnPos( sp:GetPos() ), sp:GetAngles()
+			end
+		end
+	end
 	return nil, nil
 end
 
