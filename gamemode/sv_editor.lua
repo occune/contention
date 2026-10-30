@@ -246,13 +246,13 @@ net.Receive( "con_editor", function( len, ply )
 			CON.Chat( ply, "Aim the crosshair at the ground to place there." )
 			return nil
 		end
-		-- out-of-world gate: hits below the void threshold live inside the
-		-- sealed void basins (the vehicle kill sweep scraps anything below
-		-- the same line) - a crosshair ray can reach in there through floor
-		-- gaps (live report: jalopy/APC spawns appeared in the basin and died
-		-- instantly at z -11128)
-		if pos.z < CON.GetConfig( "VoidZ", -6000 ) then
-			CON.Chat( ply, "That ray hit inside the out-of-world void; nothing placed." )
+		-- out-of-world gate: the playfield's low extreme comes FROM THE
+		-- NAVMESH, not a fixed z - gm_bigcity sits ~11000 units below the
+		-- plane, so absolute thresholds (the old z<-6000 kill line, and my
+		-- first pass here) treat every legit street hit as void (live
+		-- report: nothing placed anywhere on the map)
+		if CON.OutOfWorld( pos ) then
+			CON.Chat( ply, "That ray hit below the mapped playfield; nothing placed." )
 			return nil
 		end
 		-- vehicle feasibility check: real drop-off ground + inside the

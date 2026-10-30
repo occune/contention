@@ -273,6 +273,33 @@ local function spawnOpen( sp )
 	return not IsValid( link ) or link:GetNWInt( "con_owner", 0 ) == 0
 end
 
+-- Out-of-world: below the playfield's low extreme is dead air. The test is
+-- NAVMESH-relative on purpose: gm_bigcity's street level sits near z -11100,
+-- so an absolute threshold (the old fixed z<-6000 vehicle kill line, and my
+-- first placement gate) flagged the ENTIRE playfield as void (live report:
+-- nothing places anywhere after the gate shipped). The kill line derives
+-- once, lazily, from the lowest navmesh area minus a 1500u bin; on maps
+-- without a navmesh there is no line at all and the test is always false.
+function CON.OutOfWorld( pos )
+	if not navmesh.IsLoaded() then return false end
+	if CON.NavKillLine == nil then
+		local ok, areas = pcall( navmesh.GetAllNavAreas )
+		CON.NavKillLine = false -- marked unavailable if the scan fails
+		if ok and type( areas ) == "table" and #areas > 0 then
+			local low
+			for _, area in ipairs( areas ) do
+				local c = area.GetCenter and area:GetCenter()
+				if c and ( low == nil or c.z < low ) then low = c.z end
+			end
+			if low ~= nil then
+				CON.NavKillLine = low - 1500
+				print( string.format( "[Contention] Out-of-world line set at z %.0f (lowest nav area %.0f).", CON.NavKillLine, low ) )
+			end
+		end
+	end
+	return CON.NavKillLine ~= false and pos.z < CON.NavKillLine
+end
+
 function CON.GetSpawnablesForPlayer( ply )
 	local teamId = ply:Team()
 	local out = {}

@@ -360,9 +360,13 @@ hook.Add( "Think", "contention_tau", function()
 	local dt = FrameTime()
 	if dt == 0 then return end
 
-	-- out-of-world safety: any live vehicle that falls off the map is scrapped
+	-- out-of-world safety: a vehicle in a deep dead zone is scrapped. The
+	-- line derives from the navmesh (see CON.OutOfWorld) - gm_bigcity's
+	-- street level sits near z -11100, so the old fixed z<-6000 line was
+	-- ABOVE the playfield and scrapped every freshly spawned vehicle
+	-- instantly (live report: "vehicles exploding seconds after spawn")
 	for veh, st in pairs( LIVE ) do
-		if IsValid( veh ) and veh:GetPos().z < CON.GetConfig( "VoidZ", -6000 ) then
+		if IsValid( veh ) and CON.OutOfWorld( veh:GetPos() ) then
 			CON.Vehicles.Explode( veh, "fell out of the world" )
 		end
 	end

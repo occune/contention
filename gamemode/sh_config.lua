@@ -18,7 +18,7 @@ CON.TeamNames = {
 	[CON.TEAM_RESISTANCE] = "Resistance",
 }
 
-CON.BUILD = 5 -- bumped with client/HUD-visible changes; load lines print it so testers verify their build at a glance
+CON.BUILD = 6 -- bumped with client/HUD-visible changes; load lines print it so testers verify their build at a glance
 
 CON.Config = {
 	-- Round / tickets
@@ -42,7 +42,6 @@ CON.Config = {
 
 	-- Vehicles
 	VehicleRespawnTime = 40,
-	VoidZ = -6000, -- out-of-world line: marker placements below are refused and vehicles below are scrapped (gm_bigcity's sealed void basins sit at z -11128)
 
 	-- Abilities / gadgets
 	MaxTurretsPerPlayer = 2,

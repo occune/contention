@@ -108,9 +108,11 @@ The `con_deploy` console command opens the same menu if you've rebound F4.
 
 Vehicle spawns are placed in the editor; destroyed vehicles respawn after a delay.
 Markers only raise a vehicle on *real* ground — a solid floor close below AND a
-scannable navmesh area nearby. Placements over sealed map void (the deep z -111xx
-skybox/void basins) are rejected; the marker keeps re-trying and notes the
-reason in console.
+navmesh area within reach. The out-of-world line (marker placement refusals and
+the vehicle scrap sweep) is derived from the lowest navmesh area rather than a
+fixed z: gm_bigcity's whole playfield sits near z -11100, so absolute thresholds
+like "below -6000" wrongly scrapping legitimate street vehicles is exactly how
+"vehicles exploding seconds after spawn" started.
 
 ## Map editor (Zeus-style)
 
