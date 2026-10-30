@@ -1,0 +1,490 @@
+-- Server: gamemode core. Teams, round state, tickets, loadouts, spawns, deaths.
+
+-- Network strings -----------------------------------------------------------
+util.AddNetworkString( "con_fx_beam" )
+util.AddNetworkString( "con_class" )        -- client -> server: choose class
+util.AddNetworkString( "con_spawn_sel" )    -- client -> server: choose spawn point
+util.AddNetworkString( "con_deploy" )       -- client -> server: spawn now
+util.AddNetworkString( "con_editor" )       -- client -> server: editor ops
+util.AddNetworkString( "con_editor_perm" )  -- client -> server: ask for editor
+util.AddNetworkString( "con_editor_perm_res" ) -- server -> client: answer
+util.AddNetworkString( "con_notify" )       -- server -> client: center notifications
+
+-- Global state --------------------------------------------------------------
+CON.Round = { state = 0, startedAt = 0, winner = 0, overAt = 0 } -- 0 warmup, 1 active, 2 over
+CON.Tickets = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
+CON.Register = { capture = {}, spawn = {}, vehicle = {} } -- filled by entities
+
+local CFG = CON.Config
+
+local function GetKey( id )
+	return "con_tickets_" .. id
+end
+
+function CON.UpdateTicketGlobals()
+	for _, t in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
+		SetGlobalInt( GetKey( t ), math.max( CON.Tickets[ t ] or 0, 0 ) )
+	end
+end
+
+function CON.RegisterCapture( ent )
+	if table.HasValue( CON.Register.capture, ent ) then return end
+	table.insert( CON.Register.capture, ent )
+end
+
+function CON.RegisterSpawn( ent )
+	if table.HasValue( CON.Register.spawn, ent ) then return end
+	table.insert( CON.Register.spawn, ent )
+end
+
+function CON.RegisterVehicleSpawn( ent )
+	if table.HasValue( CON.Register.vehicle, ent ) then return end
+	table.insert( CON.Register.vehicle, ent )
+end
+
+function CON.GetCapturePoints()
+	local out = {}
+	for _, e in ipairs( CON.Register.capture ) do
+		if IsValid( e ) then table.insert( out, e ) end
+	end
+	return out
+end
+
+function CON.CountFlags( teamId )
+	local n = 0
+	for _, cp in ipairs( CON.GetCapturePoints() ) do
+		if cp:GetNWInt( "con_owner", 0 ) == teamId then n = n + 1 end
+	end
+	return n
+end
+
+-- Teams ---------------------------------------------------------------------
+function CON.SetupTeams()
+	team.SetUp( CON.TEAM_COMBINE, "Combine", CON.Colors[ CON.TEAM_COMBINE ] )
+	team.SetUp( CON.TEAM_RESISTANCE, "Resistance", CON.Colors[ CON.TEAM_RESISTANCE ] )
+end
+CON.SetupTeams()
+
+-- Round lifecycle -----------------------------------------------------------
+function CON.CleanupDynamic()
+	for _, c in ipairs( { "contention_turret", "contention_ammo_crate", "contention_respawn_beacon" } ) do
+		for _, e in ipairs( ents.FindByClass( c ) ) do e:Remove() end
+	end
+	CON.Vehicles.Cleanup()
+end
+
+function CON.StartRound()
+	CON.CleanupDynamic()
+	CON.Tickets[ CON.TEAM_COMBINE ] = CFG.StartTickets
+	CON.Tickets[ CON.TEAM_RESISTANCE ] = CFG.StartTickets
+	CON.UpdateTicketGlobals()
+	CON.Round = { state = 1, startedAt = CurTime(), winner = 0, overAt = 0 }
+	SetGlobalInt( "con_round_state", 1 )
+	SetGlobalFloat( "con_round_endat", CurTime() + CFG.RoundTime )
+	SetGlobalInt( "con_round_winner", 0 )
+	CON.ResetFlags()
+
+	for _, ply in ipairs( player.GetAll() ) do
+		ply.conSpawnChosen = nil
+		ply.conReady = false
+		if CON.IsCombatTeam( ply:Team() ) then ply:Spawn() end
+	end
+
+	CON.ChatAll( "Conquest started! Capture and hold control points to bleed the enemy tickets." )
+	hook.Run( "ContentionRoundStart" )
+end
+
+function CON.EndRound( winner )
+	if CON.Round.state ~= 1 then return end
+	CON.Round.state = 2
+	CON.Round.winner = winner or 0
+	CON.Round.overAt = CurTime()
+	SetGlobalInt( "con_round_state", 2 )
+	SetGlobalInt( "con_round_winner", CON.Round.winner )
+	SetGlobalFloat( "con_round_endat", 0 )
+	CON.ChatAll( ( CON.TeamName( CON.Round.winner ) ) .. " has won the round!" )
+	hook.Run( "ContentionRoundEnd", CON.Round.winner )
+end
+
+function CON.RestartRound( delay )
+	timer.Simple( delay or 8, function()
+		if CON.Round.state == 2 then CON.StartRound() end
+	end )
+end
+
+-- Chat helpers --------------------------------------------------------------
+function CON.ChatAll( msg )
+	for _, ply in ipairs( player.GetAll() ) do
+		ply:ChatPrint( "[Contention] " .. msg )
+	end
+	print( "[Contention] " .. msg )
+end
+
+CON.Chat = CON.Chat
+
+function CON.CenterNotifyAll( msg, life )
+	net.Start( "con_notify" )
+	net.WriteString( msg )
+	net.WriteFloat( life or 4 )
+	net.Broadcast()
+end
+
+function CON.Chat( ply, msg )
+	if IsValid( ply ) then ply:ChatPrint( "[Contention] " .. msg ) end
+end
+
+function CON.CenterNotify( ply, msg, life )
+	net.Start( "con_notify" )
+	net.WriteString( msg )
+	net.WriteFloat( life or 4 )
+	net.Send( ply )
+end
+
+-- Tickets -------------------------------------------------------------------
+function CON.AddTickets( teamId, delta )
+	CON.Tickets[ teamId ] = math.max( ( CON.Tickets[ teamId ] or 0 ) + delta, 0 )
+	CON.UpdateTicketGlobals()
+end
+
+local bleedAccum = 0
+
+function GM:Think()
+	if CON.Round.state ~= 1 then return end
+
+	local timeLeft = GetGlobalFloat( "con_round_endat", 0 ) - CurTime()
+	if timeLeft <= 0 then
+		local a = CON.Tickets[ CON.TEAM_COMBINE ]
+		local b = CON.Tickets[ CON.TEAM_RESISTANCE ]
+		if a > b then
+			CON.EndRound( CON.TEAM_COMBINE )
+		elseif b > a then
+			CON.EndRound( CON.TEAM_RESISTANCE )
+		else
+			CON.EndRound( 0 )
+		end
+		CON.RestartRound( 10 )
+		return
+	end
+
+	bleedAccum = bleedAccum + FrameTime()
+	if bleedAccum >= CFG.BleedInterval then
+		bleedAccum = 0
+		local f1 = CON.CountFlags( CON.TEAM_COMBINE )
+		local f2 = CON.CountFlags( CON.TEAM_RESISTANCE )
+		if f1 > f2 then
+			CON.AddTickets( CON.TEAM_RESISTANCE, -CFG.TicketsPerFlagAdvantage * ( f1 - f2 ) )
+		elseif f2 > f1 then
+			CON.AddTickets( CON.TEAM_COMBINE, -CFG.TicketsPerFlagAdvantage * ( f2 - f1 ) )
+		end
+
+		if CON.Tickets[ CON.TEAM_COMBINE ] <= 0 then
+			CON.EndRound( CON.TEAM_RESISTANCE )
+			CON.RestartRound( 10 )
+		elseif CON.Tickets[ CON.TEAM_RESISTANCE ] <= 0 then
+			CON.EndRound( CON.TEAM_COMBINE )
+			CON.RestartRound( 10 )
+		end
+	end
+end
+
+-- Spawns --------------------------------------------------------------------
+local function spawnAvailable( sp, teamId )
+	local fixed = sp:GetNWInt( "con_team", 0 )
+	if fixed == teamId then return true end
+	if fixed ~= 0 then return false end
+	local link = sp:GetNWEntity( "con_link" )
+	if not IsValid( link ) then return false end
+	return link:GetNWInt( "con_owner", 0 ) == teamId
+end
+
+function CON.GetSpawnablesForPlayer( ply )
+	local teamId = ply:Team()
+	local out = {}
+	for _, sp in ipairs( CON.Register.spawn ) do
+		if IsValid( sp ) and spawnAvailable( sp, teamId ) then
+			local fixed = sp:GetNWInt( "con_team", 0 )
+			local label
+			if fixed ~= 0 then
+				label = CON.TeamName( fixed ) .. " Base"
+			else
+				local link = sp:GetNWEntity( "con_link" )
+				label = "Point " .. ( IsValid( link ) and link:GetNWString( "con_name", "?" ) or "?" )
+			end
+			table.insert( out, { ent = sp, label = label, kind = "spawn" } )
+		end
+	end
+	for _, b in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
+		if b:GetNWInt( "con_owner", 0 ) == teamId then
+			table.insert( out, { ent = b, label = "Squad Beacon", kind = "beacon" } )
+		end
+	end
+	return out
+end
+
+local function jitterSpawnPos( pos )
+	local tr = util.TraceLine( {
+		start = pos + Vector( math.random( -50, 50 ), math.random( -50, 50 ), 24 ),
+		endpos = pos + Vector( math.random( -50, 50 ), math.random( -50, 50 ), 8 ),
+		mask = MASK_SOLID,
+	} )
+	return tr.HitPos + Vector( 0, 0, 4 )
+end
+
+function CON.ChooseSpawnPos( ply )
+	local teamId = ply:Team()
+	local chosen = ply.conSpawnChosen
+	if IsValid( chosen ) then
+		local ok = false
+		if chosen:GetClass() == "contention_respawn_beacon" then
+			ok = chosen:GetNWInt( "con_owner", 0 ) == teamId
+		elseif chosen:GetClass() == "contention_spawn_point" then
+			ok = spawnAvailable( chosen, teamId )
+		end
+		if ok then
+			return jitterSpawnPos( chosen:GetPos() ), chosen:GetAngles()
+		end
+	end
+
+	-- automatic: prefer base spawns, else any available
+	for _, sp in ipairs( CON.Register.spawn ) do
+		if IsValid( sp ) and sp:GetNWInt( "con_team", 0 ) ~= 0 and spawnAvailable( sp, teamId ) then
+			return jitterSpawnPos( sp:GetPos() ), sp:GetAngles()
+		end
+	end
+	for _, sp in ipairs( CON.Register.spawn ) do
+		if IsValid( sp ) and spawnAvailable( sp, teamId ) then
+			return jitterSpawnPos( sp:GetPos() ), sp:GetAngles()
+		end
+	end
+	for _, b in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
+		if b:GetNWInt( "con_owner", 0 ) == teamId then
+			return jitterSpawnPos( b:GetPos() ), angle_zero
+		end
+	end
+	return nil, nil
+end
+
+-- Loadout -------------------------------------------------------------------
+function CON.GiveLoadout( ply )
+	local classId = ply.conClass or "assault"
+	local teamId = ply:Team()
+	ply:StripWeapons()
+	ply:StripAmmo()
+
+	local primary
+	for _, wepClass in ipairs( CON.GetLoadout( classId, teamId ) ) do
+		local wep = ply:Give( wepClass )
+		if IsValid( wep ) then
+			local reserve = wep.ContentionReserve
+			local at = wep:GetPrimaryAmmoType()
+			if reserve and at and at >= 0 then
+				ply:GiveAmmo( reserve, at, true )
+			end
+			if not primary then primary = wepClass end
+		end
+	end
+
+	if primary then ply:SelectWeapon( primary ) end
+end
+
+-- Used by ammo crates (ammo pack gadget), also called by the welder's big-fix mode.
+local REFILL = {
+	["SMG1"] = 120,
+	["AR2"] = 90,
+	["Buckshot"] = 32,
+	["357"] = 18,
+}
+
+function CON.RefillPlayerAmmo( ply )
+	if not IsValid( ply ) or not ply:Alive() then return end
+	for ammo, amount in pairs( REFILL ) do
+		local cur = ply:GetAmmoCount( ammo )
+		ply:GiveAmmo( amount, ammo, true )
+		if ply:GetAmmoCount( ammo ) < cur then
+			ply:GiveAmmo( cur, ammo, true ) -- never reduce existing reserves
+		end
+	end
+	for _, wep in ipairs( ply:GetWeapons() ) do
+		if IsValid( wep ) and wep.ContentionGun then
+			wep:SetClip1( wep:GetMaxClip1() )
+		end
+	end
+end
+
+-- Player hooks --------------------------------------------------------------
+function GM:PlayerInitialSpawn( ply )
+	-- balance teams: track humans and bots separately takes lower count first
+	local pending = CON.BotsTakePending( ply )
+	if pending then
+		ply:SetTeam( pending )
+	elseif CON.IsCombatTeam( ply:Team() ) then
+		-- keep
+	else
+		local n1 = 0
+		local n2 = 0
+		for _, other in ipairs( player.GetAll() ) do
+			if other ~= ply then
+				if other:Team() == CON.TEAM_COMBINE then n1 = n1 + 1 end
+				if other:Team() == CON.TEAM_RESISTANCE then n2 = n2 + 1 end
+			end
+		end
+		ply:SetTeam( n1 <= n2 and CON.TEAM_COMBINE or CON.TEAM_RESISTANCE )
+	end
+
+	ply.conClass = ply.conClass or "assault"
+	ply:SetNWString( "con_class", ply.conClass )
+	ply.conReady = false
+	ply.conSpawnChosen = nil
+end
+
+function GM:PlayerSpawn( ply )
+	local teamId = ply:Team()
+	ply:UnSpectate()
+	ply:GodDisable()
+	ply:SetupHands()
+
+	local class = CON.GetClassOrDefault( ply.conClass )
+	ply:SetModel( CON.GetClassModel( ply.conClass, teamId ) )
+	ply:SetWalkSpeed( class.speeds.walk )
+	ply:SetRunSpeed( class.speeds.run )
+	ply:SetJumpPower( 190 )
+	ply:SetHealth( class.health )
+	ply:SetMaxHealth( class.health )
+	if class.armor > 0 then ply:SetArmor( class.armor ) else ply:SetArmor( 0 ) end
+	ply:SetNWString( "con_class", ply.conClass or "assault" )
+	ply:SetNWFloat( "con_spawnedat", CurTime() )
+	ply.conReady = false
+
+	CON.GiveLoadout( ply )
+
+	local pos, ang = CON.ChooseSpawnPos( ply )
+	if pos then
+		ply:SetPos( pos )
+		ply:SetAngles( ang or angle_zero )
+		ply:SetEyeAngles( ang or angle_zero )
+	end
+	ply.conSpawnChosen = nil
+
+	hook.Run( "ContentionPlayerSpawned", ply )
+end
+
+function GM:PlayerSetHandsModel( ply, ent )
+	if ply:Team() == CON.TEAM_COMBINE then
+		ent:SetModel( "models/weapons/c_arms_combine.mdl" )
+	else
+		ent:SetModel( "models/weapons/c_arms_citizen.mdl" )
+	end
+	return true
+end
+
+function GM:PlayerDeath( victim, inflictor, attacker )
+	victim.conDiedAt = CurTime()
+	victim.conReady = false
+	victim.conSpawnChosen = nil
+	victim:SetNWFloat( "con_diedat", CurTime() )
+
+	if CON.Round.state ~= 1 then return end
+	if not CON.IsCombatTeam( victim:Team() ) then return end
+
+	CON.AddTickets( victim:Team(), -CFG.TicketsPerDeath )
+
+	if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim and CON.IsCombatTeam( attacker:Team() ) and attacker:Team() ~= victim:Team() then
+		attacker:SetNWInt( "con_kills", attacker:GetNWInt( "con_kills", 0 ) + 1 )
+	end
+	victim:SetNWInt( "con_deaths", victim:GetNWInt( "con_deaths", 0 ) + 1 )
+
+	if CON.Tickets[ victim:Team() ] <= 0 then
+		local winner = victim:Team() == CON.TEAM_COMBINE and CON.TEAM_RESISTANCE or CON.TEAM_COMBINE
+		CON.EndRound( winner )
+		CON.RestartRound( 10 )
+	end
+end
+
+function GM:PlayerDeathThink( ply )
+	if not CON.IsCombatTeam( ply:Team() ) then return false end
+	if CON.Round.state == 2 then return false end
+	if CON.Round.state == 0 then return true end
+
+	local diedAt = ply.conDiedAt or CurTime()
+	if CurTime() - diedAt < CFG.RespawnDelay then return false end
+
+	if ply:IsBot() then
+		ply.conReady = true
+	end
+
+	if not ply.conReady then
+		-- humans: wait for deploy selection (deploy button sets conReady)
+		if CurTime() - diedAt > CFG.RespawnDelay + CFG.AutoDeployExtra then
+			ply.conReady = true
+		end
+	end
+
+	return ply.conReady == true
+end
+
+function GM:PlayerCanPickupWeapon( ply, wep )
+	local cls = wep:GetClass()
+	if string.find( cls, "^contention_", 1, false ) then return true end
+	return false
+end
+
+function GM:PlayerShouldTakeDamage( victim, attacker )
+	if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim then
+		if attacker:Team() ~= CON.TEAM_NONE and attacker:Team() == victim:Team() then return false end
+	end
+	return true
+end
+
+function GM:CanPlayerSuicide( ply )
+	return CON.Round.state ~= 2
+end
+
+-- Client -> server receivers ------------------------------------------------
+net.Receive( "con_class", function( len, ply )
+	local id = net.ReadString()
+	if not CON.GetClass( id ) then return end
+	ply.conClass = id
+	ply:SetNWString( "con_class", id )
+	if ply:Alive() then
+		CON.Chat( ply, "Class change applies on your next respawn." )
+	end
+end )
+
+net.Receive( "con_spawn_sel", function( len, ply )
+	local sp = net.ReadEntity()
+	if not IsValid( sp ) then return end
+	local cls = sp:GetClass()
+	if cls ~= "contention_spawn_point" and cls ~= "contention_respawn_beacon" then return end
+	ply.conSpawnChosen = sp
+end )
+
+net.Receive( "con_deploy", function( len, ply )
+	if not ply:Alive() then
+		ply.conReady = true
+	end
+end )
+
+-- Startup -------------------------------------------------------------------
+function GM:InitPostEntity()
+	CON.Editor.LoadMapData()
+	if CON.Round.state ~= 1 then
+		CON.StartRound()
+	end
+	hook.Run( "ContentionInitialized" )
+end
+
+-- Admin console commands ----------------------------------------------------
+concommand.Add( "con_restart", function( ply )
+	if IsValid( ply ) and not ply:IsAdmin() then return end
+	CON.StartRound()
+	CON.CenterNotifyAll( "Round restarted", 3 )
+end )
+
+-- Fallback: overwritten by sv_bots when it loads.
+function CON.BotsTakePending( ply )
+	return nil
+end
+
+concommand.Add( "con_tickets", function( ply )
+	print( "Combine tickets: " .. CON.Tickets[ CON.TEAM_COMBINE ] .. " | Resistance: " .. CON.Tickets[ CON.TEAM_RESISTANCE ] )
+end )

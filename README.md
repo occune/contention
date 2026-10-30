@@ -1,0 +1,82 @@
+# Contention
+
+Battlefield-style Conquest for Garry's Mod: Combine vs Resistance, four classes per
+side, vehicles, abilities, offline bot support driven by `player.CreateNextBot`, and a
+built-in map editor for spawn points, capture points and vehicle respawn points.
+
+**Install:** copy or symlink this whole folder into `garrysmod/gamemodes/contention`
+(the folder name must be exactly `contention` to match `contention.txt`). Start a game
+with the Contention gamemode selected in the menu, or:
+
+```
++gamemode contention +map gm_construct
+```
+
+## Offline play / bots
+
+Bots are real `Player` entities created with `player.CreateNextBot` and driven by the
+gamemode through `GM:StartCommand` (view angles, WASD inputs, attack/reload buttons),
+with navmesh-based waypoint paths when a navmesh exists and direct steering otherwise.
+
+Bots consume player slots, so they need a **listen server** — in the GMod menu use
+*Start New Game* and pick a player count above 1 (offline LAN play). They will not
+spawn in singleplayer; the gamemode prints a warning if you try.
+
+Console:
+- `con_bots 3` — 3 bots on each team (`con_bots 2 4` for uneven)
+- `con_restart` — restart the round
+
+## Round flow (Conquest)
+
+- Both teams start with tickets. Each death costs a ticket.
+- Holding MORE capture points bleeds the losing team's tickets.
+- A team loses when its tickets hit 0; most tickets wins when the timer ends.
+- Respawns: pick any friendly-held point or base spawn in the F4 menu, then DEPLOY.
+
+## Classes (both teams, mirrored)
+
+| Class      | Loadout                                            | Gadget |
+|------------|----------------------------------------------------|--------|
+| Assault    | Contention SMG + Stim + Medkit                      | heal teammates |
+| Support    | Contention AR2 + Turret Kit + Ammo Pack (R)         | Combine Support carries a Gunship Call instead of the ammo pack |
+| Engineer   | Contention SMG + Contention Shotgun + Welding Tool  | repair vehicles & turrets |
+| Sniper     | Contention Sniper (zoom) + Respawn Beacon Kit       | temporary team spawn point |
+
+F4 opens the deploy menu (class + spawn). Changing class while alive applies on respawn.
+The `con_deploy` console command opens the same menu if you've rebound F4.
+
+## Vehicles
+
+| Vehicle            | Team       | Seats       | Notes |
+|--------------------|------------|-------------|-------|
+| Jalopy             | Resistance | 1 + driver  | press `R` in the driver seat to toggle the **Tau Cannon**; hold right-click to charge, release to fire |
+| Combine APC        | Combine    | 2 (driver / gunner) | arcaded hover-tank movement, driver WASD, gunner free-aim`
+| Combat Helicopter  | both       | 2 (pilot / gunner) | pilot: forward/back thrust, A/D strafe, jump/duck for altitude; gunner minigun |
+
+Vehicle spawns are placed in the editor; destroyed vehicles respawn after a delay.
+
+## Map editor
+
+Type `con_edit` in console (host/admin in multiplayer — everyone in singleplayer):
+
+- **Capture points**: place at aim point, + / - radius and capture time while selected.
+- **Spawn points**: Neutral (binds to the nearest capture point — flag becomes spawnable
+  when owned) or Team-fixed (base spawn usable anywhere).
+- **Vehicle spawns**: jalopy / APC / helicopter, team or both.
+- **File tab**: SAVE (data/contention/maps/<map>.json), LOAD, WIPE, re-letter.
+- Selection is category-agnostic: aim at a marker; green = selected, blue = placement.
+
+## Architecture
+
+```
+gamemode/            gamemode core (rounds, tickets, classes, bots, vehicles, editor);
+                     contains entities/ and weapons/ subfolders with the SENT/SWEP
+                     classes, hand-registered by sh_register.lua (the engine only
+                     auto-loads the lua/entities and lua/weapons workloads, and the
+                     gamemode file system only maps <name>/gamemode/**)
+gamemode/entities/    capture/spawn/vehicle points, turret, ammo crate, beacon, APC, helicopter
+gamemode/weapons/     contention_base + 4 class guns + 7 gadgets
+```
+
+Known WIP: bots do not currently board vehicles; helicopter/APC movement is arcade-style;
+balance numbers live in `gamemode/sh_config.lua`.

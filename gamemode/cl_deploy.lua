@@ -1,0 +1,230 @@
+-- Deploy menu: F4. Pick class + spawn point; DEPLOY respawns immediately when dead.
+
+CON.Deploy = { open = false, selectedClass = nil, selectedSpawn = nil }
+
+function CON.Deploy.Build()
+	local self = CON.Deploy
+	if IsValid( self.frame ) then self.frame:Remove() end
+
+	local frame = vgui.Create( "DFrame" )
+	frame:SetSize( 420, 480 )
+	frame:SetPos( ScrW() / 2 - 210, ScrH() / 2 - 250 )
+	frame:SetTitle( "Deploy — choose class and spawn" )
+	frame:SetDeleteOnClose( true )
+	frame.OnClose = function() self.open = false end
+	-- Without MakePopup the frame never receives mouse or keyboard input.
+	frame:MakePopup()
+	-- PlayerButtonDown does not fire while this panel holds the keyboard, so
+	-- the frame itself handles closing on a second F4 press.
+	frame.OnKeyCodePressed = function( pnl, code )
+		if code == KEY_F4 then
+			pnl:Close()
+		end
+	end
+	self.frame = frame
+	self.open = true
+
+	local left = frame:Add( "DListLayout" )
+	left:Dock( LEFT )
+	left:SetWide( 190 )
+	left:DockMargin( 6, 6, 2, 6 )
+
+	local right = frame:Add( "DListLayout" )
+	right:Dock( FILL )
+	right:DockMargin( 2, 6, 6, 6 )
+
+	local lp = LocalPlayer()
+
+	local clsTitle = left:Add( "DLabel" )
+	clsTitle:Dock( TOP )
+	clsTitle:SetText( "CLASSES" )
+	clsTitle:SetFont( "DermaDefaultBold" )
+	clsTitle:SizeToContents()
+
+	local clickClass = function( id )
+		self.selectedClass = id
+		net.Start( "con_class" )
+		net.WriteString( id )
+		net.SendToServer()
+		for _, b in ipairs( self.classButtons or {} ) do
+			b:SetTextColor( b.classId == id and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+		end
+	end
+
+	self.classButtons = {}
+	for _, id in ipairs( CON.ClassOrder ) do
+		local c = CON.GetClassOrDefault( id )
+		local b = left:Add( "DButton" )
+		b:Dock( TOP )
+		b:DockMargin( 0, 3, 0, 3 )
+		b:SetTall( 40 )
+		b:SetText( c.name )
+		b.classId = id
+		b:SetTextColor( ( lp:GetNWString( "con_class", "assault" ) == id ) and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+		b.DoClick = function() clickClass( id ) end
+		table.insert( self.classButtons, b )
+	end
+
+	local spTitle = right:Add( "DLabel" )
+	spTitle:Dock( TOP )
+	spTitle:SetText( "SPAWN POINTS" )
+	spTitle:SetFont( "DermaDefaultBold" )
+	spTitle:SizeToContents()
+
+	local scroll = right:Add( "DScrollPanel" )
+	scroll:Dock( TOP )
+	scroll:SetTall( 280 )
+
+	local list = vgui.Create( "DListLayout", scroll )
+	list:Dock( TOP )
+
+	local function refresh()
+		list:Clear()
+		local me = LocalPlayer()
+		if not IsValid( me ) then return end
+		local myTeam = me:Team()
+
+		local entries = {}
+		for _, sp in ipairs( ents.FindByClass( "contention_spawn_point" ) ) do
+			if IsValid( sp ) then
+				local skip = false
+				local label = "?"
+				local fixed = sp:GetNWInt( "con_team", 0 )
+				if fixed ~= 0 then
+					if fixed ~= myTeam then
+						skip = true
+					else
+						label = CON.TeamName( fixed ) .. " Base"
+					end
+				else
+					local link = sp:GetNWEntity( "con_link" )
+					if not IsValid( link ) then
+						skip = true
+					elseif link:GetNWInt( "con_owner", 0 ) ~= myTeam then
+						skip = true
+					else
+						label = link:GetNWString( "con_name", "?" )
+					end
+				end
+				if not skip then
+					table.insert( entries, { ent = sp, label = label } )
+				end
+			end
+		end
+		for _, b in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
+			if IsValid( b ) and b:GetNWInt( "con_owner", 0 ) == myTeam then
+				table.insert( entries, { ent = b, label = "Squad Beacon" } )
+			end
+		end
+
+		table.sort( entries, function( a, b ) return tostring( a.label ) < tostring( b.label ) end )
+
+		local col = CON.Colors[ myTeam ] or CON.Colors.neutral
+		for _, e in ipairs( entries ) do
+			local row = list:Add( "DButton" )
+			row:Dock( TOP )
+			row:DockMargin( 0, 2, 0, 2 )
+			row:SetTall( 26 )
+			row:SetText( e.label )
+			row:SetTextColor( Color( col.r, col.g, col.b ) )
+			row.DoClick = function()
+				self.selectedSpawn = e.ent
+				net.Start( "con_spawn_sel" )
+				net.WriteEntity( e.ent )
+				net.SendToServer()
+			end
+		end
+
+		if #entries == 0 then
+			local empty = list:Add( "DLabel" )
+			empty:Dock( TOP )
+			empty:SetText( "No available spawn points." )
+			empty:SizeToContents()
+		end
+	end
+	self.refresh = refresh
+	refresh()
+
+	local refreshBtn = right:Add( "DButton" )
+	refreshBtn:Dock( TOP )
+	refreshBtn:DockMargin( 0, 4, 0, 4 )
+	refreshBtn:SetTall( 24 )
+	refreshBtn:SetText( "REFRESH LIST" )
+	refreshBtn.DoClick = refresh
+
+	local deploy = right:Add( "DButton" )
+	deploy:Dock( BOTTOM )
+	deploy:DockMargin( 0, 8, 0, 0 )
+	deploy:DockPadding( 4, 4, 4, 4 )
+	deploy:SetTall( 44 )
+	deploy:SetFont( "DermaLarge" )
+	deploy:SetText( "DEPLOY" )
+	deploy.DoClick = function()
+		if self.selectedClass then
+			net.Start( "con_class" )
+			net.WriteString( self.selectedClass )
+			net.SendToServer()
+		end
+		net.Start( "con_deploy" )
+		net.SendToServer()
+		if IsValid( LocalPlayer() ) and LocalPlayer():Alive() then
+			chat.AddText( Color( 140, 200, 255 ), "[Contention] ", color_white, "Loadout queued — applies on your next respawn." )
+		else
+			frame:Remove()
+		end
+	end
+
+	-- auto-refresh the spawn list every 2s while open
+	timer.Create( "con_deploy_refresh", 2, 0, function()
+		if not IsValid( frame ) then
+			timer.Remove( "con_deploy_refresh" )
+			return
+		end
+		if not CON.Deploy.open then
+			timer.Remove( "con_deploy_refresh" )
+			return
+		end
+		refresh()
+	end )
+end
+
+function CON.Deploy.Toggle()
+	if CON.Deploy.open then
+		if IsValid( CON.Deploy.frame ) then CON.Deploy.frame:Remove() end
+		CON.Deploy.open = false
+	else
+		CON.Deploy.Build()
+	end
+end
+
+local lastToggleAt = 0
+
+-- A single F4 press can arrive through both the spare2 bind and the raw input
+-- hook; debounce so the menu can't open and instantly close itself.
+local function ToggleDeploy()
+	local now = RealTime()
+	if not IsValid( LocalPlayer() ) then return end
+	if now - lastToggleAt < 0.15 then return end
+	lastToggleAt = now
+
+	CON.Deploy.Toggle()
+end
+
+-- Raw key handler: works even when F4 has been rebound away from spare2.
+-- Only fires while no keyboard-enabled panel (like this menu) holds input.
+function GM:PlayerButtonDown( ply, btn )
+	if ply ~= LocalPlayer() then return end
+	if btn ~= KEY_F4 then return end
+	if not IsFirstTimePredicted() then return end
+
+	ToggleDeploy()
+end
+
+-- The standard spare2 bind is F4.
+function GM:ShowSpare2()
+	ToggleDeploy()
+end
+
+-- Console fallback: bindable to any key and usable in singleplayer or while
+-- the menu is already open (con_deploy toggles).
+concommand.Add( "con_deploy", ToggleDeploy )

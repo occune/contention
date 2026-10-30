@@ -1,0 +1,10 @@
+"contention"
+{
+	"title"		"Contention"
+	"type"		"gamemode"
+	"maps"		"^gm_|^d1_|^dm_|^con_"
+	"menusystem"	"1"
+
+	"author"	"contention"
+	"description"	"Battlefield-style Combine vs Resistance conquest with classes, vehicles, abilities, bots and an in-game map editor."
+}

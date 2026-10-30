@@ -1,0 +1,327 @@
+-- Vehicle system: defs, spawning, scripted health, explosions, jalopy Tau cannon.
+
+CON.Vehicles = {}
+
+CON.Vehicles.Defs = {
+	jalopy = {
+		key = "jalopy",
+		name = "Jalopy",
+		cls = "prop_vehicle_jeep",
+		model = "models/vehicle.mdl",
+		script = "scripts/vehicles/jalopy.txt",
+		team = CON.TEAM_RESISTANCE,
+		health = 700,
+		tau = true,
+	},
+	apc = {
+		key = "apc",
+		name = "Combine APC",
+		cls = "contention_veh_apc",
+		team = CON.TEAM_COMBINE,
+		health = 1500,
+	},
+	heli = {
+		key = "heli",
+		name = "Combat Helicopter",
+		cls = "contention_veh_heli",
+		team = 0, -- set per spawn point (both sides get helis)
+		health = 1000,
+	},
+}
+
+CON.Vehicles.Live = {}  -- vehicle ent -> { hp, max, spawner }
+CON.Vehicles.Tau = {}   -- jalopy ent -> tau cannon state
+
+local DEF_LOOKUP = CON.Vehicles.Defs
+local LIVE = CON.Vehicles.Live
+local TAU = CON.Vehicles.Tau
+
+function CON.Vehicles.GetDef( key )
+	return DEF_LOOKUP[ key ]
+end
+
+function CON.Vehicles.SpawnVehicle( vehKey, spawner )
+	local def = DEF_LOOKUP[ vehKey ]
+	if not def then return nil end
+
+	local pos = IsValid( spawner ) and spawner:GetPos() or Vector( 0, 0, 0 )
+	local ang = IsValid( spawner ) and spawner:GetAngles() or angle_zero
+
+	local ent
+	if def.cls == "prop_vehicle_jeep" then
+		ent = ents.Create( "prop_vehicle_jeep" )
+		if not IsValid( ent ) then return nil end
+		ent:SetKeyValue( "vehiclescript", def.script )
+		ent:SetKeyValue( "VehicleLocked", "0" )
+		ent:SetModel( def.model )
+		ent:SetPos( pos )
+		ent:SetAngles( ang )
+		ent:Spawn()
+		ent:Activate()
+	else
+		ent = ents.Create( def.cls )
+		if not IsValid( ent ) then return nil end
+		ent:SetPos( pos )
+		ent:SetAngles( ang )
+		ent:Spawn()
+		ent:Activate()
+	end
+
+	if not IsValid( ent ) then return nil end
+
+	local team = 0
+	if IsValid( spawner ) and spawner.GetNWInt then
+		team = spawner:GetNWInt( "con_team", 0 )
+	end
+	if team == 0 then team = def.team or 0 end
+
+	ent:SetNWString( "con_vehtype", vehKey )
+	ent:SetNWInt( "con_owner", team )
+	ent:SetNWFloat( "con_vhp", def.health )
+	ent:SetNWFloat( "con_vhpmax", def.health )
+	if IsValid( spawner ) then
+		ent:SetNWEntity( "con_spawner", spawner )
+	end
+
+	LIVE[ ent ] = { hp = def.health, max = def.health, def = def, spawner = spawner, type = vehKey }
+
+	if def.tau then CON.Vehicles.RegisterTau( ent ) end
+
+	hook.Run( "ContentionVehicleSpawned", ent, vehKey )
+	return ent
+end
+
+function CON.Vehicles.ApplyDamage( veh, dmginfo )
+	local st = LIVE[ veh ]
+	if not st then return end
+	local dmg = dmginfo:GetDamage()
+	if dmg <= 0 then return end
+
+	st.hp = st.hp - dmg
+	veh:SetNWFloat( "con_vhp", math.max( st.hp, 0 ) )
+
+	if st.hp <= 0 then
+		CON.Vehicles.Explode( veh )
+		return
+	end
+
+	local fx = EffectData()
+	fx:SetOrigin( veh:WorldSpaceCenter() )
+	fx:SetNormal( Vector( 0, 0, 1 ) )
+	fx:SetScale( 0.6 )
+	util.Effect( "MuzzleFlash", fx )
+end
+
+function CON.Vehicles.Explode( veh )
+	local st = LIVE[ veh ]
+	if IsValid( veh ) then
+		local pos = veh:WorldSpaceCenter()
+
+		-- kill occupants
+		for _, ply in ipairs( player.GetAll() ) do
+			if ply:Alive() and ply:InVehicle() then
+				local seat = ply:GetVehicle()
+				if seat == veh or ( IsValid( seat ) and seat:GetNWEntity( "con_vehicle" ) == veh ) then
+					CON.Damage( ply, 10000, veh, veh, DMG_BLAST )
+				end
+			end
+		end
+
+		CON.Explosion( pos, 380, 130, veh, veh )
+
+		if st and IsValid( st.spawner ) then
+			st.spawner:SetNWFloat( "con_cooldown", CurTime() + CON.GetConfig( "VehicleRespawnTime", 40 ) )
+		end
+
+		LIVE[ veh ] = nil
+		TAU[ veh ] = nil
+		veh:Remove()
+	end
+	hook.Run( "ContentionVehicleDestroyed", veh )
+end
+
+function CON.Vehicles.Cleanup()
+	for veh in pairs( LIVE ) do
+		if IsValid( veh ) then veh:Remove() end
+	end
+	LIVE = {}
+	CON.Vehicles.Live = LIVE
+	TAU = {}
+	CON.Vehicles.Tau = TAU
+end
+
+function CON.Vehicles.IsLive( veh )
+	return LIVE[ veh ] ~= nil
+end
+
+function CON.Vehicles.Repair( veh, amount )
+	local st = LIVE[ veh ]
+	if not st or not IsValid( veh ) then return false end
+	st.hp = math.min( st.max, st.hp + amount )
+	veh:SetNWFloat( "con_vhp", st.hp )
+	return true
+end
+
+-- Engine takes over for prop_vehicle_jeep damage; we author all vehicle HP here.
+hook.Add( "EntityTakeDamage", "contention_vehiclehealth", function( target, dmginfo )
+	if not IsValid( target ) then return end
+	local st = LIVE[ target ]
+	if st then
+		local attacker = dmginfo:GetAttacker()
+		if CON.IsPlayer( attacker ) and attacker:Team() == target:GetNWInt( "con_owner", 0 ) then
+			return true -- block friendly-fire on vehicles
+		end
+		CON.Vehicles.ApplyDamage( target, dmginfo )
+		return true -- suppress engine damage handling
+	end
+	-- passenger seats channel their vehicle's health
+	local parent = target.GetNWEntity and target:GetNWEntity( "con_vehicle" )
+	if IsValid( parent ) and LIVE[ parent ] then
+		CON.Vehicles.ApplyDamage( parent, dmginfo )
+		return true
+	end
+end )
+
+-- Jalopy Tau cannon ---------------------------------------------------------
+local function tauFire( veh, driver, charge01 )
+	local phys = veh:GetPhysicsObject()
+	local def = DEF_LOOKUP.jalopy
+	local dir = driver:GetAimVector()
+	local src = veh:GetPos() + Vector( 0, 0, 52 ) + dir * 70
+
+	local dist = 1200 + 3000 * charge01
+	local tr = util.TraceLine( {
+		start = src,
+		endpos = src + dir * dist,
+		filter = { veh, driver },
+		mask = MASK_SHOT,
+	} )
+
+	local endpos = tr.HitPos
+	CON.FXBeam( src, endpos, Color( 130, 210, 255 ), 0.8 )
+
+	veh:EmitSound( "Weapon_IRifle.Single", 110, math.random( 95, 110 ) )
+
+	-- recoil impulse
+	if IsValid( phys ) then
+		phys:ApplyForceCenter( dir * -phys:GetMass() * ( 90 + 220 * charge01 ) )
+		phys:Wake()
+	end
+
+	local hitEnt = tr.Entity
+	if IsValid( hitEnt ) and not tr.HitWorld then
+		local base = 45 + 200 * charge01
+		if LIVE[ hitEnt ] or ( IsValid( hitEnt ) and hitEnt:IsPlayer() ) then
+			CON.Damage( hitEnt, base, driver, veh, DMG_SHOCK )
+		else
+			CON.Damage( hitEnt, base, driver, veh, DMG_BLAST )
+		end
+
+		-- shove phys ents / vehicles
+		local hphys = hitEnt:GetPhysicsObject()
+		if IsValid( hphys ) then
+			hphys:ApplyForceOffset( dir * 70000 * charge01, tr.HitPos )
+			hphys:Wake()
+		end
+
+		if charge01 > 0.8 then
+			local fx = EffectData()
+			fx:SetOrigin( tr.HitPos + tr.HitNormal * 4 )
+			fx:SetNormal( tr.HitNormal )
+			fx:SetScale( 1.2 )
+			util.Effect( "Explosion", fx )
+		end
+	end
+end
+
+hook.Add( "Think", "contention_tau", function()
+	local dt = FrameTime()
+	if dt == 0 then return end
+
+	-- out-of-world safety: any live vehicle that falls off the map is scrapped
+	for veh, st in pairs( LIVE ) do
+		if IsValid( veh ) and veh:GetPos().z < -6000 then
+			CON.Vehicles.Explode( veh )
+		end
+	end
+
+	for veh in pairs( TAU ) do
+		if not IsValid( veh ) then
+			TAU[ veh ] = nil
+		else
+			CON.Vehicles.TauThink( veh, dt )
+		end
+	end
+end )
+
+function CON.Vehicles.RegisterTau( veh )
+	if not TAU[ veh ] then
+		TAU[ veh ] = {
+			mode = false,
+			charge = 0,
+			prevReload = false,
+			prevAttack2 = false,
+			nextFire = 0,
+			nextBlip = 0,
+		}
+	end
+end
+
+function CON.Vehicles.TauThink( veh, dt )
+	local state = TAU[ veh ]
+	if not state then return end
+	local driver = veh:GetDriver()
+
+	if not IsValid( driver ) then
+		if state.mode or state.charge > 0 then
+			state.mode = false
+			state.charge = 0
+			veh:SetNWBool( "con_tau", false )
+			veh:SetNWFloat( "con_taucharge", 0 )
+		end
+		return
+	end
+
+	local reloadDown = driver:KeyDown( IN_RELOAD )
+	if reloadDown and not state.prevReload then
+		state.mode = not state.mode
+		state.charge = 0
+		veh:SetNWBool( "con_tau", state.mode )
+		veh:EmitSound( "buttons/button18.wav", 60 )
+	end
+	state.prevReload = reloadDown
+
+	if not state.mode then
+		veh:SetNWFloat( "con_taucharge", 0 )
+		return
+	end
+
+	local attack2Down = driver:KeyDown( IN_ATTACK2 )
+	if attack2Down then
+		state.charge = math.min( state.charge + dt, 1.75 )
+		veh:SetNWFloat( "con_taucharge", state.charge / 1.75 )
+		if state.charge > 0.2 and CurTime() >= state.nextBlip then
+			state.nextBlip = CurTime() + 0.3
+			veh:EmitSound( "buttons/blip1.wav", 60, 100 + math.floor( state.charge * 60 ) )
+			local fx = EffectData()
+			fx:SetOrigin( veh:GetPos() + Vector( 0, 0, 58 ) )
+			fx:SetScale( 0.4 )
+			util.Effect( "MuzzleFlash", fx )
+		end
+	elseif state.charge > 0.05 and not state.prevAttack2 then
+		if CurTime() >= state.nextFire then
+			state.nextFire = CurTime() + 0.35 + state.charge * 0.6
+			tauFire( veh, driver, CON.Clamp01( state.charge / 1.75 ) )
+			state.charge = 0
+			veh:SetNWFloat( "con_taucharge", 0 )
+		end
+	else
+		-- quick tap fire with the left mouse when not charging
+		if driver:KeyDown( IN_ATTACK ) and CurTime() >= state.nextFire then
+			state.nextFire = CurTime() + 0.5
+			tauFire( veh, driver, 0.12 )
+		end
+		veh:SetNWFloat( "con_taucharge", 0 )
+	end
+	state.prevAttack2 = attack2Down
+end
