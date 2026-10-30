@@ -151,7 +151,12 @@ function CON.Deploy.Build()
 end
 
 -- Server reply: rebuild the spawn rows from authoritative data (kind 1 =
--- spawn marker, 2 = squad beacon).
+-- spawn marker, 2 = squad beacon). Rows are addressed by EDICT INDEX, not
+-- by entity reference: markers outside the player's PVS never reach the
+-- client, so net.ReadEntity there returned NULL and the old code silently
+-- dropped every such row (live report: "No available spawn points." while
+-- markers were placed all over the map). The server owns validity - a
+-- selection is re-checked there before it is applied.
 CON.DeployListBuild = function( entries )
 	local self = CON.Deploy
 	if not IsValid( self.frame ) or not IsValid( self.spawnList ) then return end
@@ -159,7 +164,7 @@ CON.DeployListBuild = function( entries )
 
 	local count = 0
 	for _, e in ipairs( entries ) do
-		if IsValid( e.ent ) then
+		if e.idx and e.idx > 0 and e.label then
 			count = count + 1
 			local row = self.spawnList:Add( "DButton" )
 			row:Dock( TOP )
@@ -168,9 +173,8 @@ CON.DeployListBuild = function( entries )
 			row:SetText( e.label )
 			row:SetTextColor( Color( 40, 40, 40 ) )
 			row.DoClick = function()
-				self.selectedSpawn = e.ent
 				net.Start( "con_spawn_sel" )
-				net.WriteEntity( e.ent )
+				net.WriteUInt( e.idx, 13 )
 				net.SendToServer()
 			end
 		end
@@ -190,9 +194,9 @@ net.Receive( "con_spawnlist", function()
 	local entries = {}
 	for _ = 1, n do
 		local kind = net.ReadUInt( 2 )
-		local ent = net.ReadEntity()
+		local idx = net.ReadUInt( 13 )
 		local label = net.ReadString()
-		table.insert( entries, { ent = ent, label = label, kind = kind } )
+		table.insert( entries, { idx = idx, label = label, kind = kind } )
 	end
 	CON.DeployListBuild( entries )
 end )

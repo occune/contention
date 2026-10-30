@@ -87,7 +87,10 @@ capture point linked, or its point not owned by anyone yet) is open ground used
 by either team as a last resort — editor test maps holding only spawn markers
 deploy there, and the F4 deploy menu lists these as "Open ground spawn".
 The F4 list is server-driven (the menu asks, the server answers), so markers
-placed in Zeus a moment ago appear immediately.
+placed in Zeus a moment ago appear immediately. Rows are addressed by entity
+index rather than an entity reference, so markers stay listed and selectable
+even when they sit outside the player's view distance (they were silently
+dropped before, reading as "No available spawn points").
 Spawn spots are de-crowded: candidates fan out in expanding rings up to ~320u
 (plus a wide outer fan as a last resort before any stacked centre) and spots
 inside geometry or within 90u of a living player/bot are rejected; auto-spawns

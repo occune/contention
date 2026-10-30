@@ -274,15 +274,21 @@ net.Receive( "con_editor", function( len, ply )
 			if IsValid( e ) then
 				CON.Chat( ply, "Capture point placed." )
 				CON.BroadcastSpawnList()
+			else
+				CON.Chat( ply, "Capture point failed to create (see console)." )
 			end
 		end
 	elseif op == OP.PLACE_SPAWN then
 		local teamId = net.ReadUInt( 3 )
 		local pos = okPlace()
 		if pos then
-			CON.Editor.CreateSpawn( pos, clampTeam( teamId ) )
-			CON.Chat( ply, "Spawn point placed." )
-			CON.BroadcastSpawnList()
+			local e = CON.Editor.CreateSpawn( pos, clampTeam( teamId ) )
+			if IsValid( e ) then
+				CON.Chat( ply, "Spawn point placed." )
+				CON.BroadcastSpawnList()
+			else
+				CON.Chat( ply, "Spawn point failed to create (see console)." )
+			end
 		end
 	elseif op == OP.PLACE_VEHICLE then
 		local veh = net.ReadString()
@@ -290,9 +296,13 @@ net.Receive( "con_editor", function( len, ply )
 		local pos = okPlace( true )
 		if pos then
 			if not CON.Vehicles.GetDef( veh ) then veh = "jeep" end
-			CON.Editor.CreateVehicle( pos, veh, clampTeam( teamId ) )
-			CON.Chat( ply, "Vehicle spawn placed (" .. veh .. ")." )
-			CON.BroadcastSpawnList()
+			local e = CON.Editor.CreateVehicle( pos, veh, clampTeam( teamId ) )
+			if IsValid( e ) then
+				CON.Chat( ply, "Vehicle spawn placed (" .. veh .. ")." )
+				CON.BroadcastSpawnList()
+			else
+				CON.Chat( ply, "Vehicle spawn failed to create (see console)." )
+			end
 		end
 	elseif op == OP.DELETE then
 		local e = net.ReadEntity()

@@ -820,7 +820,13 @@ function CON.SendSpawnList( ply )
 	net.WriteUInt( #entries, 5 )
 	for _, e in ipairs( entries ) do
 		net.WriteUInt( ( e.kind == "beacon" ) and 2 or 1, 2 )
-		net.WriteEntity( e.ent )
+		-- Edict INDEX, not an entity reference: markers outside a player's
+		-- PVS never reach the client, so net.ReadEntity returned NULL there
+		-- and the deploy menu silently dropped each such row (live report:
+		-- "No available spawn points." with markers placed all over the map
+		-- from the editor flycam - PVS-distant markers are the norm). The
+		-- index resolves server-side on selection, where full knowledge lives.
+		net.WriteUInt( ( IsValid( e.ent ) and e.ent:EntIndex() or 0 ), 13 )
 		net.WriteString( e.label or "Spawn" )
 	end
 	net.Send( ply )
@@ -837,11 +843,20 @@ net.Receive( "con_spawnlist", function( _, ply )
 end )
 
 net.Receive( "con_spawn_sel", function( len, ply )
-	local sp = net.ReadEntity()
+	local idx = net.ReadUInt( 13 )
+	local sp = ( idx ~= 0 ) and Entity( idx ) or nil
 	if not IsValid( sp ) then return end
 	local cls = sp:GetClass()
 	if cls ~= "contention_spawn_point" and cls ~= "contention_respawn_beacon" then return end
-	ply.conSpawnChosen = sp
+	-- selection must come from the sender's OWN filtered list (the index
+	-- form means the client never validated identity - a raw message could
+	-- otherwise pick another team's bases or beacons straight off the wire)
+	for _, e in ipairs( CON.GetSpawnablesForPlayer( ply ) or {} ) do
+		if e.ent == sp then
+			ply.conSpawnChosen = sp
+			return
+		end
+	end
 end )
 
 net.Receive( "con_team", function( len, ply )
