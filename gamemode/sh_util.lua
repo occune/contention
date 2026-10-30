@@ -92,13 +92,3 @@ end
 function CON.Clamp01( n )
 	return math.Clamp( n, 0, 1 )
 end
-
-function CON.Scanner( classnames )
-	local out = {}
-	for _, c in ipairs( classnames ) do
-		for _, e in ipairs( ents.FindByClass( c ) ) do
-			table.insert( out, e )
-		end
-	end
-	return out
-end

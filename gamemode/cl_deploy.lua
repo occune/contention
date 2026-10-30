@@ -1,6 +1,12 @@
--- Deploy menu: F4. Pick class + spawn point; DEPLOY respawns immediately when dead.
+-- Deploy menu: F4. Pick class + spawn point; DEPLOY when dead arms the
+-- respawn at that row, DEPLOY while alive is a server-confirmed redeploy.
 
-CON.Deploy = { open = false, selectedClass = nil, selectedSpawn = nil }
+CON.Deploy = {
+	open = false,
+	selectedClass = nil,
+	selectedIdx = nil,        -- edict index of the chosen spawn row (see con_spawn_sel)
+	selectedSpawnLabel = nil, -- label echoed by the redeploy chat line
+}
 
 function CON.Deploy.Build()
 	local self = CON.Deploy
@@ -228,6 +234,16 @@ local function ToggleDeploy()
 	if not IsValid( LocalPlayer() ) then return end
 	if now - lastToggleAt < 0.15 then return end
 	lastToggleAt = now
+
+	-- A live Zeus edit session parks the body in a frozen flycam; the F4
+	-- menu would open over the flycam and DEPLOY would be refused server-side
+	-- anyway ("Finish the Zeus edit before deploying"). Blocking the toggle
+	-- here covers both entry paths - the F4 bind and the con_deploy console
+	-- command - at one chokepoint.
+	if CON.EditorClient and CON.EditorClient.open then
+		chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Close the Zeus editor first (con_edit)." )
+		return
+	end
 
 	CON.Deploy.Toggle()
 end

@@ -209,7 +209,7 @@ function CON.Editor.Save()
 	local vehicle = {}
 	for _, e in ipairs( CON.Register.vehicle ) do
 		if IsValid( e ) then
-			table.insert( vehicle, { pos = enc( e:GetPos() ), veh = e:GetNWString( "con_vehtype", "jalopy" ), team = e:GetNWInt( "con_team", 0 ) } )
+			table.insert( vehicle, { pos = enc( e:GetPos() ), veh = e:GetNWString( "con_vehtype", "jeep" ), team = e:GetNWInt( "con_team", 0 ) } )
 		end
 	end
 
@@ -242,7 +242,7 @@ function CON.Editor.LoadMapData( silent )
 		CON.Editor.CreateSpawn( dec( item.pos ), item.team or 0 )
 	end
 	for _, item in ipairs( data.vehicle or {} ) do
-		CON.Editor.CreateVehicle( dec( item.pos ), item.veh or "jalopy", item.team or 0 )
+		CON.Editor.CreateVehicle( dec( item.pos ), item.veh or "jeep", item.team or 0 )
 	end
 
 	print( "[Contention] Loaded map data: " .. path )

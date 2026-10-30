@@ -199,8 +199,6 @@ function CON.ChatAll( msg )
 	print( "[Contention] " .. msg )
 end
 
-CON.Chat = CON.Chat
-
 function CON.CenterNotifyAll( msg, life )
 	net.Start( "con_notify" )
 	net.WriteString( msg )
@@ -755,7 +753,7 @@ function GM:PlayerDeath( victim, inflictor, attacker )
 	victim:SetNWFloat( "con_diedat", CurTime() )
 
 	-- alive F4 DEPLOY = redeploy request (see the con_deploy receiver):
-	-- re-arm respawn immediately while the executin kill runs, so the
+	-- re-arm respawn immediately while the executing kill runs, so the
 	-- redeploy comes back after the plain respawn delay at the queued point
 	if victim.conRedeploy then
 		victim.conRedeploy = nil
@@ -876,10 +874,6 @@ net.Receive( "con_class", function( len, ply )
 	end
 end )
 
--- Deploy-menu list: SERVER-DRIVEN. The F4 menu asks and the reply carries
--- exactly the spawns this player may use right now, so markers placed in
--- Zeus a second ago show up immediately instead of drifting behind a
--- clientside copy of the availability rules (live report).
 -- Deploy-menu list: SERVER-DRIVEN. The F4 menu asks and the reply carries
 -- exactly the spawns this player may use right now, so markers placed in
 -- Zeus a second ago show up immediately instead of drifting behind a

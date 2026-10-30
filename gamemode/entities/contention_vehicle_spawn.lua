@@ -59,7 +59,7 @@ function ENT:Think()
 			return
 		end
 
-		self.spawned = CON.Vehicles.SpawnVehicle( self:GetNWString( "con_vehtype", "jalopy" ), self )
+		self.spawned = CON.Vehicles.SpawnVehicle( self:GetNWString( "con_vehtype", "jeep" ), self )
 		if not IsValid( self.spawned ) then
 			self.spawned = nil
 			self:SetNWFloat( "con_cooldown", CurTime() + 5 )
