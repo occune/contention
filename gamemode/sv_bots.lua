@@ -283,7 +283,7 @@ end
 
 -- A* over nav areas, heuristic = straight distance to the goal point. The
 -- closed-set/parent tables hash on the area values themselves.
-function CON.Bots.NavPath( from, to, goalPos )
+function CON.Bots.NavPath( from, to, goalPos, bans )
 	if not from or not to or not goalPos then return nil end
 	if from == to then return {} end
 	if LADDER == nil then CON.Bots.BuildLadders() end
@@ -293,6 +293,7 @@ function CON.Bots.NavPath( from, to, goalPos )
 	local inOpen = { [ from ] = true }
 	local closed = {}
 	local parent = {}
+	local nowSearch = CurTime()
 
 	while #open > 0 do
 		-- lowest f first (the frontier stays small in practice)
@@ -319,9 +320,17 @@ function CON.Bots.NavPath( from, to, goalPos )
 
 		local curG = gScore[ cur ] or 0
 		local curPos = cur:GetCenter()
+		local _, curId = validNavArea( cur )
 		local function relax( nb, viaLadder )
-			local a = validNavArea( nb )
+			local a, aId = validNavArea( nb )
 			if not a or closed[ a ] then return end
+			-- per-bot banned climb leg: an edge that failed to mount
+			-- repeatedly is skipped for a while so the route reroutes
+			-- elsewhere instead of looping back into the same ledge
+			if bans and curId and aId then
+				local exp = bans[ curId .. ">" .. aId ]
+				if exp and exp > nowSearch then return end
+			end
 			local aPos = a:GetCenter()
 			-- adjacency includes drop-down hops: a ledge a player can only be
 			-- pushed UP is not climbable on foot. Edges whose rise exceeds
@@ -382,6 +391,15 @@ function CON.Bots.UpdatePath( ply, state )
 	local goalIdent = tostring( math.floor( goal.x / 100 ) ) .. ":" .. tostring( math.floor( goal.y / 100 ) )
 	local now = CurTime()
 
+	-- expire stale per-bot edge bans so the shared route cache stays usable
+	if state.edgeBans then
+		local anyLive = false
+		for k, exp in pairs( state.edgeBans ) do
+			if exp < now then state.edgeBans[ k ] = nil else anyLive = true end
+		end
+		if not anyLive then state.edgeBans = nil end
+	end
+
 	-- where am I actually standing on the mesh? (GetNavArea's second
 	-- argument - how far BELOW the query point to search - is mandatory and
 	-- a missing one error-spammed the movement hook when the first capture
@@ -414,8 +432,11 @@ function CON.Bots.UpdatePath( ply, state )
 	state.pathAt = 1
 
 	if startId then
+		local bans = state.edgeBans
+		-- bot-local banned legs make the route state-specific: never read
+		-- or poison the SHARED route cache while a ban is active
 		local cacheKey = startId .. ">" .. goalIdent
-		local cached = CON.Bots.RouteCache[ cacheKey ]
+		local cached = ( not bans ) and CON.Bots.RouteCache[ cacheKey ] or nil
 		if cached then
 			state.path = cached.pts
 			state.pathAreaIds = cached.ids
@@ -431,7 +452,7 @@ function CON.Bots.UpdatePath( ply, state )
 		end
 
 		if endArea then
-			local route = CON.Bots.NavPath( startArea, endArea, goal )
+			local route = CON.Bots.NavPath( startArea, endArea, goal, state.edgeBans )
 			if route and #route > 0 then
 				local pts, ids, jumps = {}, {}, {}
 				local prev = ply:GetPos()
@@ -463,13 +484,17 @@ function CON.Bots.UpdatePath( ply, state )
 					state.pathAt = 1
 
 					-- routes are shared: bots with the same start/goal chain
-					-- reuse them instead of re-searching the mesh
-					if routeCacheCount > 512 then
-						CON.Bots.RouteCache = {}
-						routeCacheCount = 0
+					-- reuse them instead of re-searching the mesh. A bot with
+					-- active edge bans keeps its route PRIVATE (its cacheKey
+					-- would poison everyone else with a detour route).
+					if not bans then
+						if routeCacheCount > 512 then
+							CON.Bots.RouteCache = {}
+							routeCacheCount = 0
+						end
+						CON.Bots.RouteCache[ cacheKey ] = { pts = pts, ids = ids, jumps = jumps }
+						routeCacheCount = routeCacheCount + 1
 					end
-					CON.Bots.RouteCache[ cacheKey ] = { pts = pts, ids = ids, jumps = jumps }
-					routeCacheCount = routeCacheCount + 1
 					state.nextRouteAttempt = nil
 					return
 				end
@@ -642,12 +667,46 @@ function CON.Bots.Drive( ply, cmd )
 		-- reads HORIZONTAL closeness so the wall between bot and marker
 		-- keeps pressure on; graph rules guarantee these legs are genuinely
 		-- jumpable (rise <= 40u over a short run - the same cap the A* edge
-		-- filter uses). A cooldown stops machine-gun hopping while airborne.
+		-- filter uses). A cooldown stops machine-gun hopping.
 		if jumpLeg and ply:OnGround() and CurTime() > ( state.jumpCd or 0 ) then
 			local jdx, jdy = moveTarget.x - pos.x, moveTarget.y - pos.y
-			if jdx * jdx + jdy * jdy < 120 * 120 then
-				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
-				state.jumpCd = CurTime() + 0.8
+			local d2 = jdx * jdx + jdy * jdy
+			if d2 < 130 * 130 then
+				-- hop when the ledge face is actually within reach (a short
+				-- forward probe at knee height hits) or the marker is close;
+				-- hopping from 120u out lands short and only burns the
+				-- cooldown while the approach rhythm keeps stalling
+				local dh = math.sqrt( d2 ) + 0.0001
+				local faceTr = util.TraceLine( {
+					start = pos + Vector( 0, 0, 14 ),
+					endpos = pos + Vector( 0, 0, 14 ) + Vector( jdx / dh * 64, jdy / dh * 64, 0 ),
+					filter = ply,
+					mask = MASK_SOLID_BRUSHONLY,
+				} )
+				if faceTr.Hit or d2 < 56 * 56 then
+					cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+					state.jumpCd = CurTime() + 0.8
+
+					-- a leg that keeps eating hops without advancing is
+					-- unclimbable in practice (nav data can miss built
+					-- geometry): ban the edge for this bot and replan
+					local hopKey = tostring( math.floor( moveTarget.x * 0.05 ) ) .. ":" .. tostring( math.floor( moveTarget.y * 0.05 ) )
+					state.climbHops = state.climbHops or {}
+					local hops = state.climbHops[ hopKey ] or 0
+					state.climbHops[ hopKey ] = hops + 1
+					if hops + 1 >= 3 then
+						local ids = state.pathAreaIds or {}
+						local prevId = ids[ state.pathAt - 1 ]
+						local nextId = ids[ state.pathAt ]
+						if prevId and nextId then
+							state.edgeBans = state.edgeBans or {}
+							state.edgeBans[ tostring( prevId ) .. ">" .. tostring( nextId ) ] = CurTime() + 20
+						end
+						state.path = nil
+						state.pathIdent = nil
+						state.climbHops = nil
+					end
+				end
 			end
 		end
 
@@ -721,7 +780,27 @@ function CON.Bots.Drive( ply, cmd )
 		cmd:SetSideMove( 0 )
 		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
 		if stuckFor > 0.8 then
-			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+			-- climb legs own their hop management; for everything else hop
+			-- only when the obstruction ahead is LOW. A face reaching chest
+			-- height is a dead end - hopping there just machine-guns tiny
+			-- bounds against the wall instead of moving around it
+			local doHop = false
+			if jumpLeg then
+				doHop = true
+			else
+				local sdx, sdy = moveTarget.x - pos.x, moveTarget.y - pos.y
+				local sd = math.sqrt( sdx * sdx + sdy * sdy ) + 0.0001
+				local chestTr = util.TraceLine( {
+					start = pos + Vector( 0, 0, 52 ),
+					endpos = pos + Vector( 0, 0, 52 ) + Vector( sdx / sd * 100, sdy / sd * 100, 0 ),
+					filter = ply,
+					mask = MASK_SOLID_BRUSHONLY,
+				} )
+				doHop = not chestTr.Hit
+			end
+			if doHop then
+				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+			end
 		end
 
 		if CurTime() >= state.stuckUntil then

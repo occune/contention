@@ -304,7 +304,7 @@ function CON.GetSpawnablesForPlayer( ply )
 	return out
 end
 
-local SPAWN_RING_OFFSETS = { { 0, 1 }, { 70, 8 }, { 130, 8 } }
+local SPAWN_RING_OFFSETS = { { 0, 1 }, { 70, 8 }, { 130, 10 }, { 200, 14 } }
 
 -- A spot is usable when its standing hull is free of world geometry AND no
 -- living player or bot (NextBot bots are real Player ents) sits inside the
@@ -360,10 +360,19 @@ local function jitterSpawnPos( pos )
 			end
 		end
 	end
-	-- everything nearby is crowded or blocked: take the centre spot rather
-	-- than fail the spawn entirely
+	-- everything nearby is crowded or blocked: try a wide outer fan before
+	-- accepting a stacked centre - the stacked centre is exactly how bot
+	-- knots begin (live report: bots stuck inside each other upon spawn)
+	for _ = 1, 16 do
+		local yaw = math.Rand( 0, math.pi * 2 )
+		local off = math.Rand( 210, 320 )
+		local cand = groundSpot( Vector( pos.x + math.cos( yaw ) * off, pos.y + math.sin( yaw ) * off, pos.z ) )
+		if canSpawnAt( cand ) then return cand end
+	end
 	return groundSpot( pos )
 end
+
+local spawnRotation = 0
 
 function CON.ChooseSpawnPos( ply )
 	local teamId = ply:Team()
@@ -380,16 +389,35 @@ function CON.ChooseSpawnPos( ply )
 		end
 	end
 
-	-- automatic: prefer base spawns, else any available
-	for _, sp in ipairs( CON.Register.spawn ) do
-		if IsValid( sp ) and sp:GetNWInt( "con_team", 0 ) ~= 0 and spawnAvailable( sp, teamId ) then
-			return jitterSpawnPos( sp:GetPos() ), sp:GetAngles()
-		end
-	end
+	-- automatic: prefer base spawns, else any available. Spawns FAN ACROSS
+	-- markers with a rotating start index instead of funneling every spawn
+	-- into the first marker: a marker's personal-space ring saturates
+	-- around 9-10 recruits and the overflow stacked dead centre - exactly
+	-- the "bots stuck inside each other upon spawn" report.
+	local baseList, neutralList = {}, {}
 	for _, sp in ipairs( CON.Register.spawn ) do
 		if IsValid( sp ) and spawnAvailable( sp, teamId ) then
-			return jitterSpawnPos( sp:GetPos() ), sp:GetAngles()
+			if sp:GetNWInt( "con_team", 0 ) ~= 0 then
+				table.insert( baseList, sp )
+			else
+				table.insert( neutralList, sp )
+			end
 		end
+	end
+	spawnRotation = spawnRotation + 1
+	local function pickFrom( list )
+		if #list == 0 then return nil end
+		for i = 0, #list - 1 do
+			local sp = list[ ( ( spawnRotation + i ) % #list ) + 1 ]
+			if IsValid( sp ) and spawnAvailable( sp, teamId ) then
+				return sp
+			end
+		end
+		return nil
+	end
+	local picked = pickFrom( baseList ) or pickFrom( neutralList )
+	if picked then
+		return jitterSpawnPos( picked:GetPos() ), picked:GetAngles()
 	end
 	for _, b in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
 		if b:GetNWInt( "con_owner", 0 ) == teamId then
@@ -430,8 +458,8 @@ timer.Create( "contention_ghost_overlap", 0.33, 0, function()
 	local ghosted = {}
 
 	-- live-tester follow-up: ghosted bots kept knotting INSIDE each other --
-	-- transparency fixes the visual, not the overlapping hulls. Overlapping
-	-- bot pairs get a horizontal separation impulse every pass; humans keep
+	-- transparency fixes the look, not the overlapping hulls. Overlapping
+	-- bot pairs get a horizontal separation impulse each pass; humans keep
 	-- control of their own movement.
 	local function shove( e, from )
 		if not e:IsBot() or not e:OnGround() then return end
@@ -440,20 +468,61 @@ timer.Create( "contention_ghost_overlap", 0.33, 0, function()
 		if push:LengthSqr() < 1 then push = VectorRand() end
 		push:Normalize()
 		-- Player:SetVelocity is additive for players; offsetting by current
-		-- horizontal speed keeps this a steady ~160u/s kick either way
+		-- horizontal speed keeps this a steady ~220u/s kick either way
 		local cur = e:GetVelocity()
-		e:SetVelocity( push * 160 - Vector( cur.x, cur.y, 0 ) )
+		e:SetVelocity( push * 220 - Vector( cur.x, cur.y, 0 ) )
+	end
+
+	-- second layer: pairs that stay fused out-walk the shove when both keep
+	-- pressing toward the same objective (shared-route piles), so knots get
+	-- a POSITIONAL fix after they refuse to separate on their own
+	local function separate( e, other )
+		local pos = e:GetPos()
+		local dirs = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } }
+		for _, d in ipairs( dirs ) do
+			local cand = pos + Vector( d[ 1 ] * 60, d[ 2 ] * 60, 0 )
+			local tr = util.TraceHull( {
+				start = pos + Vector( 0, 0, 4 ),
+				endpos = cand + Vector( 0, 0, 4 ),
+				mins = Vector( -16, -16, 0 ),
+				maxs = Vector( 16, 16, 72 ),
+				mask = MASK_SOLID,
+				filter = { e, other },
+			} )
+			if not tr.StartSolid and not tr.Hit then
+				e:SetPos( cand )
+				local cur = e:GetVelocity()
+				e:SetVelocity( -Vector( cur.x, cur.y, 0 ) )
+				return true
+			end
+		end
+		return false
 	end
 
 	for i = 1, #living do
 		for j = i + 1, #living do
-			if hullsOverlap( living[ i ], living[ j ] ) then
-				ghosted[ living[ i ] ] = true
-				ghosted[ living[ j ] ] = true
-				shove( living[ i ], living[ j ] )
-				shove( living[ j ], living[ i ] )
+			local a, b = living[ i ], living[ j ]
+			if hullsOverlap( a, b ) then
+				ghosted[ a ] = true
+				ghosted[ b ] = true
+				shove( a, b )
+				shove( b, a )
+				a.conOverlapSince = a.conOverlapSince or CurTime()
+				b.conOverlapSince = b.conOverlapSince or CurTime()
+				-- fused for over a second: hard-untangle ONE of the pair
+				-- (bots only, humans are in control of their own body)
+				local mover = ( a:IsBot() and a ) or ( b:IsBot() and b )
+				if mover and CurTime() - ( mover.conOverlapSince or CurTime() ) > 1.2 then
+					separate( mover, ( mover == a ) and b or a )
+					mover.conOverlapSince = CurTime()
+				end
 			end
 		end
+	end
+
+	-- separated pairs drop their fuse clocks
+	for _, e in ipairs( living ) do
+		if not ghosted[ e ] and e.conOverlapSince then e.conOverlapSince = nil end
 	end
 
 	-- only touch rendering on state changes so a stable overlap never
@@ -476,6 +545,9 @@ timer.Create( "contention_ghost_overlap", 0.33, 0, function()
 	for _, e in ipairs( player.GetAll() ) do
 		if e.conGhost and ( not e:Alive() or not CON.IsCombatTeam( e:Team() ) ) then
 			setGhost( e, false )
+		end
+		if e.conOverlapSince and ( not e:Alive() or not CON.IsCombatTeam( e:Team() ) ) then
+			e.conOverlapSince = nil
 		end
 	end
 end )
@@ -577,6 +649,7 @@ function GM:PlayerSpawn( ply )
 		ply:SetRenderMode( RENDERMODE_NORMAL )
 		ply:SetColor( color_white )
 	end
+	ply.conOverlapSince = nil
 
 	CON.GiveLoadout( ply )
 

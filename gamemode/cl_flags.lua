@@ -53,29 +53,49 @@ hook.Add( "PostDrawTranslucentRenderables", "contention_flags", function( bDepth
 	end
 
 	-- editor markers: MUST stay visible at all times while Zeus is open -
-	-- through walls, at any distance. They draw in a dedicated IgnoreZ pass
-	-- (no depth test). Vehicle spawn markers get their own beam; they had
-	-- no world visual at all before.
+	-- through walls, at any distance, from ANY angle. Each marker gets a
+	-- solid SPHERE at its base (vertical beams are nearly invisible when
+	-- the flycam looks straight down - live report) plus a tall colored
+	-- beam. Everything draws in a dedicated IgnoreZ pass.
 	if isEditing then
 		cam.Start3D()
 		cam.IgnoreZ( true )
-		render.SetMaterial( beamMat )
+
 		for _, sp in ipairs( ents.FindByClass( "contention_spawn_point" ) ) do
 			if IsValid( sp ) then
 				local fixed = sp:GetNWInt( "con_team", 0 )
-				local col = ownerColor( fixed, 200 )
-				if fixed == 0 then col = Color( 120, 255, 120, 170 ) end
-				local pos = sp:GetPos() + Vector( 0, 0, 2 )
-				render.DrawBeam( pos, pos + Vector( 0, 0, 80 ), 6, 0, 1, col )
+				local col = ownerColor( fixed, 190 )
+				if fixed == 0 then col = Color( 120, 255, 120, 190 ) end
+				local pos = sp:GetPos() + Vector( 0, 0, 10 )
+				render.SetColorMaterial()
+				render.DrawSphere( pos, 10, 20, 14, col )
+				render.SetMaterial( beamMat )
+				render.DrawBeam( pos, pos + Vector( 0, 0, 150 ), 8, 0, 1, col )
 			end
 		end
+
 		for _, vs in ipairs( ents.FindByClass( "contention_vehicle_spawn" ) ) do
 			if IsValid( vs ) then
-				local pos = vs:GetPos() + Vector( 0, 0, 2 )
-				local col = ownerColor( vs:GetNWInt( "con_team", 0 ), 220 )
-				render.DrawBeam( pos, pos + Vector( 0, 0, 130 ), 6, 0, 1, col )
+				local pos = vs:GetPos() + Vector( 0, 0, 12 )
+				local col = ownerColor( vs:GetNWInt( "con_team", 0 ), 210 )
+				render.SetColorMaterial()
+				render.DrawSphere( pos, 12, 20, 14, col )
+				render.SetMaterial( beamMat )
+				render.DrawBeam( pos, pos + Vector( 0, 0, 220 ), 8, 0, 1, col )
 			end
 		end
+
+		-- capture zones also get a through-wall pass while editing so a
+		-- point hidden inside/behind a building shows up in the flycam
+		for _, cp in ipairs( ents.FindByClass( "contention_capture_point" ) ) do
+			if IsValid( cp ) then
+				local pos = cp:GetPos() + Vector( 0, 0, 6 )
+				local col = ownerColor( cp:GetNWInt( "con_owner", 0 ), 45 )
+				render.SetColorMaterial()
+				render.DrawSphere( pos, cp:GetNWFloat( "con_radius", 300 ), 24, 16, col )
+			end
+		end
+
 		cam.IgnoreZ( false )
 		cam.End3D()
 	end

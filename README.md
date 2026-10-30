@@ -30,6 +30,12 @@ at round start** — you build your own army:
   - `con_bots 3` — 3 bots on each team (`con_bots 2 4` for uneven)
   - `con_restart` — restart the round
 
+Bot movement facts:
+- climb legs hop at the ledge face; an edge that fails to mount 3 times is
+  bypassed for 20 seconds and the route reroutes around it
+- a stuck bot in front of a wall taller than chest height breaks away instead
+  of bunny-hopping in place
+
 ## Round flow (Conquest)
 
 - `con_restart` is an admin override: it bypasses the player minimum and opens
@@ -75,11 +81,14 @@ by either team as a last resort — editor test maps holding only spawn markers
 deploy there, and the F4 deploy menu lists these as "Open ground spawn".
 The F4 list is server-driven (the menu asks, the server answers), so markers
 placed in Zeus a moment ago appear immediately.
-Spawn spots are de-crowded: candidates fan out in expanding rings and positions
-inside geometry or within 90u of a living player/bot are rejected, so nobody
-spawns stacked inside the bot knot. Entities that DO end up overlapping each
-other (a live-fire knot of players and bots) are rendered translucent until
-they separate — overlapping bots also get a gentle periodic shove apart.
+Spawn spots are de-crowded: candidates fan out in expanding rings up to ~320u
+(plus a wide outer fan as a last resort before any stacked centre) and spots
+inside geometry or within 90u of a living player/bot are rejected; auto-spawns
+also rotate across markers instead of funneling into the first one. Entities
+that DO end up overlapping each other (a live-fire knot of players and bots)
+are rendered translucent until they separate — overlapping bots get periodic
+shoves (~220u/s) and pairs that stay fused for over a second get hard
+positionally untangled.
 The `con_deploy` console command opens the same menu if you've rebound F4.
 
 ## Vehicles
@@ -109,9 +118,10 @@ Your body is fully despawned while editing — invisible, unsolid, out of play
   so it never covers the ticket bar or the timer/flag strip.
 - **Tools**: capture / spawn / vehicle placement, delete, move; radius and
   capture-time adjust apply to the crosshair-selected capture point.
-- **Tool markers are always visible in Zeus**: capture, spawn and vehicle-spawn
-  beams draw through walls at any distance, so placed points never get lost
-  behind geometry.
+- **Tool markers are always visible in Zeus**: every spawn, vehicle and
+  capture marker shows a solid base sphere plus a tall team-colored beam,
+  drawn through walls at any distance. The sphere makes placement readable
+  from the downward-looking flycam, where a vertical beam is just a dot.
 - **Capture points**: place where the crosshair ray hits the ground.
 - **Spawn points**: Neutral (binds to the nearest capture point — flag becomes spawnable
   when owned) or Team-fixed (base spawn usable anywhere).
