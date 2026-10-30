@@ -35,6 +35,13 @@ Bot movement facts:
   bypassed for 20 seconds and the route reroutes around it
 - a stuck bot in front of a wall taller than chest height breaks away instead
   of bunny-hopping in place
+- a captured objective is HELD from a dispersal ring (one stable golden-angle
+  slot per bot, ground-probed, inside the zone) instead of the whole squad
+  stacking on the exact centre; an enemy working the point pulls everyone
+  back onto the centre again
+- a route's final waypoint is a stand-down: the bot stops pressing movement
+  when it has arrived, so no more grinding or hopping on the flag itself
+- bots respawn on their own after the respawn delay (no F4 needed)
 
 ## Round flow (Conquest)
 

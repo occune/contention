@@ -388,6 +388,21 @@ function CON.Bots.UpdatePath( ply, state )
 	end
 
 	local goal = cp:GetPos()
+	-- Captured objectives are HELD from a dispersal ring instead of being
+	-- swarmed into the exact centre (live report: bots captured a point then
+	-- stood in its centre jumping - every bot's final waypoint was the
+	-- centre itself, so the whole squad ground into one dot). Each bot keeps
+	-- one stable slot on a ring inside the zone; an enemy working the point
+	-- cancels the hold and everyone storms the centre again.
+	if cp:GetNWInt( "con_owner", 0 ) == ply:Team() and cp:GetNWFloat( "con_progress", 0 ) <= 0 then
+		if state.ringGoal ~= cp or not state.ringPos or not state.ringBase
+			or cp:GetPos():Distance( state.ringBase ) > 50 then
+			state.ringGoal = cp
+			state.ringBase = cp:GetPos()
+			state.ringPos = CON.Bots.RingSlot( cp, ply:EntIndex() )
+		end
+		goal = state.ringPos
+	end
 	local goalIdent = tostring( math.floor( goal.x / 100 ) ) .. ":" .. tostring( math.floor( goal.y / 100 ) )
 	local now = CurTime()
 
@@ -511,6 +526,35 @@ function CON.Bots.UpdatePath( ply, state )
 	state.pathAt = 1
 end
 
+-- One dispersal slot per bot on a ring inside an owned capture point:
+-- golden-angle spacing keeps neighbours apart, the radius keeps every slot
+-- inside the zone so occupancy still counts while the squad fans out around
+-- the flag instead of stacking on the exact centre. Slots are ground-probed
+-- (down 200u) so basin/void floors are rejected in favour of the next flap.
+function CON.Bots.RingSlot( cp, entIndex )
+	local base = cp:GetPos()
+	local r = math.max( cp:GetNWFloat( "con_radius", 300 ) * 0.62, 100 )
+	local ang = ( entIndex * 2.399963 ) % ( math.pi * 2 )
+	local probes = {
+		{ ang, r }, { ang + 0.9, r * 0.8 }, { ang - 0.9, r * 0.8 },
+		{ ang + 1.9, r * 0.6 }, { ang - 1.9, r * 0.6 }, { 0, 0 },
+	}
+	for _, p in ipairs( probes ) do
+		local a = p[ 1 ] % ( math.pi * 2 )
+		local rad = p[ 2 ]
+		local x, y = base.x + math.cos( a ) * rad, base.y + math.sin( a ) * rad
+		local tr = util.TraceLine( {
+			start = Vector( x, y, base.z + 64 ),
+			endpos = Vector( x, y, base.z - 200 ),
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+		if tr.Hit and not tr.StartSolid then
+			return Vector( x, y, tr.HitPos.z + 4 )
+		end
+	end
+	return base
+end
+
 -- Behavior update (heavy, 0.2s cadence) -------------------------------------
 function CON.Bots.UpdateBehavior( ply, state )
 	if not ply:Alive() then
@@ -568,6 +612,17 @@ function CON.Bots.Drive( ply, cmd )
 	cmd:ClearMovement()
 	if not state or not ply:Alive() then return end
 
+	-- Arrival stand-down: standing on the FINAL waypoint means the objective
+	-- is reached - stop pressing movement entirely. The old flow marched
+	-- into the last waypoint forever, and on a capture point's centre that
+	-- is exactly the "bots stand in its centre jumping" report (the zero-
+	-- speed stuck handler hops at a target that is underfoot).
+	local pos = ply:GetPos()
+	local arrived = false
+	if state.path and state.pathAt >= #state.path and #state.path > 0 then
+		arrived = pos:Distance( state.path[ #state.path ] ) < 48
+	end
+
 	local dtAim = 0.45
 
 	-- aim target
@@ -594,7 +649,10 @@ function CON.Bots.Drive( ply, cmd )
 			state.aimAng = LerpAngle( dtAim, state.aimAng, dirAng )
 		end
 	else
-		if state.path and state.pathAt <= #state.path then
+		-- arrival stand-down parks the bot on the final waypoint: no more
+		-- path-facing (the waypoint is underfoot there), the last aim
+		-- direction stands - targets still take over via engagement above
+		if state.path and state.pathAt <= #state.path and not arrived then
 			local wp = state.path[ state.pathAt ]
 			dirAng = ( wp - eye ):Angle()
 		else
@@ -628,7 +686,6 @@ function CON.Bots.Drive( ply, cmd )
 	-- movement toward path
 	local moveTarget = nil
 	local jumpLeg = false
-	local pos = ply:GetPos()
 	if state.path and state.pathAt <= #state.path then
 		moveTarget = state.path[ state.pathAt ]
 		jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
@@ -654,7 +711,7 @@ function CON.Bots.Drive( ply, cmd )
 			end
 		end
 	end
-	if moveTarget then
+	if moveTarget and not arrived then
 		-- face movement direction only when not tracking an enemy
 		if not IsValid( state.target ) then
 			local mvAng = ( moveTarget - ply:EyePos() ):Angle()
@@ -757,7 +814,7 @@ function CON.Bots.Drive( ply, cmd )
 	-- for a while if it keeps failing (typical on maps without a navmesh).
 	local vel = ply:GetVelocity()
 	local hSpeed = Vector( vel.x, vel.y, 0 ):Length()
-	if moveTarget and hSpeed < 26 and ply:OnGround() then
+	if moveTarget and not arrived and hSpeed < 26 and ply:OnGround() then
 		if not state.stuckSince then state.stuckSince = CurTime() end
 		local stuckFor = CurTime() - state.stuckSince
 
@@ -796,7 +853,11 @@ function CON.Bots.Drive( ply, cmd )
 					filter = ply,
 					mask = MASK_SOLID_BRUSHONLY,
 				} )
-				doHop = not chestTr.Hit
+				-- a waypoint essentially UNDERFOOT is no obstruction: the
+				-- face direction degenerates into a zero-length trace,
+				-- which reports "clear" and made standers hop forever
+				-- (capture point centre jumpers). Never hop at one.
+				doHop = sd > 20 and not chestTr.Hit
 			end
 			if doHop then
 				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
