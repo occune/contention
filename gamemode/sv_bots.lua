@@ -6,6 +6,8 @@ CON.Bots = {}
 -- queued from the editor's bot spawner (editor op 13) or the con_bots command.
 CON.Bots.desired = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
 CON.Bots.bots = {}            -- entity -> state
+CON.Bots.RouteCache = {}      -- "start-area-id>goal-cell" -> shared route
+local routeCacheCount = 0
 CON.Bots.pendingTeam = nil
 CON.Bots.pendingClass = "assault"
 
@@ -229,64 +231,242 @@ function CON.Bots.FindTarget( ply )
 	return best
 end
 
--- Navmesh pathing -----------------------------------------------------------
-function CON.Bots.NavPath( from, to )
-	if not from or not to then return nil end
+-- Navmesh pathing ------------------------------------------------------------
+-- Reworked for the live-test report "bots still cannot pathfind around the
+-- map properly despite the navmeshes being present". Root causes found:
+--   * plain GetAdjacentAreas() never links a ladder's bottom to its top
+--     areas, so wherever ladders/stairs are the only connection the search
+--     failed and bots fell back to beeline steering into walls
+--   * routes built once were cached by goal-cell hash forever - a bot pushed
+--     aside or respawned kept walking an out-of-date route
+--   * a failed search fell back to beeline steering and never retried
+--   * climb edges (route leg going UP) need a hop the old steering never gave
+local LADDER = nil
+local LADDER_FAILED = false
+
+local function validNavArea( a )
+	if a == nil then return nil end
+	local ok, id = pcall( a.GetID, a )
+	if not ok then return nil end
+	return a, id
+end
+
+local function pushLink( dict, from, to )
+	if from == nil or to == nil or from == to then return end
+	local list = dict[ from ] or {}
+	table.insert( list, to )
+	dict[ from ] = list
+end
+
+-- navmesh ladders connect bottom <-> top areas as EXTRA graph edges that
+-- GetAdjacentAreas() alone never exposes; index them once per mesh load
+function CON.Bots.BuildLadders()
+	LADDER = { up = {}, down = {} }
+	if not navmesh.IsLoaded() then return end
+	local ok, err = pcall( function()
+		local n = navmesh.GetNavLadderCount()
+		for i = 1, n do
+			local lad = navmesh.GetNavLadder( i )
+			if lad then
+				local bottom = lad.m_bottomArea
+				if bottom then
+					for _, name in ipairs( { "m_topForwardArea", "m_topBehindArea", "m_topLeftArea", "m_topRightArea" } ) do
+						pushLink( LADDER.up, bottom, lad[ name ] )
+						pushLink( LADDER.down, lad[ name ], bottom )
+					end
+				end
+			end
+		end
+	end )
+	if not ok then LADDER_FAILED = true print( "[Contention] nav ladder indexing skipped: " .. tostring( err ) ) end
+end
+
+-- A* over nav areas, heuristic = straight distance to the goal point. The
+-- closed-set/parent tables hash on the area values themselves.
+function CON.Bots.NavPath( from, to, goalPos )
+	if not from or not to or not goalPos then return nil end
 	if from == to then return {} end
+	if LADDER == nil then CON.Bots.BuildLadders() end
 
-	local open = { from }
-	local parents = { [from] = nil }
-	local seen = { [from] = true }
+	local open = { { area = from, f = 0 } }
+	local gScore = { [ from ] = 0 }
+	local inOpen = { [ from ] = true }
+	local closed = {}
+	local parent = {}
 
-	local head = 1
-	while head <= #open do
-		local cur = open[ head ]
-		head = head + 1
+	while #open > 0 do
+		-- lowest f first (the frontier stays small in practice)
+		local bi = 1
+		for i = 2, #open do
+			if open[ i ].f < open[ bi ].f then bi = i end
+		end
+		local node = open[ bi ]
+		table.remove( open, bi )
+		local cur = node.area
+		inOpen[ cur ] = nil
 		if cur == to then
 			local out = {}
 			local n = to
 			while n and n ~= from do
 				table.insert( out, n )
-				n = parents[ n ]
+				n = parent[ n ]
 			end
-			-- reverse
 			local rev = {}
 			for i = #out, 1, -1 do table.insert( rev, out[ i ] ) end
 			return rev
 		end
+		closed[ cur ] = true
+
+		local curG = gScore[ cur ] or 0
+		local curPos = cur:GetCenter()
+		local function relax( nb )
+			local a = validNavArea( nb )
+			if not a or closed[ a ] then return end
+			local g = curG + curPos:Distance( a:GetCenter() )
+			local oldG = gScore[ a ]
+			if oldG == nil or g < oldG then
+				gScore[ a ] = g
+				parent[ a ] = cur
+				local f = g + a:GetCenter():Distance( goalPos )
+				if inOpen[ a ] then
+					for _, node2 in ipairs( open ) do
+						if node2.area == a then node2.f = f break end
+					end
+				else
+					table.insert( open, { area = a, f = f } )
+					inOpen[ a ] = true
+				end
+			end
+		end
+
 		for _, nb in ipairs( cur:GetAdjacentAreas() ) do
-			if not seen[ nb ] then
-				seen[ nb ] = true
-				parents[ nb ] = cur
-				table.insert( open, nb )
+			relax( nb )
+		end
+		if not LADDER_FAILED then
+			local upList = LADDER.up[ cur ]
+			if upList then
+				for _, nb in ipairs( upList ) do relax( nb ) end
+			end
+			local downList = LADDER.down[ cur ]
+			if downList then
+				for _, nb in ipairs( downList ) do relax( nb ) end
 			end
 		end
 	end
+
 	return nil
 end
 
 function CON.Bots.UpdatePath( ply, state )
 	local cp = state.goalEnt
-	if not IsValid( cp ) then state.path = nil return end
+	if not IsValid( cp ) then
+		state.path = nil
+		state.pathIdent = nil
+		return
+	end
 
 	local goal = cp:GetPos()
-	local ident = tostring( math.floor( goal.x / 100 ) ) .. ":" .. tostring( math.floor( goal.y / 100 ) )
-	if state.path and state.pathIdent == ident then return end
-	state.pathIdent = ident
+	local goalIdent = tostring( math.floor( goal.x / 100 ) ) .. ":" .. tostring( math.floor( goal.y / 100 ) )
+	local now = CurTime()
 
-	local pts = {}
-	if navmesh.IsLoaded() then
-		local a = navmesh.GetNearestNavArea( ply:GetPos() )
-		local b = navmesh.GetNearestNavArea( goal )
-		local areas = CON.Bots.NavPath( a, b )
-		if areas then
-			for _, area in ipairs( areas ) do
-				table.insert( pts, area:GetCenter() )
+	-- where am I actually standing on the mesh?
+	local startArea, startId = validNavArea( navmesh.GetNavArea( ply:GetPos() + Vector( 0, 0, 2 ) ) )
+	if not startArea then
+		startArea, startId = validNavArea( navmesh.GetNearestNavArea( ply:GetPos() + Vector( 0, 0, 2 ), true ) )
+	end
+
+	-- rebuild triggers: no route yet, goal switched cells, or the bot no
+	-- longer stands on (or near) any of the remaining route's areas
+	local offRoute = false
+	if state.path == nil or state.pathIdent ~= goalIdent then
+		offRoute = true
+	elseif startId then
+		offRoute = true
+		local ids = state.pathAreaIds or {}
+		for i = math.max( state.pathAt, 1 ), #ids do
+			if ids[ i ] == startId then
+				offRoute = false
+				break
 			end
 		end
 	end
-	table.insert( pts, goal )
-	state.path = pts
+	if not offRoute then return end
+
+	-- throttled retries while the mesh keeps refusing a route
+	if now < ( state.nextRouteAttempt or 0 ) then return end
+	state.nextRouteAttempt = now + 1.5
+	state.pathAt = 1
+
+	if startId then
+		local cacheKey = startId .. ">" .. goalIdent
+		local cached = CON.Bots.RouteCache[ cacheKey ]
+		if cached then
+			state.path = cached.pts
+			state.pathAreaIds = cached.ids
+			state.pathJumps = cached.jumps
+			state.pathIdent = goalIdent
+			state.pathAt = 1
+			return
+		end
+
+		local endArea, endId = validNavArea( navmesh.GetNearestNavArea( goal + Vector( 0, 0, 24 ) ) )
+		if not endArea then
+			endArea, endId = validNavArea( navmesh.GetNearestNavArea( goal, true ) )
+		end
+
+		if endArea then
+			local route = CON.Bots.NavPath( startArea, endArea, goal )
+			if route and #route > 0 then
+				local pts, ids, jumps = {}, {}, {}
+				local prev = ply:GetPos()
+				local okAll = true
+				for _, area in ipairs( route ) do
+					local okA, c, cid = pcall( function() return area:GetCenter(), area:GetID() end )
+					if not okA then
+						okAll = false
+						break
+					end
+					-- leg climbs >24u over a short horizontal span: the bot
+					-- must hop to mount it (ledge / stairs step / ladder base)
+					local jump = ( c.z - prev.z > 24 )
+						and ( Vector( c.x, c.y, 0 ):Distance( Vector( prev.x, prev.y, 0 ) ) < 150 )
+					table.insert( pts, c )
+					table.insert( ids, cid )
+					table.insert( jumps, jump or false )
+					prev = c
+				end
+				if okAll then
+					table.insert( pts, goal )
+					table.insert( ids, endId )
+					table.insert( jumps, false )
+
+					state.path = pts
+					state.pathAreaIds = ids
+					state.pathJumps = jumps
+					state.pathIdent = goalIdent
+					state.pathAt = 1
+
+					-- routes are shared: bots with the same start/goal chain
+					-- reuse them instead of re-searching the mesh
+					if routeCacheCount > 512 then
+						CON.Bots.RouteCache = {}
+						routeCacheCount = 0
+					end
+					CON.Bots.RouteCache[ cacheKey ] = { pts = pts, ids = ids, jumps = jumps }
+					routeCacheCount = routeCacheCount + 1
+					state.nextRouteAttempt = nil
+					return
+				end
+			end
+		end
+	end
+
+	-- no mesh coverage or unreachable objective: beeline legacy behaviour,
+	-- the throttled trigger brings the search back around
+	state.path = { goal }
+	state.pathAreaIds = {}
+	state.pathJumps = {}
+	state.pathIdent = goalIdent
 	state.pathAt = 1
 end
 
@@ -389,11 +569,14 @@ function CON.Bots.Drive( ply, cmd )
 
 	-- movement toward path
 	local moveTarget = nil
+	local jumpLeg = false
 	if state.path and state.pathAt <= #state.path then
 		moveTarget = state.path[ state.pathAt ]
+		jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
 		if ply:GetPos():Distance( moveTarget ) < 76 then
 			state.pathAt = math.min( state.pathAt + 1, #state.path )
 			moveTarget = state.path[ state.pathAt ]
+			jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
 		end
 	end
 	if moveTarget then
@@ -404,6 +587,12 @@ function CON.Bots.Drive( ply, cmd )
 		end
 		cmd:SetForwardMove( ply:GetRunSpeed() and ply:GetRunSpeed() or 450 )
 		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
+
+		-- climb leg: the approached waypoint is reached by going UP (ledge,
+		-- stair step, ladder base); hopping into it mounts the connection
+		if jumpLeg and ply:OnGround() and ply:GetPos():Distance( moveTarget ) < 96 then
+			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+		end
 
 		-- Steer against walls instead of grinding into them: direct steering
 		-- has no path knowledge, so on maps without a navmesh this sliding

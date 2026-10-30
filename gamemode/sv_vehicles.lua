@@ -51,6 +51,23 @@ function CON.Vehicles.GetDef( key )
 	return DEF_LOOKUP[ key ]
 end
 
+-- Registered BEFORE ent:Spawn(): contact / crush damage can fire during the
+-- spawn's own physics wake. Without a LIVE entry at that moment such damage
+-- bypasses the vehicle-health hook (its "return true" suppression) and lands
+-- on the engine's own vehicle health, which can blow a freshly spawned
+-- vehicle apart instantly (live test: jalopy explodes immediately after the
+-- Zeus editor placed its spawn point). The grace window covers the settle.
+local function registerUnspawned( ent, def, spawner, vehKey )
+	LIVE[ ent ] = {
+		hp = def.health,
+		max = def.health,
+		def = def,
+		spawner = spawner,
+		type = vehKey,
+		graceUntil = CurTime() + 2,
+	}
+end
+
 function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 	local def = DEF_LOOKUP[ vehKey ]
 	if not def then return nil end
@@ -67,15 +84,23 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 		ent:SetModel( def.model )
 		ent:SetPos( pos + Vector( 0, 0, SPAWN_CLEARANCE.jalopy ) )
 		ent:SetAngles( ang )
+		registerUnspawned( ent, def, spawner, vehKey )
 		ent:Spawn()
 		ent:Activate()
+		-- fallback health for anything that bypasses Lua entirely: with the
+		-- authored HP the engine's own damage system can no longer insta-kill
+		ent:SetMaxHealth( def.health )
+		ent:SetHealth( def.health )
 	else
 		ent = ents.Create( def.cls )
 		if not IsValid( ent ) then return nil end
 		ent:SetPos( pos + Vector( 0, 0, SPAWN_CLEARANCE[ vehKey ] or 10 ) )
 		ent:SetAngles( ang )
+		registerUnspawned( ent, def, spawner, vehKey )
 		ent:Spawn()
 		ent:Activate()
+		ent:SetMaxHealth( def.health )
+		ent:SetHealth( def.health )
 	end
 
 	if not IsValid( ent ) then return nil end
@@ -93,8 +118,6 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 	if IsValid( spawner ) then
 		ent:SetNWEntity( "con_spawner", spawner )
 	end
-
-	LIVE[ ent ] = { hp = def.health, max = def.health, def = def, spawner = spawner, type = vehKey, graceUntil = CurTime() + 1.5 }
 
 	if def.tau then CON.Vehicles.RegisterTau( ent ) end
 
@@ -131,7 +154,7 @@ function CON.Vehicles.ApplyDamage( veh, dmginfo )
 	veh:SetNWFloat( "con_vhp", math.max( st.hp, 0 ) )
 
 	if st.hp <= 0 then
-		CON.Vehicles.Explode( veh )
+		CON.Vehicles.Explode( veh, "damage" )
 		return
 	end
 
@@ -142,10 +165,10 @@ function CON.Vehicles.ApplyDamage( veh, dmginfo )
 	util.Effect( "MuzzleFlash", fx )
 end
 
-function CON.Vehicles.Explode( veh )
+function CON.Vehicles.Explode( veh, reason )
 	local st = LIVE[ veh ]
 	if IsValid( veh ) then
-		local pos = veh:WorldSpaceCenter()
+		print( "[Contention] Vehicle " .. ( st and st.type or "?" ) .. " destroyed via " .. tostring( reason or "damage" ) )
 
 		-- kill occupants
 		for _, ply in ipairs( player.GetAll() ) do
@@ -172,6 +195,9 @@ end
 
 function CON.Vehicles.Cleanup()
 	for veh in pairs( LIVE ) do
+		-- clear the entry first, so the removal watchdog stays quiet during
+		-- deliberate round cleanup
+		LIVE[ veh ] = nil
 		if IsValid( veh ) then veh:Remove() end
 	end
 	LIVE = {}
@@ -209,6 +235,22 @@ hook.Add( "EntityTakeDamage", "contention_vehiclehealth", function( target, dmgi
 	if IsValid( parent ) and LIVE[ parent ] then
 		CON.Vehicles.ApplyDamage( parent, dmginfo )
 		return true
+	end
+end )
+
+-- Death watch: a LIVE vehicle removed outside our own Explode/Cleanup path
+-- (engine-side destruction, other addons, etc.) is a damage or death channel
+-- our hook never saw - surface it loudly and still arm the respawn cooldown.
+hook.Add( "EntityRemoved", "contention_vehicle_deathwatch", function( veh )
+	local st = LIVE[ veh ]
+	if not st then return end
+	LIVE[ veh ] = nil
+	TAU[ veh ] = nil
+	print( string.format(
+		"[Contention] Vehicle %s was removed without a vehicle-system kill (engine-side destruction).",
+		tostring( st.type ) ) )
+	if IsValid( st.spawner ) then
+		st.spawner:SetNWFloat( "con_cooldown", CurTime() + CON.GetConfig( "VehicleRespawnTime", 40 ) )
 	end
 end )
 
@@ -271,7 +313,7 @@ hook.Add( "Think", "contention_tau", function()
 	-- out-of-world safety: any live vehicle that falls off the map is scrapped
 	for veh, st in pairs( LIVE ) do
 		if IsValid( veh ) and veh:GetPos().z < -6000 then
-			CON.Vehicles.Explode( veh )
+			CON.Vehicles.Explode( veh, "fell out of the world" )
 		end
 	end
 
