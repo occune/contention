@@ -13,7 +13,10 @@ local FIRE_RATE = 0.16
 local DAMAGE = 11
 
 function ENT:Initialize()
-	self:SetModel( "models/roller.mdl" )
+	-- the HL2 combine floor turret, not the rollermine ball (live-tester
+	-- report: "the turret must have the actual turret model"); model path
+	-- verified against the installed HL2 content
+	self:SetModel( "models/combine_turrets/floor_turret.mdl" )
 	self:SetMoveType( MOVETYPE_NONE )
 	self:SetSolid( SOLID_BBOX )
 	self:DrawShadow( true )
