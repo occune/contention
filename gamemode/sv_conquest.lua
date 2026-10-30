@@ -96,6 +96,9 @@ local function processCapture( cp )
 end
 
 timer.Create( "contention_capture", 0.2, 0, function()
+	-- idle outside an active round: warmup must not pre-capture points on
+	-- the long WAITING FOR PLAYERS hold
+	if CON.Round.state ~= 1 then return end
 	for _, cp in ipairs( CON.GetCapturePoints() ) do
 		processCapture( cp )
 	end

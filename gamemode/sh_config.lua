@@ -21,6 +21,7 @@ CON.TeamNames = {
 CON.Config = {
 	-- Round / tickets
 	RoundTime = 1500, -- seconds; team with most tickets wins on expiry
+	MinPlayersPerTeam = 10, -- the round countdown waits until BOTH sides have this many players (humans + bots)
 	StartTickets = 250,
 	TicketsPerDeath = 1,
 	BleedInterval = 6, -- every N seconds while in the cap-losing position…

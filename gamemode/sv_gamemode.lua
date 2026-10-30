@@ -90,8 +90,9 @@ function CON.StartRound()
 		ply.conReady = false
 		-- release any live Zeus editor session so the frozen body rejoins
 		if ply:GetNWBool( "con_editing", false ) then
-			ply:SetNWBool( "con_editing", false )
-			ply:Freeze( false )
+			-- restore the despawned editor body, then the combat respawn
+			-- below puts them back in the world properly
+			CON.EditorEndSession( ply )
 		end
 		if CON.IsCombatTeam( ply:Team() ) then ply:Spawn() end
 	end
@@ -114,7 +115,67 @@ end
 
 function CON.RestartRound( delay )
 	timer.Simple( delay or 8, function()
-		if CON.Round.state == 2 then CON.StartRound() end
+		-- the next round also honours the minimum-team rule: instead of
+		-- launching immediately it re-enters the waiting state and opens
+		-- once both sides reach the population requirement
+		if CON.Round.state == 2 then CON.WaitForRound() end
+	end )
+end
+
+-- Minimum team population -----------------------------------------------------
+-- The round countdown (RoundTime) must not start until BOTH teams have at
+-- least MinPlayersPerTeam combat players - humans and bots count alike, since
+-- NextBot bots occupy real player slots. The requirement is clamped to what
+-- the server can actually hold so a small-slot server is never locked out.
+function CON.CountCombatTeam( teamId )
+	local n = 0
+	for _, ply in ipairs( player.GetAll() ) do
+		if ply:Team() == teamId then n = n + 1 end
+	end
+	return n
+end
+
+function CON.TeamsReadyForRound()
+	local need = math.min( CFG.MinPlayersPerTeam or 10, math.max( 2, math.floor( ( game.MaxPlayers() - 2 ) / 2 ) ) )
+	SetGlobalInt( "con_wait_need", need )
+	for _, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
+		if CON.CountCombatTeam( teamId ) < need then return false end
+	end
+	return true
+end
+
+-- Waiting state: the round global stays 0 (warmup) - the HUD shows a
+-- WAITING FOR PLAYERS banner, capture stays idle and players may roam and
+-- pick classes - while a 2s poll opens the round the moment both sides
+-- qualify. Chat keeps everyone posted about the deficit.
+function CON.WaitForRound()
+	CON.Round = { state = 0, startedAt = 0, winner = 0, overAt = 0 }
+	SetGlobalInt( "con_round_state", 0 )
+	SetGlobalFloat( "con_round_endat", 0 )
+	SetGlobalInt( "con_round_winner", 0 )
+	CON.Tickets[ CON.TEAM_COMBINE ] = 0
+	CON.Tickets[ CON.TEAM_RESISTANCE ] = 0
+	CON.UpdateTicketGlobals()
+
+	local announced = 0
+	timer.Remove( "contention_roundwait" )
+	timer.Create( "contention_roundwait", 2, 0, function()
+		if CON.Round.state ~= 0 then
+			timer.Remove( "contention_roundwait" )
+			return
+		end
+		if not CON.TeamsReadyForRound() then
+			if CurTime() - announced > 20 then
+				announced = CurTime()
+				CON.ChatAll( string.format( "Waiting for players - Combine %d, Resistance %d. The round timer starts when both sides field %d.",
+					CON.CountCombatTeam( CON.TEAM_COMBINE ),
+					CON.CountCombatTeam( CON.TEAM_RESISTANCE ),
+					GetGlobalInt( "con_wait_need", CFG.MinPlayersPerTeam or 10 ) ) )
+			end
+			return
+		end
+		timer.Remove( "contention_roundwait" )
+		CON.StartRound()
 	end )
 end
 
@@ -266,12 +327,17 @@ local function canSpawnAt( pos )
 	return true
 end
 
-local function groundSpot( x, y )
+local function groundSpot( pos )
+	-- ground is found RELATIVE to the marker, never at fixed world heights:
+	-- the old absolute 24 -> 8 z window spawned entities far above/below the
+	-- real surface on maps whose ground level does not sit at z ~ 0..24
+	-- (live test: gm_bigcity bots dropping out of the sky at spawn)
 	local tr = util.TraceLine( {
-		start = Vector( x, y, 24 ),
-		endpos = Vector( x, y, 8 ),
+		start = pos + Vector( 0, 0, 32 ),
+		endpos = pos - Vector( 0, 0, 512 ),
 		mask = MASK_SOLID,
 	} )
+	if tr.StartSolid or not tr.Hit then return pos + Vector( 0, 0, 18 ) end
 	return tr.HitPos + Vector( 0, 0, 4 )
 end
 
@@ -284,7 +350,10 @@ local function jitterSpawnPos( pos )
 		local phase = math.Rand( 0, math.pi * 2 )
 		for i = 1, count do
 			local yaw = phase + ( ( i - 1 ) / count ) * ( math.pi * 2 )
-			local cand = groundSpot( pos.x + math.cos( yaw ) * off, pos.y + math.sin( yaw ) * off )
+			-- candidates fan around the marker in 2D but keep the MARKER'S
+			-- height: the ground probe drops from there, so rooftop/high
+			-- markers spawn on their own level
+			local cand = groundSpot( Vector( pos.x + math.cos( yaw ) * off, pos.y + math.sin( yaw ) * off, pos.z ) )
 			if canSpawnAt( cand ) then
 				return cand
 			end
@@ -292,7 +361,7 @@ local function jitterSpawnPos( pos )
 	end
 	-- everything nearby is crowded or blocked: take the centre spot rather
 	-- than fail the spawn entirely
-	return groundSpot( pos.x, pos.y )
+	return groundSpot( pos )
 end
 
 function CON.ChooseSpawnPos( ply )
@@ -623,15 +692,18 @@ end )
 -- Startup -------------------------------------------------------------------
 function GM:InitPostEntity()
 	CON.Editor.LoadMapData()
-	if CON.Round.state ~= 1 then
-		CON.StartRound()
-	end
+	-- the round never opens straight away: it waits in the warmup state
+	-- until both teams reach the population minimum
+	CON.WaitForRound()
 	hook.Run( "ContentionInitialized" )
 end
 
 -- Admin console commands ----------------------------------------------------
 concommand.Add( "con_restart", function( ply )
 	if IsValid( ply ) and not ply:IsAdmin() then return end
+	-- admin override: strips the pending wait poll and opens right away,
+	-- bypassing the minimum-team rule on purpose
+	timer.Remove( "contention_roundwait" )
 	CON.StartRound()
 	CON.CenterNotifyAll( "Round restarted", 3 )
 end )

@@ -32,6 +32,13 @@ at round start** — you build your own army:
 
 ## Round flow (Conquest)
 
+- `con_restart` is an admin override: it bypasses the player minimum and opens
+  the round right away.
+- **The round timer waits for the armies**: both teams must field at least
+  10 combat players (humans and bots both count, clamped down on small-slot
+  servers) before the countdown starts. While held, the HUD shows a
+  WAITING FOR PLAYERS banner with the current counts, capture stays idle and
+  you may roam, pick classes and deploy.
 - Both teams start with tickets. Each death costs a ticket.
 - Holding MORE capture points bleeds the losing team's tickets.
 - A team loses when its tickets hit 0; most tickets wins when the timer ends.
@@ -74,7 +81,8 @@ Vehicle spawns are placed in the editor; destroyed vehicles respawn after a dela
 ## Map editor (Zeus-style)
 
 Type `con_edit` in console (host/admin in multiplayer — everyone in singleplayer).
-Your body freezes and goes out of play while a detached flycam takes over:
+Your body is fully despawned while editing — invisible, unsolid, out of play
+(not even a frozen hull left standing) — while a detached flycam takes over:
 
 - **Controls**: WASD fly, SHIFT fast, SPACE up / CTRL down, mouse freelook,
   **LMB** uses the active tool at the crosshair, **LALT** frees the mouse for

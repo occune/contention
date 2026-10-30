@@ -198,10 +198,27 @@ net.Receive( "con_editor_perm", function( len, ply )
 	net.Send( ply )
 end )
 
-local function endSession( ply )
+-- Session body handling -------------------------------------------------------
+-- The editor fully DESPAWNS the player body while flying (live-tester request):
+-- invisible, unsolid, MOVETYPE_NONE - no frozen hull parked in the world, no
+-- death cam, no ticket hit. Everything is reversible at session end.
+local function enterSession( ply )
+	ply:SetNWBool( "con_editing", true )
+	ply:Freeze( true )
+	ply:SetMoveType( MOVETYPE_NONE ) -- no gravity sink while unsolid
+	ply:SetNotSolid( true )
+	ply:SetNoDraw( true )
+	ply:DrawShadow( false )
+end
+
+function CON.EditorEndSession( ply )
 	if not IsValid( ply ) then return end
 	ply:SetNWBool( "con_editing", false )
 	ply:Freeze( false )
+	if ply:GetMoveType() == MOVETYPE_NONE then ply:SetMoveType( MOVETYPE_WALK ) end
+	ply:SetNotSolid( false )
+	ply:SetNoDraw( false )
+	ply:DrawShadow( true )
 end
 
 net.Receive( "con_editor", function( len, ply )
@@ -211,10 +228,9 @@ net.Receive( "con_editor", function( len, ply )
 	-- flycam session: the editor's body freezes while their camera flies
 	if op == OP.SESSION then
 		if net.ReadBool() then
-			ply:SetNWBool( "con_editing", true )
-			ply:Freeze( true )
+			enterSession( ply )
 		else
-			endSession( ply )
+			CON.EditorEndSession( ply )
 		end
 		return
 	end

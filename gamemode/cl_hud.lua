@@ -69,6 +69,21 @@ hook.Add( "HUDPaint", "contention_hud", function()
 
 	local roundState = GetGlobalInt( "con_round_state", 0 )
 
+	-- waiting-for-players banner (round global 0)
+	if roundState == 0 then
+		local need = GetGlobalInt( "con_wait_need", 10 )
+		local n1, n2 = 0, 0
+		for _, p in ipairs( player.GetAll() ) do
+			if p:Team() == CON.TEAM_COMBINE then n1 = n1 + 1 end
+			if p:Team() == CON.TEAM_RESISTANCE then n2 = n2 + 1 end
+		end
+		if n1 < need or n2 < need then
+			draw.SimpleText( "WAITING FOR PLAYERS", "DermaLarge", w / 2, h * 0.18, Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
+			draw.SimpleText( string.format( "Combine %d/%d    Resistance %d/%d  -  round timer starts when both sides are filled",
+				n1, need, n2, need ), "DermaDefault", w / 2, h * 0.18 + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+		end
+	end
+
 	-- round over banner
 	if roundState == 2 then
 		local winner = GetGlobalInt( "con_round_winner", 0 )
@@ -88,8 +103,9 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		surface.DrawRect( 14 + 110, y, math.min( 220, tickets * 0.44 ), 14 )
 	end
 
-	-- time left
+	-- time left (hidden while the round is held waiting for players)
 	local endAt = GetGlobalFloat( "con_round_endat", 0 )
+	if roundState == 0 and endAt == 0 then return end
 	local left = math.max( endAt - CurTime(), 0 )
 	local mm = math.floor( left / 60 )
 	local ss = math.floor( left % 60 )
