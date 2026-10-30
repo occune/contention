@@ -149,13 +149,19 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		surface.DrawRect( 14 + 110, y, math.min( 220, tickets * 0.44 ), 14 )
 	end
 
-	-- time left (hidden while the round is held waiting for players)
+	-- time left. The old code returned out of the WHOLE hook while the
+	-- waiting state was up, which silently deleted every other HUD element
+	-- with it: flag strip, objective icons, hints (live report: the capture
+	-- UI was "completely missing" - most of a bot-testing session is spent
+	-- holding for the population gate). The countdown draws whenever a round
+	-- end time exists; warmup keeps the icons and strip visible instead.
 	local endAt = GetGlobalFloat( "con_round_endat", 0 )
-	if roundState == 0 and endAt == 0 then return end
-	local left = math.max( endAt - CurTime(), 0 )
-	local mm = math.floor( left / 60 )
-	local ss = math.floor( left % 60 )
-	draw.SimpleText( string.format( "%02d:%02d", mm, ss ), "DermaLarge", w / 2, 8, Color( 230, 230, 230 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+	if endAt > 0 then
+		local left = math.max( endAt - CurTime(), 0 )
+		local mm = math.floor( left / 60 )
+		local ss = math.floor( left % 60 )
+		draw.SimpleText( string.format( "%02d:%02d", mm, ss ), "DermaLarge", w / 2, 8, Color( 230, 230, 230 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+	end
 
 	-- flag strip
 	local points = {}
