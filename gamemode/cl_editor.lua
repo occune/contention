@@ -146,14 +146,14 @@ local function pickTeamButtons( holder, getter, setter, opts )
 		b.DoClick = function()
 			setter( item[2] )
 			for _, other in ipairs( buttons ) do
-				other:SetTextColor( other.thinkVal == item[2] and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+				other:SetTextColor( other.thinkVal == item[2] and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
 			end
 		end
 		b.thinkVal = item[2]
 		buttons[ i ] = b
 	end
 	for _, b in ipairs( buttons ) do
-		b:SetTextColor( b.thinkVal == getter() and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+		b:SetTextColor( b.thinkVal == getter() and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
 	end
 end
 
@@ -202,6 +202,7 @@ function CON.EditorClient.Build()
 		b:DockMargin( 0, 3, 0, 3 )
 		b:SetTall( 28 )
 		b:SetText( text )
+		b:SetTextColor( Color( 40, 40, 40 ) )
 		b.DoClick = click
 		return b
 	end
@@ -214,7 +215,7 @@ function CON.EditorClient.Build()
 	local function setTool( t )
 		ec.tool = t
 		for _, other in ipairs( toolButtons ) do
-			other:SetTextColor( other.toolId == t and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+			other:SetTextColor( other.toolId == t and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
 		end
 	end
 
@@ -225,7 +226,7 @@ function CON.EditorClient.Build()
 		b:SetTall( 26 )
 		b:SetText( TOOL_NAMES[ t ] or t )
 		b.toolId = t
-		b:SetTextColor( ( ec.tool == t ) and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+		b:SetTextColor( ( ec.tool == t ) and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
 		b.DoClick = function()
 			setTool( t )
 		end
@@ -295,7 +296,7 @@ function CON.EditorClient.Build()
 
 	local note = list:Add( "DLabel" )
 	note:Dock( TOP )
-	note:SetTextColor( Color( 200, 200, 200 ) )
+	note:SetTextColor( Color( 40, 40, 40 ) )
 	note:SizeToContents()
 	note:SetText( "Controls:\nWASD fly, SHIFT fast, SPACE/CTRL up-down\nMouse freelook, LMB uses the active tool\nLALT release mouse (this panel)\ncon_edit again to leave\nGreen marker = crosshair selection.\nNeutral spawns bind to the nearest capture point.\nBase spawns always belong to their team." )
 end

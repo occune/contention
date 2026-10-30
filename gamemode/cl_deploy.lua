@@ -47,7 +47,7 @@ function CON.Deploy.Build()
 		net.WriteString( id )
 		net.SendToServer()
 		for _, b in ipairs( self.classButtons or {} ) do
-			b:SetTextColor( b.classId == id and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+			b:SetTextColor( b.classId == id and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
 		end
 	end
 
@@ -60,7 +60,7 @@ function CON.Deploy.Build()
 		b:SetTall( 40 )
 		b:SetText( c.name )
 		b.classId = id
-		b:SetTextColor( ( lp:GetNWString( "con_class", "assault" ) == id ) and Color( 120, 255, 120 ) or Color( 220, 220, 220 ) )
+		b:SetTextColor( ( lp:GetNWString( "con_class", "assault" ) == id ) and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
 		b.DoClick = function() clickClass( id ) end
 		table.insert( self.classButtons, b )
 	end
@@ -93,75 +93,14 @@ function CON.Deploy.Build()
 	local list = vgui.Create( "DListLayout", scroll )
 	list:Dock( TOP )
 
+	-- SERVER-DRIVEN list: the availability rules live on the server, so
+	-- markers placed in Zeus a second ago appear immediately; the old
+	-- clientside rules copy kept drifting out of sync (live report).
+	self.spawnList = list
 	local function refresh()
 		list:Clear()
-		local me = LocalPlayer()
-		if not IsValid( me ) then return end
-		local myTeam = me:Team()
-
-		local entries = {}
-		for _, sp in ipairs( ents.FindByClass( "contention_spawn_point" ) ) do
-			if IsValid( sp ) then
-				local skip = false
-				local label = "?"
-				local fixed = sp:GetNWInt( "con_team", 0 )
-				if fixed ~= 0 then
-					if fixed ~= myTeam then
-						skip = true
-					else
-						label = CON.TeamName( fixed ) .. " Base"
-					end
-				else
-					local link = sp:GetNWEntity( "con_link" )
-					if not IsValid( link ) then
-						-- unclaimed: open ground any team may use
-						label = "Open ground spawn"
-					else
-						local owner = link:GetNWInt( "con_owner", 0 )
-						if owner == 0 then
-							label = "Open ground (" .. link:GetNWString( "con_name", "?" ) .. ")"
-						elseif owner ~= myTeam then
-							skip = true
-						else
-							label = link:GetNWString( "con_name", "?" )
-						end
-					end
-				end
-				if not skip then
-					table.insert( entries, { ent = sp, label = label } )
-				end
-			end
-		end
-		for _, b in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
-			if IsValid( b ) and b:GetNWInt( "con_owner", 0 ) == myTeam then
-				table.insert( entries, { ent = b, label = "Squad Beacon" } )
-			end
-		end
-
-		table.sort( entries, function( a, b ) return tostring( a.label ) < tostring( b.label ) end )
-
-		local col = CON.Colors[ myTeam ] or CON.Colors.neutral
-		for _, e in ipairs( entries ) do
-			local row = list:Add( "DButton" )
-			row:Dock( TOP )
-			row:DockMargin( 0, 2, 0, 2 )
-			row:SetTall( 26 )
-			row:SetText( e.label )
-			row:SetTextColor( Color( col.r, col.g, col.b ) )
-			row.DoClick = function()
-				self.selectedSpawn = e.ent
-				net.Start( "con_spawn_sel" )
-				net.WriteEntity( e.ent )
-				net.SendToServer()
-			end
-		end
-
-		if #entries == 0 then
-			local empty = list:Add( "DLabel" )
-			empty:Dock( TOP )
-			empty:SetText( "No available spawn points." )
-			empty:SizeToContents()
-		end
+		net.Start( "con_spawnlist" )
+		net.SendToServer()
 	end
 	self.refresh = refresh
 	refresh()
@@ -171,6 +110,7 @@ function CON.Deploy.Build()
 	refreshBtn:DockMargin( 0, 4, 0, 4 )
 	refreshBtn:SetTall( 24 )
 	refreshBtn:SetText( "REFRESH LIST" )
+	refreshBtn:SetTextColor( Color( 40, 40, 40 ) )
 	refreshBtn.DoClick = refresh
 
 	local deploy = right:Add( "DButton" )
@@ -180,6 +120,7 @@ function CON.Deploy.Build()
 	deploy:SetTall( 44 )
 	deploy:SetFont( "DermaLarge" )
 	deploy:SetText( "DEPLOY" )
+	deploy:SetTextColor( Color( 40, 40, 40 ) )
 	deploy.DoClick = function()
 		if self.selectedClass then
 			net.Start( "con_class" )
@@ -208,6 +149,53 @@ function CON.Deploy.Build()
 		refresh()
 	end )
 end
+
+-- Server reply: rebuild the spawn rows from authoritative data (kind 1 =
+-- spawn marker, 2 = squad beacon).
+CON.DeployListBuild = function( entries )
+	local self = CON.Deploy
+	if not IsValid( self.frame ) or not IsValid( self.spawnList ) then return end
+	self.spawnList:Clear()
+
+	local count = 0
+	for _, e in ipairs( entries ) do
+		if IsValid( e.ent ) then
+			count = count + 1
+			local row = self.spawnList:Add( "DButton" )
+			row:Dock( TOP )
+			row:DockMargin( 0, 2, 0, 2 )
+			row:SetTall( 26 )
+			row:SetText( e.label )
+			row:SetTextColor( Color( 40, 40, 40 ) )
+			row.DoClick = function()
+				self.selectedSpawn = e.ent
+				net.Start( "con_spawn_sel" )
+				net.WriteEntity( e.ent )
+				net.SendToServer()
+			end
+		end
+	end
+
+	if count == 0 then
+		local empty = self.spawnList:Add( "DLabel" )
+		empty:Dock( TOP )
+		empty:SetText( "No available spawn points." )
+		empty:SetTextColor( Color( 40, 40, 40 ) )
+		empty:SizeToContents()
+	end
+end
+
+net.Receive( "con_spawnlist", function()
+	local n = net.ReadUInt( 5 )
+	local entries = {}
+	for _ = 1, n do
+		local kind = net.ReadUInt( 2 )
+		local ent = net.ReadEntity()
+		local label = net.ReadString()
+		table.insert( entries, { ent = ent, label = label, kind = kind } )
+	end
+	CON.DeployListBuild( entries )
+end )
 
 function CON.Deploy.Toggle()
 	if CON.Deploy.open then

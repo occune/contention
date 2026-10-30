@@ -44,6 +44,18 @@ at round start** — you build your own army:
 - A team loses when its tickets hit 0; most tickets wins when the timer ends.
 - Respawns: pick any friendly-held point or base spawn in the F4 menu, then DEPLOY.
 
+### Objective UI (Battlefield-style)
+
+- **In-world icons**: every capture point shows a diamond outline with its
+  letter (A, B, C...) — blue = your team, red = enemy, white = neutral, seen
+  from each side's own perspective — with a distance counter underneath
+  (meters). Aim straight at a flag and the text fades so it never blocks
+  your target.
+- **Capture "burn" bar**: standing inside a zone raises a segmented center-top
+  bar. CAPTURING OBJECTIVE B fills your color over the owner's; NEUTRALIZING
+  OBJECTIVE A reads the same in the defender's colors; CONTESTED freezes the
+  fill and pauses the capture tick sound until the zone clears.
+
 ## Classes (both teams, mirrored)
 
 | Class      | Loadout                                            | Gadget |
@@ -61,11 +73,13 @@ to whoever owns their nearest capture point. An **unclaimed** neutral marker (no
 capture point linked, or its point not owned by anyone yet) is open ground used
 by either team as a last resort — editor test maps holding only spawn markers
 deploy there, and the F4 deploy menu lists these as "Open ground spawn".
+The F4 list is server-driven (the menu asks, the server answers), so markers
+placed in Zeus a moment ago appear immediately.
 Spawn spots are de-crowded: candidates fan out in expanding rings and positions
 inside geometry or within 90u of a living player/bot are rejected, so nobody
 spawns stacked inside the bot knot. Entities that DO end up overlapping each
 other (a live-fire knot of players and bots) are rendered translucent until
-they separate.
+they separate — overlapping bots also get a gentle periodic shove apart.
 The `con_deploy` console command opens the same menu if you've rebound F4.
 
 ## Vehicles
@@ -77,6 +91,10 @@ The `con_deploy` console command opens the same menu if you've rebound F4.
 | Combat Helicopter  | both       | 2 (pilot / gunner) | pilot: forward/back thrust, A/D strafe, jump/duck for altitude; gunner minigun |
 
 Vehicle spawns are placed in the editor; destroyed vehicles respawn after a delay.
+Markers only raise a vehicle on *real* ground — a solid floor close below AND a
+scannable navmesh area nearby. Placements over sealed map void (the deep z -111xx
+skybox/void basins) are rejected; the marker keeps re-trying and notes the
+reason in console.
 
 ## Map editor (Zeus-style)
 
@@ -91,6 +109,9 @@ Your body is fully despawned while editing — invisible, unsolid, out of play
   so it never covers the ticket bar or the timer/flag strip.
 - **Tools**: capture / spawn / vehicle placement, delete, move; radius and
   capture-time adjust apply to the crosshair-selected capture point.
+- **Tool markers are always visible in Zeus**: capture, spawn and vehicle-spawn
+  beams draw through walls at any distance, so placed points never get lost
+  behind geometry.
 - **Capture points**: place where the crosshair ray hits the ground.
 - **Spawn points**: Neutral (binds to the nearest capture point — flag becomes spawnable
   when owned) or Team-fixed (base spawn usable anywhere).

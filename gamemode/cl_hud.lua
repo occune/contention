@@ -62,6 +62,52 @@ local function drawCenterNotices()
 	end
 end
 
+-- Battlefield-style objective UI helpers --------------------------------------
+-- Viewer-relative ownership colors: YOUR side is blue, the enemy red,
+-- neutral reads white — regardless of which faction you enlisted in.
+local function relColor( owner, myTeam, a )
+	if owner == 0 or not CON.IsCombatTeam( owner ) then return Color( 235, 235, 235, a or 255 ) end
+	if owner == myTeam then return Color( 90, 160, 255, a or 255 ) end
+	return Color( 255, 90, 90, a or 255 )
+end
+
+-- Flag letter: point names read "Point A", "Point B", ... so the flag
+-- letter is the name's final character.
+local function captureLetter( cp )
+	local name = cp:GetNWString( "con_name", "?" )
+	return string.upper( string.match( name, "([%a%d])%s*$" ) or "?" )
+end
+
+-- The capture zone the local player currently stands in (radius + a little
+-- leeway, nearest first). Shared by the burn bar and the tick sound.
+local function zoneTarget( lp )
+	local ppos = lp:GetPos()
+	local best, bestD
+	for _, cp in ipairs( ents.FindByClass( "contention_capture_point" ) ) do
+		if IsValid( cp ) then
+			local cpos = cp:GetPos()
+			local d = Vector( ppos.x - cpos.x, ppos.y - cpos.y, 0 ):Length()
+			if d <= cp:GetNWFloat( "con_radius", 300 ) + 60 and ( best == nil or d < bestD ) then
+				best, bestD = cp, d
+			end
+		end
+	end
+	return best
+end
+
+-- capture ticking: a steady blip while a zone you stand in is actually
+-- being worked, PAUSED while the point is contested (Battlefield-style)
+timer.Create( "contention_capture_tick", 0.4, 0, function()
+	local lp = LocalPlayer()
+	if not IsValid( lp ) or not lp:Alive() then return end
+	if GetGlobalInt( "con_round_state", 0 ) ~= 1 then return end
+	local cp = zoneTarget( lp )
+	if not IsValid( cp ) then return end
+	if cp:GetNWBool( "con_contested", false ) then return end
+	if not CON.IsCombatTeam( cp:GetNWInt( "con_capturing", 0 ) ) then return end
+	surface.PlaySound( "buttons/blip1.wav" )
+end )
+
 hook.Add( "HUDPaint", "contention_hud", function()
 	local lp = LocalPlayer()
 	if not IsValid( lp ) then return end
@@ -134,6 +180,121 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		else
 			surface.SetDrawColor( col.r, col.g, col.b, 220 )
 			surface.DrawRect( x + 2, 48, 18, 18 )
+		end
+	end
+
+	-- Battlefield-style objective icons ---------------------------------------
+	-- A diamond outline with the flag letter floats over each capture point:
+	-- blue = your team, red = enemy, white = neutral (viewer-relative — the
+	-- same flag reads differently from each side). A distance counter sits
+	-- underneath and fades out when you aim straight at the flag so it never
+	-- hides a target (ADS readability). Screen-space, so the icon stays
+	-- readable at any range.
+	local myTeam = lp:Team()
+	if roundState ~= 2 then
+		for _, cp in ipairs( ents.FindByClass( "contention_capture_point" ) ) do
+			if IsValid( cp ) then
+				local pos3 = cp:GetPos() + Vector( 0, 0, 118 )
+				local tocp = pos3 - EyePos()
+				local dist = tocp:Length()
+				if dist > 64 then
+					local scr = pos3:ToScreen()
+					if scr.visible then
+						local owner = cp:GetNWInt( "con_owner", 0 )
+						local contested = cp:GetNWBool( "con_contested", false )
+						local col
+						if contested then
+							-- flashing white: frozen fight over this flag
+							local pulse = math.min( 200 + 55 * math.abs( math.sin( CurTime() * 6 ) ), 255 )
+							col = Color( 255, 255, 255, pulse )
+						else
+							col = relColor( owner, myTeam, 230 )
+						end
+
+						-- contextual scaling: closer flags draw larger, capped
+						-- so the icon never swallows the world points nearby
+						local size = math.Clamp( 21000 / dist, 13, 30 )
+						local x, y = scr.x, scr.y
+						surface.SetDrawColor( col.r, col.g, col.b, col.a )
+						-- diamond outline; the second offset pass keeps the
+						-- one-pixel lines readable on bright scenes
+						for p = 0, 1 do
+							surface.DrawLine( x + p, y - size, x + size + p, y )
+							surface.DrawLine( x + size + p, y, x + p, y + size )
+							surface.DrawLine( x + p, y + size, x - size + p, y )
+							surface.DrawLine( x - size + p, y, x + p, y - size )
+						end
+
+						-- aimed-at detection: dot of view and flag direction;
+						-- texts dim (outline stays) when you sight the flag
+						local aimed = lp:EyeAngles():Forward():Dot( tocp:GetNormalized() ) > 0.9976
+						draw.SimpleText( captureLetter( cp ), "DermaDefaultBold", x, y,
+							Color( col.r, col.g, col.b, aimed and 120 or 255 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+						local meters = math.floor( dist / 52.49 + 0.5 )
+						draw.SimpleText( meters .. "m", "DermaDefaultBold", x, y + size + 5,
+							Color( col.r, col.g, col.b, aimed and 60 or 220 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+					end
+				end
+			end
+		end
+	end
+
+	-- Capture "burn" bar -------------------------------------------------------
+	-- Standing inside a capture zone raises a segmented center-top bar: the
+	-- header names the state (CAPTURING / NEUTRALIZING / CONTESTED), the
+	-- track renders the OWNER's color behind the capping team's fill —
+	-- viewer-relative, so taking an enemy flag burns from red to blue in
+	-- your view. A contested point freezes the fill (and the tick sound).
+	if roundState == 1 and lp:Alive() then
+		local cp = zoneTarget( lp )
+		if IsValid( cp ) then
+			local owner = cp:GetNWInt( "con_owner", 0 )
+			local contested = cp:GetNWBool( "con_contested", false )
+			local capturing = cp:GetNWInt( "con_capturing", 0 )
+			local progress = cp:GetNWFloat( "con_progress", 0 )
+			local letter = captureLetter( cp )
+
+			local header, hcol
+			if contested then
+				header, hcol = "CONTESTED OBJECTIVE " .. letter, Color( 255, 95, 95 )
+			elseif CON.IsCombatTeam( capturing ) and capturing == myTeam then
+				header, hcol = "CAPTURING OBJECTIVE " .. letter, Color( 120, 180, 255 )
+			elseif CON.IsCombatTeam( capturing ) then
+				header, hcol = "NEUTRALIZING OBJECTIVE " .. letter, Color( 255, 120, 120 )
+			else
+				header, hcol = "OBJECTIVE " .. letter, Color( 235, 235, 235 )
+			end
+
+			local bw, bh = 380, 22
+			local bx, by = w / 2 - bw / 2, h * 0.16
+			draw.SimpleText( header, "Trebuchet24", w / 2, by - 24, hcol, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+
+			surface.SetDrawColor( 12, 12, 12, 190 )
+			surface.DrawRect( bx, by, bw, bh )
+
+			-- segmented track: owner color behind, capping team in front.
+			-- Capture data carries no separate drain phase (progress decays
+			-- in place), so a lost zone reads as the fill shrinking, then
+			-- recoloring — not a two-stage red-to-white-to-blue pipeline.
+			local track = relColor( owner, myTeam, 80 )
+			local fill = relColor( capturing, myTeam, 235 )
+			local segs, gap = 20, 2
+			local segW = ( bw - 8 - ( segs - 1 ) * gap ) / segs
+			local filled = math.floor( progress * segs + 0.5 )
+			for i = 0, segs - 1 do
+				local sx = bx + 4 + i * ( segW + gap )
+				surface.SetDrawColor( track.r, track.g, track.b, track.a )
+				surface.DrawRect( sx, by + 4, segW, bh - 8 )
+				if i < filled then
+					surface.SetDrawColor( fill.r, fill.g, fill.b, fill.a )
+					surface.DrawRect( sx, by + 4, segW, bh - 8 )
+				end
+			end
+
+			if contested then
+				surface.SetDrawColor( 255, 95, 95, 150 )
+				surface.DrawOutlinedRect( bx, by, bw, bh )
+			end
 		end
 	end
 

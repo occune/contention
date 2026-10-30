@@ -6,6 +6,7 @@ util.AddNetworkString( "con_class" )        -- client -> server: choose class
 util.AddNetworkString( "con_spawn_sel" )    -- client -> server: choose spawn point
 util.AddNetworkString( "con_team" )         -- client -> server: team switch
 util.AddNetworkString( "con_deploy" )       -- client -> server: spawn now
+util.AddNetworkString( "con_spawnlist" )    -- client asks; server replies with the player's deployable spawn list
 util.AddNetworkString( "con_editor" )       -- client -> server: editor ops
 util.AddNetworkString( "con_editor_perm" )  -- client -> server: ask for editor
 util.AddNetworkString( "con_editor_perm_res" ) -- server -> client: answer
@@ -427,11 +428,30 @@ timer.Create( "contention_ghost_overlap", 0.33, 0, function()
 	end
 
 	local ghosted = {}
+
+	-- live-tester follow-up: ghosted bots kept knotting INSIDE each other --
+	-- transparency fixes the visual, not the overlapping hulls. Overlapping
+	-- bot pairs get a horizontal separation impulse every pass; humans keep
+	-- control of their own movement.
+	local function shove( e, from )
+		if not e:IsBot() or not e:OnGround() then return end
+		local push = e:GetPos() - from:GetPos()
+		push.z = 0
+		if push:LengthSqr() < 1 then push = VectorRand() end
+		push:Normalize()
+		-- Player:SetVelocity is additive for players; offsetting by current
+		-- horizontal speed keeps this a steady ~160u/s kick either way
+		local cur = e:GetVelocity()
+		e:SetVelocity( push * 160 - Vector( cur.x, cur.y, 0 ) )
+	end
+
 	for i = 1, #living do
 		for j = i + 1, #living do
 			if hullsOverlap( living[ i ], living[ j ] ) then
 				ghosted[ living[ i ] ] = true
 				ghosted[ living[ j ] ] = true
+				shove( living[ i ], living[ j ] )
+				shove( living[ j ], living[ i ] )
 			end
 		end
 	end
@@ -658,6 +678,22 @@ net.Receive( "con_class", function( len, ply )
 	if ply:Alive() then
 		CON.Chat( ply, "Class change applies on your next respawn." )
 	end
+end )
+
+-- Deploy-menu list: SERVER-DRIVEN. The F4 menu asks and the reply carries
+-- exactly the spawns this player may use right now, so markers placed in
+-- Zeus a second ago show up immediately instead of drifting behind a
+-- clientside copy of the availability rules (live report).
+net.Receive( "con_spawnlist", function( _, ply )
+	local entries = CON.GetSpawnablesForPlayer( ply ) or {}
+	net.Start( "con_spawnlist" )
+	net.WriteUInt( #entries, 5 )
+	for _, e in ipairs( entries ) do
+		net.WriteUInt( ( e.kind == "beacon" ) and 2 or 1, 2 )
+		net.WriteEntity( e.ent )
+		net.WriteString( e.label or "Spawn" )
+	end
+	net.Send( ply )
 end )
 
 net.Receive( "con_spawn_sel", function( len, ply )

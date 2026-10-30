@@ -59,13 +59,17 @@ end
 -- far below the world instantly). A marker outside the playfield must never
 -- raise a vehicle.
 function CON.Vehicles.CanSpawnAt( pos )
+	-- SHORT probe + strict nav test (live log: a marker over the sealed map
+	-- void passed the old gate via 2048u any-height finds and its vehicle
+	-- died at z -11122): legit vehicle ground sits close underfoot, and the
+	-- nav check must find a directly-scannable area in a bounded radius.
 	local tr = util.TraceLine( {
 		start = pos + Vector( 0, 0, 16 ),
-		endpos = pos - Vector( 0, 0, 2048 ),
+		endpos = pos - Vector( 0, 0, 300 ),
 		mask = MASK_SOLID,
 	} )
-	if not tr.Hit then return false, "no ground below" end
-	if navmesh.IsLoaded() and not navmesh.GetNearestNavArea( pos, true, 1500 ) then
+	if not tr.Hit then return false, "no solid ground under the marker" end
+	if navmesh.IsLoaded() and not navmesh.GetNearestNavArea( pos, false, 800 ) then
 		return false, "spot is far outside the nav mesh playfield"
 	end
 	return true
