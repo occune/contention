@@ -425,22 +425,36 @@ function CON.Bots.Drive( ply, cmd )
 		end
 	end
 
-	-- Stuck handling: hop and shove sideways first, then start backing up,
-	-- then abandon the current route for a fresh one, and finally give up on
-	-- this objective for a while (typical on maps without a navmesh).
+	-- Stuck handling: charge off on a randomized break bearing instead of
+	-- hopping in place, then replan the route, then give up on the objective
+	-- for a while if it keeps failing (typical on maps without a navmesh).
 	local vel = ply:GetVelocity()
 	local hSpeed = Vector( vel.x, vel.y, 0 ):Length()
 	if moveTarget and hSpeed < 26 and ply:OnGround() then
 		if not state.stuckSince then state.stuckSince = CurTime() end
 		local stuckFor = CurTime() - state.stuckSince
 
-		-- push sideways, alternating direction so we do not press into a corner
-		cmd:SetSideMove( ( math.floor( CurTime() * 2 ) % 2 == 0 ) and 200 or -200 )
-		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+		-- lock a break-off yaw once per stuck period; blindly alternating
+		-- side-shoves made older bots grind into corners and each other
+		if not state.stuckYaw then
+			state.stuckYaw = state.aimAng.yaw + math.Rand( -150, 150 )
+			state.stuckUntil = CurTime() + 1.1
+		end
 
-		if stuckFor > 4 then
-			-- wedged bots often need a reverse nudge before anything else works
-			cmd:SetForwardMove( -( ply:GetWalkSpeed() or 200 ) )
+		local breakAng = Angle( 0, state.stuckYaw, 0 )
+		state.aimAng = LerpAngle( 0.4, state.aimAng, breakAng )
+		cmd:SetViewAngles( state.aimAng )
+		cmd:SetForwardMove( ply:GetRunSpeed() or 400 )
+		cmd:SetSideMove( 0 )
+		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
+		if stuckFor > 0.8 then
+			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+		end
+
+		if CurTime() >= state.stuckUntil then
+			-- break granted; normal steering resumes and re-detects if needed
+			state.stuckSince = CurTime()
+			state.stuckYaw = nil
 		end
 
 		if stuckFor > 6 then
@@ -463,6 +477,7 @@ function CON.Bots.Drive( ply, cmd )
 	else
 		state.stuckSince = nil
 		state.stuckCount = 0
+		state.stuckYaw = nil
 	end
 end
 

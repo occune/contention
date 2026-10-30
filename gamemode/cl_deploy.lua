@@ -65,6 +65,21 @@ function CON.Deploy.Build()
 		table.insert( self.classButtons, b )
 	end
 
+	-- Team switching: server respawns the player on the chosen side
+	local otherTeam = ( lp:Team() == CON.TEAM_COMBINE ) and CON.TEAM_RESISTANCE or CON.TEAM_COMBINE
+	local teamBtn = left:Add( "DButton" )
+	teamBtn:Dock( TOP )
+	teamBtn:DockMargin( 0, 10, 0, 3 )
+	teamBtn:SetTall( 38 )
+	teamBtn:SetText( "SWITCH TO " .. string.upper( CON.TeamName( otherTeam ) ) )
+	teamBtn:SetTextColor( CON.TeamColor( otherTeam ) )
+	teamBtn.DoClick = function()
+		net.Start( "con_team" )
+		net.WriteUInt( otherTeam, 3 )
+		net.SendToServer()
+		if IsValid( frame ) then frame:Close() end
+	end
+
 	local spTitle = right:Add( "DLabel" )
 	spTitle:Dock( TOP )
 	spTitle:SetText( "SPAWN POINTS" )
@@ -117,18 +132,15 @@ function CON.Deploy.Build()
 			end
 		end
 
-		table.sort( entries, function( a, b ) return tostring( a.label ) < tostring( b.label ) end )
-
-		-- without Contention placements available, offer the map's own
-		-- info_player_* spawn spots (deployment fallback)
-		if #entries == 0 then
-			for _, e in ipairs( CON.GetMapSpawns( myTeam ) ) do
-				if IsValid( e ) then
-					table.insert( entries, { ent = e, label = "Map Spawn" } )
-				end
+		-- map default spawns are ALWAYS offered; Contention-specific points
+		-- take precedence where they exist, but map spawns stay selectable
+		for _, e in ipairs( CON.GetMapSpawns( myTeam ) ) do
+			if IsValid( e ) then
+				table.insert( entries, { ent = e, label = "Map Spawn" } )
 			end
-			table.sort( entries, function( a, b ) return tostring( a.label ) < tostring( b.label ) end )
 		end
+
+		table.sort( entries, function( a, b ) return tostring( a.label ) < tostring( b.label ) end )
 
 		local col = CON.Colors[ myTeam ] or CON.Colors.neutral
 		for _, e in ipairs( entries ) do

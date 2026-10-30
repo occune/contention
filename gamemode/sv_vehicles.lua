@@ -36,6 +36,17 @@ local DEF_LOOKUP = CON.Vehicles.Defs
 local LIVE = CON.Vehicles.Live
 local TAU = CON.Vehicles.Tau
 
+-- Spawn clearance above the placement point: physics hulls start overlapping
+-- the world right at ground level and settle poorly (live-tester report:
+-- vehicles exploding seconds after spawn).
+local SPAWN_CLEARANCE = { jalopy = 10, apc = 12, heli = 12 }
+
+local function classOf( e )
+	if IsValid( e ) then return e:GetClass() end
+	if e == game.GetWorld() then return "worldspawn" end
+	return "?"
+end
+
 function CON.Vehicles.GetDef( key )
 	return DEF_LOOKUP[ key ]
 end
@@ -54,14 +65,14 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 		ent:SetKeyValue( "vehiclescript", def.script )
 		ent:SetKeyValue( "VehicleLocked", "0" )
 		ent:SetModel( def.model )
-		ent:SetPos( pos )
+		ent:SetPos( pos + Vector( 0, 0, SPAWN_CLEARANCE.jalopy ) )
 		ent:SetAngles( ang )
 		ent:Spawn()
 		ent:Activate()
 	else
 		ent = ents.Create( def.cls )
 		if not IsValid( ent ) then return nil end
-		ent:SetPos( pos )
+		ent:SetPos( pos + Vector( 0, 0, SPAWN_CLEARANCE[ vehKey ] or 10 ) )
 		ent:SetAngles( ang )
 		ent:Spawn()
 		ent:Activate()
@@ -83,7 +94,7 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 		ent:SetNWEntity( "con_spawner", spawner )
 	end
 
-	LIVE[ ent ] = { hp = def.health, max = def.health, def = def, spawner = spawner, type = vehKey }
+	LIVE[ ent ] = { hp = def.health, max = def.health, def = def, spawner = spawner, type = vehKey, graceUntil = CurTime() + 1.5 }
 
 	if def.tau then CON.Vehicles.RegisterTau( ent ) end
 
@@ -94,8 +105,27 @@ end
 function CON.Vehicles.ApplyDamage( veh, dmginfo )
 	local st = LIVE[ veh ]
 	if not st then return end
+
+	-- fresh-spawn grace window: the hull overlaps geometry right at spawn and
+	-- takes a moment to settle; contact damage in that window is skipped
+	if st.graceUntil and CurTime() < st.graceUntil then return end
+
 	local dmg = dmginfo:GetDamage()
 	if dmg <= 0 then return end
+
+	-- fatal and unusually large hits are logged with their source so
+	-- spawnkiller damage channels can be identified from the server console
+	if st.hp - dmg <= 0 then
+		print( string.format(
+			"[Contention] Vehicle %s destroyed (%.0f dmg from %s, inflictor %s, type %s)",
+			tostring( st.type ), dmg, classOf( dmginfo:GetAttacker() ),
+			classOf( dmginfo:GetInflictor() ), tostring( dmginfo:GetDamageType() ) ) )
+	elseif dmg >= st.max * 0.25 then
+		print( string.format(
+			"[Contention] Vehicle %s took a heavy hit (%.0f dmg from %s, inflictor %s, type %s)",
+			tostring( st.type ), dmg, classOf( dmginfo:GetAttacker() ),
+			classOf( dmginfo:GetInflictor() ), tostring( dmginfo:GetDamageType() ) ) )
+	end
 
 	st.hp = st.hp - dmg
 	veh:SetNWFloat( "con_vhp", math.max( st.hp, 0 ) )

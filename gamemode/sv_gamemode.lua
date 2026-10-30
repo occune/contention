@@ -4,6 +4,7 @@
 util.AddNetworkString( "con_fx_beam" )
 util.AddNetworkString( "con_class" )        -- client -> server: choose class
 util.AddNetworkString( "con_spawn_sel" )    -- client -> server: choose spawn point
+util.AddNetworkString( "con_team" )         -- client -> server: team switch
 util.AddNetworkString( "con_deploy" )       -- client -> server: spawn now
 util.AddNetworkString( "con_editor" )       -- client -> server: editor ops
 util.AddNetworkString( "con_editor_perm" )  -- client -> server: ask for editor
@@ -254,6 +255,14 @@ function CON.ChooseSpawnPos( ply )
 		end
 	end
 
+	-- default: the map's own spawn spots. Contention placements are honoured
+	-- when the player picked one explicitly, or when the map has none to offer.
+	local mapSpawns = CON.GetMapSpawns( teamId )
+	if #mapSpawns > 0 then
+		local sp = mapSpawns[ math.random( #mapSpawns ) ]
+		return jitterSpawnPos( sp:GetPos() ), sp:GetAngles()
+	end
+
 	-- automatic: prefer base spawns, else any available
 	for _, sp in ipairs( CON.Register.spawn ) do
 		if IsValid( sp ) and sp:GetNWInt( "con_team", 0 ) ~= 0 and spawnAvailable( sp, teamId ) then
@@ -269,13 +278,6 @@ function CON.ChooseSpawnPos( ply )
 		if b:GetNWInt( "con_owner", 0 ) == teamId then
 			return jitterSpawnPos( b:GetPos() ), angle_zero
 		end
-	end
-
-	-- no Contention placements at all: fall back to the map's own spawn spots
-	local mapSpawns = CON.GetMapSpawns( teamId )
-	if #mapSpawns > 0 then
-		local sp = mapSpawns[ math.random( #mapSpawns ) ]
-		return jitterSpawnPos( sp:GetPos() ), sp:GetAngles()
 	end
 	return nil, nil
 end
@@ -402,7 +404,12 @@ function GM:PlayerDeath( victim, inflictor, attacker )
 	if CON.Round.state ~= 1 then return end
 	if not CON.IsCombatTeam( victim:Team() ) then return end
 
-	CON.AddTickets( victim:Team(), -CFG.TicketsPerDeath )
+	-- deaths triggered by team switching do not charge the (new) team a ticket
+	if victim.conTeamSwitch then
+		victim.conTeamSwitch = nil
+	else
+		CON.AddTickets( victim:Team(), -CFG.TicketsPerDeath )
+	end
 
 	if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim and CON.IsCombatTeam( attacker:Team() ) and attacker:Team() ~= victim:Team() then
 		attacker:SetNWInt( "con_kills", attacker:GetNWInt( "con_kills", 0 ) + 1 )
@@ -471,6 +478,21 @@ net.Receive( "con_spawn_sel", function( len, ply )
 	if not IsValid( sp ) then return end
 	if sp:GetClass() ~= "contention_spawn_point" and sp:GetClass() ~= "contention_respawn_beacon" and not CON.IsMapSpawn( sp ) then return end
 	ply.conSpawnChosen = sp
+end )
+
+net.Receive( "con_team", function( len, ply )
+	local teamId = net.ReadUInt( 3 )
+	if not CON.IsCombatTeam( teamId ) then return end
+	if CON.Round.state == 2 then return end
+	if ply:Team() == teamId then return end
+
+	ply:SetTeam( teamId )
+	ply.conSpawnChosen = nil
+	if ply:Alive() then
+		ply.conTeamSwitch = true
+		ply:Kill() -- respawn into the new side
+	end
+	CON.Chat( ply, "Team switched. You will respawn on " .. CON.TeamName( teamId ) .. "." )
 end )
 
 net.Receive( "con_deploy", function( len, ply )
