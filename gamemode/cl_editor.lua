@@ -8,7 +8,7 @@ CON.EditorClient = {
 	uiMouse = false,
 	tool = "capture",
 	selTeam = 0,
-	selVeh = "jalopy",
+	selVeh = "jeep",
 	selVehTeam = 0,
 	botCount = 8,
 	botTeam = 1,
@@ -244,7 +244,7 @@ function CON.EditorClient.Build()
 	combo:Dock( TOP )
 	combo:DockMargin( 0, 3, 0, 3 )
 	combo:SetTall( 26 )
-	combo:AddChoice( "Jalopy (Tau Cannon)", "jalopy", true )
+	combo:AddChoice( "Jeep (Tau Cannon)", "jeep", true )
 	combo:AddChoice( "Combine APC", "apc" )
 	combo:AddChoice( "Combat Helicopter", "heli" )
 	combo.OnSelect = function( _, _, _, val )

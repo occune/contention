@@ -783,7 +783,11 @@ end )
 -- exactly the spawns this player may use right now, so markers placed in
 -- Zeus a second ago show up immediately instead of drifting behind a
 -- clientside copy of the availability rules (live report).
-net.Receive( "con_spawnlist", function( _, ply )
+-- Deploy-menu list: SERVER-DRIVEN. The F4 menu asks and the reply carries
+-- exactly the spawns this player may use right now, so markers placed in
+-- Zeus a second ago show up immediately instead of drifting behind a
+-- clientside copy of the availability rules (live report).
+function CON.SendSpawnList( ply )
 	local entries = CON.GetSpawnablesForPlayer( ply ) or {}
 	net.Start( "con_spawnlist" )
 	net.WriteUInt( #entries, 5 )
@@ -793,6 +797,16 @@ net.Receive( "con_spawnlist", function( _, ply )
 		net.WriteString( e.label or "Spawn" )
 	end
 	net.Send( ply )
+end
+
+function CON.BroadcastSpawnList()
+	for _, other in ipairs( player.GetAll() ) do
+		CON.SendSpawnList( other )
+	end
+end
+
+net.Receive( "con_spawnlist", function( _, ply )
+	CON.SendSpawnList( ply )
 end )
 
 net.Receive( "con_spawn_sel", function( len, ply )

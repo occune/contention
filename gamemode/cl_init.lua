@@ -11,4 +11,4 @@ include( "cl_hud.lua" )
 include( "cl_deploy.lua" )
 include( "cl_editor.lua" )
 
-print( "[Contention] Client gamemode loaded." )
+print( "[Contention] Client gamemode loaded (build " .. CON.BUILD .. ")." )

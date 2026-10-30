@@ -102,7 +102,7 @@ The `con_deploy` console command opens the same menu if you've rebound F4.
 
 | Vehicle            | Team       | Seats       | Notes |
 |--------------------|------------|-------------|-------|
-| Jalopy             | Resistance | 1 + driver  | press `R` in the driver seat to toggle the **Tau Cannon**; hold right-click to charge, release to fire |
+| Jeep (Tau Cannon)  | Resistance | 1 + driver  | press `R` in the driver seat to toggle the **Tau Cannon**; hold right-click to charge, release to fire |
 | Combine APC        | Combine    | 2 (driver / gunner) | arcaded hover-tank movement, driver WASD, gunner free-aim`
 | Combat Helicopter  | both       | 2 (pilot / gunner) | pilot: forward/back thrust, A/D strafe, jump/duck for altitude; gunner minigun |
 
@@ -132,7 +132,7 @@ Your body is fully despawned while editing — invisible, unsolid, out of play
 - **Capture points**: place where the crosshair ray hits the ground.
 - **Spawn points**: Neutral (binds to the nearest capture point — flag becomes spawnable
   when owned) or Team-fixed (base spawn usable anywhere).
-- **Vehicle spawns**: jalopy / APC / helicopter, team or both.
+- **Vehicle spawns**: jeep (Tau Cannon) / APC / helicopter, team or both.
 - **File panel**: SAVE (data/contention/maps/<map>.json), LOAD, WIPE, re-letter.
 - **Bot spawner**: pick the team + count; SPAWN BOTS adds that many bots to
   that team (no split, nothing spawns at round start). DELETE ALL BOTS

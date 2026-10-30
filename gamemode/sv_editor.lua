@@ -43,11 +43,13 @@ end
 -- Factory -------------------------------------------------------------------
 local function renumberPoints()
 	local flags = CON.FlagNames
-	local idx = 0
-	for _, cp in ipairs( CON.Register.capture ) do
+	-- legacy counter bug: `idx` only advanced over points being NAMED, so a
+	-- new capture landed on index 1 while all already-named points were
+	-- skipped - every fresh capture point was "Point Alpha" (live report).
+	-- Number by the point's position in the register instead.
+	for i, cp in ipairs( CON.Register.capture ) do
 		if IsValid( cp ) and cp.GetNWString and cp:GetNWString( "con_name", "" ) == "" then
-			idx = idx + 1
-			cp:SetPointName( "Point " .. ( flags[ idx ] or tostring( idx ) ) )
+			cp:SetPointName( "Point " .. ( flags[ i ] or tostring( i ) ) )
 		end
 	end
 end
@@ -84,7 +86,7 @@ function CON.Editor.CreateVehicle( pos, vehKey, teamId )
 	e:SetPos( pos )
 	e:Spawn()
 	e:Activate()
-	e:SetNWString( "con_vehtype", vehKey or "jalopy" )
+	e:SetNWString( "con_vehtype", vehKey or "jeep" )
 	e:SetNWInt( "con_team", teamId or 0 )
 	return e
 end
@@ -238,11 +240,29 @@ net.Receive( "con_editor", function( len, ply )
 	-- placement ops stream the editor camera's eye position + view direction;
 	-- the placement lands where that crosshair ray hits the world. Reads left
 	-- to right: ops 2 and 3 carry their team/vehicle payload before the ray.
-	local function okPlace()
+	local function okPlace( isVehicle )
 		local pos = flyPlacement( net.ReadVector(), net.ReadVector() )
 		if not pos then
 			CON.Chat( ply, "Aim the crosshair at the ground to place there." )
 			return nil
+		end
+		-- out-of-world gate: hits below the void threshold live inside the
+		-- sealed void basins (the vehicle kill sweep scraps anything below
+		-- the same line) - a crosshair ray can reach in there through floor
+		-- gaps (live report: jalopy/APC spawns appeared in the basin and died
+		-- instantly at z -11128)
+		if pos.z < CON.GetConfig( "VoidZ", -6000 ) then
+			CON.Chat( ply, "That ray hit inside the out-of-world void; nothing placed." )
+			return nil
+		end
+		-- vehicle feasibility check: real drop-off ground + inside the
+		-- playfield, so a marker never orbits over unspawnable land
+		if isVehicle then
+			local ok, why = CON.Vehicles.CanSpawnAt( pos )
+			if not ok then
+				CON.Chat( ply, "No vehicle ground there: " .. tostring( why ) .. ". Pick solid, drivable ground." )
+				return nil
+			end
 		end
 		return pos
 	end
@@ -251,7 +271,10 @@ net.Receive( "con_editor", function( len, ply )
 		local pos = okPlace()
 		if pos then
 			local e = CON.Editor.CreateCapture( pos )
-			if IsValid( e ) then CON.Chat( ply, "Capture point placed." ) end
+			if IsValid( e ) then
+				CON.Chat( ply, "Capture point placed." )
+				CON.BroadcastSpawnList()
+			end
 		end
 	elseif op == OP.PLACE_SPAWN then
 		local teamId = net.ReadUInt( 3 )
@@ -259,30 +282,35 @@ net.Receive( "con_editor", function( len, ply )
 		if pos then
 			CON.Editor.CreateSpawn( pos, clampTeam( teamId ) )
 			CON.Chat( ply, "Spawn point placed." )
+			CON.BroadcastSpawnList()
 		end
 	elseif op == OP.PLACE_VEHICLE then
 		local veh = net.ReadString()
 		local teamId = net.ReadUInt( 3 )
-		local pos = okPlace()
+		local pos = okPlace( true )
 		if pos then
-			if not CON.Vehicles.GetDef( veh ) then veh = "jalopy" end
+			if not CON.Vehicles.GetDef( veh ) then veh = "jeep" end
 			CON.Editor.CreateVehicle( pos, veh, clampTeam( teamId ) )
 			CON.Chat( ply, "Vehicle spawn placed (" .. veh .. ")." )
+			CON.BroadcastSpawnList()
 		end
 	elseif op == OP.DELETE then
 		local e = net.ReadEntity()
 		if IsValid( e ) then
 			e:Remove()
 			CON.Chat( ply, "Removed." )
+			CON.BroadcastSpawnList()
 		end
 	elseif op == OP.MOVE then
 		local e = net.ReadEntity()
-		local pos = okPlace()
+		local isVehicle = IsValid( e ) and e:GetClass() == "contention_vehicle_spawn"
+		local pos = okPlace( isVehicle )
 		if IsValid( e ) and pos then
 			e:SetPos( pos )
 			e:SetAngles( angle_zero )
 			if e.ReassignLink then e:ReassignLink() end
 			CON.Chat( ply, "Moved." )
+			CON.BroadcastSpawnList()
 		end
 	elseif op == OP.ADJ_RADIUS then
 		local e = net.ReadEntity()
@@ -340,9 +368,11 @@ net.Receive( "con_editor", function( len, ply )
 	elseif op == OP.LOAD then
 		CON.Editor.LoadMapData()
 		CON.Chat( ply, "Attempted to load map data (see console for result)." )
+		CON.BroadcastSpawnList()
 	elseif op == OP.WIPE then
 		CON.Editor.Wipe()
 		CON.Chat( ply, "All placements cleared (unsaved)." )
+		CON.BroadcastSpawnList()
 	elseif op == OP.RENUMBER then
 		for _, cp in ipairs( CON.Register.capture ) do
 			if IsValid( cp ) then cp:SetNWString( "con_name", "" ) end

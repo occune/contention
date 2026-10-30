@@ -24,4 +24,4 @@ include( "sv_vehicles.lua" )
 include( "sv_editor.lua" )
 include( "sv_bots.lua" )
 
-print( "[Contention] Server gamemode loaded." )
+print( "[Contention] Server gamemode loaded (build " .. CON.BUILD .. ")." )

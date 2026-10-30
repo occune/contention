@@ -1,14 +1,19 @@
--- Vehicle system: defs, spawning, scripted health, explosions, jalopy Tau cannon.
+-- Vehicle system: defs, spawning, scripted health, explosions, jeep Tau cannon.
+--
+-- The Tau-cannon carrier is the HL2 JEEP (buggy), not the EP2 jalopy
+-- (live-tester correction): prop_vehicle_jeep + scripts/vehicles/jeep.txt.
+-- The def key stays backwards-compatible with old saved markers via the
+-- jalopy alias line below.
 
 CON.Vehicles = {}
 
 CON.Vehicles.Defs = {
-	jalopy = {
-		key = "jalopy",
-		name = "Jalopy",
+	jeep = {
+		key = "jeep",
+		name = "Jeep",
 		cls = "prop_vehicle_jeep",
-		model = "models/vehicle.mdl",
-		script = "scripts/vehicles/jalopy.txt",
+		model = "models/buggy.mdl",
+		script = "scripts/vehicles/jeep.txt",
 		team = CON.TEAM_RESISTANCE,
 		health = 700,
 		tau = true,
@@ -30,16 +35,18 @@ CON.Vehicles.Defs = {
 }
 
 CON.Vehicles.Live = {}  -- vehicle ent -> { hp, max, spawner }
-CON.Vehicles.Tau = {}   -- jalopy ent -> tau cannon state
+CON.Vehicles.Tau = {}   -- jeep ent -> tau cannon state
 
 local DEF_LOOKUP = CON.Vehicles.Defs
+-- v-me-saved markers from before the jeep rename still say "jalopy"
+DEF_LOOKUP.jalopy = DEF_LOOKUP.jeep
 local LIVE = CON.Vehicles.Live
 local TAU = CON.Vehicles.Tau
 
 -- Spawn clearance above the placement point: physics hulls start overlapping
 -- the world right at ground level and settle poorly (live-tester report:
 -- vehicles exploding seconds after spawn).
-local SPAWN_CLEARANCE = { jalopy = 10, apc = 12, heli = 12 }
+local SPAWN_CLEARANCE = { jeep = 10, apc = 12, heli = 12 }
 
 local function classOf( e )
 	if IsValid( e ) then return e:GetClass() end
@@ -106,7 +113,7 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 		ent:SetKeyValue( "vehiclescript", def.script )
 		ent:SetKeyValue( "VehicleLocked", "0" )
 		ent:SetModel( def.model )
-		ent:SetPos( pos + Vector( 0, 0, SPAWN_CLEARANCE.jalopy ) )
+		ent:SetPos( pos + Vector( 0, 0, SPAWN_CLEARANCE[ def.key ] or 10 ) )
 		ent:SetAngles( ang )
 		registerUnspawned( ent, def, spawner, vehKey )
 		ent:Spawn()
@@ -297,10 +304,10 @@ hook.Add( "EntityRemoved", "contention_vehicle_deathwatch", function( veh )
 	end
 end )
 
--- Jalopy Tau cannon ---------------------------------------------------------
+-- Jeep Tau cannon ------------------------------------------------------------
 local function tauFire( veh, driver, charge01 )
 	local phys = veh:GetPhysicsObject()
-	local def = DEF_LOOKUP.jalopy
+	local def = DEF_LOOKUP.jeep
 	local dir = driver:GetAimVector()
 	local src = veh:GetPos() + Vector( 0, 0, 52 ) + dir * 70
 
@@ -355,7 +362,7 @@ hook.Add( "Think", "contention_tau", function()
 
 	-- out-of-world safety: any live vehicle that falls off the map is scrapped
 	for veh, st in pairs( LIVE ) do
-		if IsValid( veh ) and veh:GetPos().z < -6000 then
+		if IsValid( veh ) and veh:GetPos().z < CON.GetConfig( "VoidZ", -6000 ) then
 			CON.Vehicles.Explode( veh, "fell out of the world" )
 		end
 	end
