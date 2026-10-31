@@ -353,32 +353,6 @@ function ENT:Think()
 	local driver = body:GetDriver()
 	if not IsValid( driver ) then return true end
 
-	-- TEMP swap-triage probe (one line per ~0.6 s while driven; remove when
-	-- the swap settles): engine-regime facts in one line - the engine
-	-- seat's replicated eye against the uplinked camera and the hull yaw
-	-- (is the engine eye hull-composed like the pods were?), whether the
-	-- engine itself animates the turret gun pose param, and the drive speed
-	-- proof (is the engine driving at all). GetPoseParameter takes the
-	-- parameter NAME directly (wiki-verified; FindPoseParameter is not a
-	-- GMod method - the build 26 crash) and is pcall'd so an unexpected
-	-- name can never kill the weapons Think again.
-	if not self.probeNext or CurTime() >= self.probeNext then
-		self.probeNext = CurTime() + 0.6
-		local eye = driver:GetAimVector():Angle()
-		local seat = driver:GetVehicle()
-		local cam = ( IsValid( seat ) and seat.con_aim ) or Angle( 0, 0, 0 )
-		local ok, pose = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
-		local poseStr
-		if ok then
-			poseStr = string.format( "gun pose yaw( %+.2f )", pose )
-		else
-			poseStr = "gun pose( " .. tostring( pose ) .. " )"
-		end
-		print( string.format(
-			"[Contention] APC+engine probe: eye py( %.1f %.1f )  cam py( %.1f %.1f )  hull y( %.1f )  %s  vel( %.0f )",
-			eye.p, eye.y, cam.p, cam.y, body:GetAngles().y, poseStr, body:GetVelocity():Length() ) )
-	end
-
 	-- driver weapons; the hull is the Inflictor-standing STUB (tiny, not
 	-- solid), so FireBullets/rockets self-exclude exactly as before
 	local now = CurTime()
@@ -508,9 +482,9 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 	if button == KEY_E then
 		-- pods exit natively; the engine driver seat's E goes through the
 		-- engine's own handling, which can wedge instead of exiting (live
-		-- report "confirmed, i can't leave only the drivers seat") - the
-		-- exit lock set on leave turns this press into a no-reseat path
-		ply.conSelfExit = true
+		-- report "confirmed, i can't leave only the drivers seat" - closed
+		-- in build 30: E and F both leave cleanly now) - the exit lock set
+		-- on leave turns a wedged press into a no-reseat path
 		ply:ExitVehicle()
 		return
 	end
@@ -518,7 +492,6 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 		-- deterministic leave for the whole rig: F is a key the engine
 		-- vehicle handling never looks at, so it cannot be wedged. The
 		-- flashlight's own F binding may toggle beside it - harmless.
-		ply.conSelfExit = true
 		ply:ExitVehicle()
 		return
 	end
@@ -538,7 +511,6 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 		ply:ChatPrint( "Seat " .. idx .. " is taken." )
 		return
 	end
-	ply.conSelfExit = true
 	ply:ExitVehicle()
 	-- the re-enter takes one tick: same-tick ExitVehicle+EnterVehicle on
 	-- engine vehicles has wedged the driver-input state enough to stop
@@ -571,17 +543,6 @@ hook.Add( "PlayerLeaveVehicle", "contention_apc_exit", function( ply, vehicle )
 	end
 
 	local seatIdx = math.floor( vehicle:GetNWFloat( "con_seatnum", 1 ) )
-
-	-- TEMP leave-reason probe (remove when the mount-eject / exit-wedge
-	-- report closes): our own key paths mark conSelfExit before their
-	-- ExitVehicle and this read clears it - a leave the mark did NOT claim
-	-- came from somewhere else, e.g. the engine ejecting the driver on its
-	-- own. One line per leave.
-	local selfExit = ply.conSelfExit
-	ply.conSelfExit = nil
-	print( string.format( "[Contention] %s left vehicle seat %d (%s).",
-		ply:Nick(), seatIdx, selfExit and "our key path" or "engine eject" ) )
-
 	local exitSpot = body.ExitOffsets and body.ExitOffsets[ seatIdx ] or body.ExitOffsets[ 1 ]
 	if not exitSpot then return end
 
