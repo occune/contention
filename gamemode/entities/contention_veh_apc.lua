@@ -8,11 +8,14 @@ AddCSLuaFile()
 --   * one base physics prop (models/combine_apc.mdl) with parented
 --     prop_vehicle_prisoner_pod seats via ENT:CreateSeat -> self.Pods
 --     (seat 1 = driver/gunner, seats 2-5 = passengers)
---   * grounded drive in ENTITY:PhysicsSimulate: floor-probe suspension,
---     throttled forward force, steering from IN_MOVELEFT/MOVERIGHT and strong
---     lateral velocity damping. combine_apc.mdl has its wheels baked into the
---     collision mesh, so gmod_ice friction + authored velocities replace a
---     real vehicle script (the spec's hover/suspension option).
+--   * grounded drive authored in ENTITY:Think (straight SetVelocity/SetAngles
+--     kinematics - the live-proven pattern these two shipped with; build 18's
+--     motion-controller detour did not command the hull, live report "can't
+--     drive"): floor-probe suspension, throttled forward force, steering from
+--     IN_MOVELEFT/MOVERIGHT and strong lateral velocity damping.
+--     combine_apc.mdl has its wheels baked into the collision mesh, so
+--     gmod_ice friction + authored velocities replace a real vehicle script
+--     (the spec's hover/suspension option).
 --   * driver weapons in ENTITY:Think: top pulse turret (IN_ATTACK) and a dumb
 --     rpg_missile (IN_ATTACK2) on cooldown
 --   * third-person orbit camera for ALL occupants (client), seat switching on
@@ -145,11 +148,11 @@ function ENT:InternalPhysicsInit()
 		phys:SetMass( 4200 )
 		-- The collision mesh carries static "wheels": engine friction would
 		-- fight the authored surface velocity every tick, so mute it and let
-		-- the controller own rolling resistance (DRIVE.decel).
+		-- ENT:Think own rolling resistance (DRIVE.decel).
 		phys:SetMaterial( "gmod_ice" )
 		phys:EnableDrag( false )
-		-- The motion controller owns ALL motion (see PhysicsSimulate), gravity
-		-- included - its suspension and fall terms stand in for the engine.
+		-- Gravity stays OFF: ENT:Think authors motion directly, its suspension
+		-- spring and authored fall acceleration stand in for the engine.
 		phys:EnableGravity( false )
 		phys:Wake()
 	end
@@ -179,11 +182,20 @@ function ENT:Initialize()
 	self.sndIdle = CreateSound( self, SND_IDLE )
 	self.sndCruise = CreateSound( self, SND_CRUISE )
 
-	-- PhysicsSimulate is only invoked by the engine once the motion
-	-- controller has been started.
-	self:StartMotionController()
-
 	-- Seats land next tick (spawn physics must settle once first).
+	--
+	-- render triage: one delayed log of what actually exists at rest - to be
+	-- removed together with the client Draw() probe once the invisible-hull
+	-- live report closes
+	timer.Simple( 1, function()
+		if not IsValid( self ) then return end
+		local mn, mx = self:GetModelRenderBounds()
+		local p = self:GetPos()
+		print( string.format(
+			"[Contention] %s up: model=%s bounds(%.0f %.0f %.0f)..(%.0f %.0f %.0f) pos(%.0f %.0f %.0f)",
+			self:GetClass(), tostring( self:GetModel() ),
+			mn.x, mn.y, mn.z, mx.x, mx.y, mx.z, p.x, p.y, p.z ) )
+	end )
 	timer.Simple( 0.1, function()
 		if not IsValid( self ) then return end
 		self:CreateSeats()
@@ -273,8 +285,12 @@ function ENT:Use( activator, caller )
 	activator:ChatPrint( "Vehicle full - every seat is taken." )
 end
 
--- Per-frame logic: engine audio with speed-based loop switching, driver
--- turret (IN_ATTACK) and the rocket launcher (IN_ATTACK2).
+-- Per-frame logic: MOVEMENT first (Think-authored kinematics - the pattern
+-- this hull shipped with; build 18's motion-controller detour left it deaf
+-- to input because returned motion data only applies with a SIM flag above
+-- SIM_NOTHING, and manual velocity/angle sets inside PhysicsSimulate never
+-- commanded the hull), then engine audio with speed-based loop switching,
+-- driver turret (IN_ATTACK) and the rocket launcher (IN_ATTACK2).
 function ENT:Think()
 	self.AutomaticFrameAdvance = true
 
@@ -283,11 +299,74 @@ function ENT:Think()
 	if dt <= 0 then return true end
 
 	local driver = self:GetOccupant( 1 )
+	local phys = self:GetPhysicsObject()
 
-	-- keep the motion sim awake while crewed (a parked hull may have slept)
-	if IsValid( driver ) then
-		local phys = self:GetPhysicsObject()
-		if IsValid( phys ) then phys:Wake() end
+	if IsValid( phys ) then
+		-- Floor probe: the suspension reference. World brushes only, so
+		-- debris, ragdolls and riders can never become the floor.
+		local pos = self:GetPos()
+		local floor = util.TraceLine( {
+			start = pos,
+			endpos = pos - Vector( 0, 0, DRIVE.rideHeight + 180 ),
+			filter = podFilter( self ),
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+		local floorDist = floor.Hit and ( pos.z - floor.HitPos.z ) or nil
+
+		-- driver inputs
+		local steer = 0
+		local drive = 0
+		if IsValid( driver ) then
+			steer = ( driver:KeyDown( IN_MOVELEFT ) and 1 or 0 ) - ( driver:KeyDown( IN_MOVERIGHT ) and 1 or 0 )
+			drive = ( driver:KeyDown( IN_FORWARD ) and 1 or 0 ) - ( driver:KeyDown( IN_BACK ) and 1 or 0 )
+		end
+
+		local fwd = self:GetForward()
+		local right = self:GetRight()
+		local vel = phys:GetVelocity()
+		local fwdSpeed = vel:Dot( fwd )
+		local latSpeed = vel:Dot( right )
+
+		-- throttle / rolling resistance
+		local targetSpeed = 0
+		if drive > 0 then targetSpeed = DRIVE.maxSpeed elseif drive < 0 then targetSpeed = -DRIVE.reverseMax end
+		local rate = DRIVE.accel
+		if drive == 0 then rate = DRIVE.decel end
+		fwdSpeed = math.Approach( fwdSpeed, targetSpeed, rate * dt )
+
+		-- lateral damping: this is what turns gmod_ice into "wheels"
+		latSpeed = math.Approach( latSpeed, 0, DRIVE.latDamp * dt )
+		if math.abs( latSpeed ) < 8 then latSpeed = 0 end
+
+		-- steering: rate input, authority grows with speed; reversing flips
+		-- the turn direction like a real car
+		local speedFrac = math.min( math.abs( fwdSpeed ) / DRIVE.maxSpeed, 1 )
+		local turnRate = DRIVE.steerRate * ( DRIVE.pivotScale + ( 1 - DRIVE.pivotScale ) * speedFrac )
+		if steer ~= 0 then
+			local turnSign = steer
+			if fwdSpeed < -20 then turnSign = -turnSign end
+			self.aimYaw = math.NormalizeAngle( self.aimYaw + turnSign * turnRate * dt )
+		end
+
+		-- vertical: spring the hull to the ride height over floor, free fall
+		-- (authored gravity) when airborne
+		local upSpeed
+		if floorDist then
+			local err = DRIVE.rideHeight - floorDist -- positive = settle lower
+			upSpeed = math.Approach( vel.z, math.Clamp( err * DRIVE.suspension, -220, 260 ), DRIVE.suspSnap * dt )
+		else
+			upSpeed = vel.z - DRIVE.fallAccel * dt
+		end
+
+		local newVel = fwd * fwdSpeed + right * latSpeed
+		newVel.z = upSpeed
+		phys:SetVelocity( newVel )
+
+		-- pitch and roll stay parked flat, so the 4200-unit hull can never
+		-- torque over or snag an edge
+		phys:SetAngles( Angle( 0, self.aimYaw, 0 ) )
+
+		phys:Wake()
 	end
 
 	-- Engine loop: starts when Pods[1] is occupied, stops when empty. Idle
@@ -376,81 +455,6 @@ function ENT:LaunchRocket( shooter )
 	self:EmitSound( ROCKET_WAV, 100, math.random( 92, 100 ) )
 end
 
--- Movement - motion controller, called every physics step. Same hybrid
--- kinematic style as the helicopter (velocity + angle sets authored here,
--- triple zero/SIM_NOTHING return): pitch and roll stay parked flat, so the
--- 4200-unit hull can never torque over or snag an edge.
-function ENT:PhysicsSimulate( phys, delta )
-	phys:Wake()
-	local dt = math.max( delta, 0.0001 )
-	local driver = self:GetOccupant( 1 )
-
-	-- Floor probe: the suspension reference. World brushes only, so debris,
-	-- ragdolls and riders can never become the floor.
-	local pos = self:GetPos()
-	local floor = util.TraceLine( {
-		start = pos,
-		endpos = pos - Vector( 0, 0, DRIVE.rideHeight + 180 ),
-		filter = podFilter( self ),
-		mask = MASK_SOLID_BRUSHONLY,
-	} )
-	local floorDist = floor.Hit and ( pos.z - floor.HitPos.z ) or nil
-
-	-- driver inputs
-	local steer = 0
-	local drive = 0
-	if IsValid( driver ) then
-		steer = ( driver:KeyDown( IN_MOVELEFT ) and 1 or 0 ) - ( driver:KeyDown( IN_MOVERIGHT ) and 1 or 0 )
-		drive = ( driver:KeyDown( IN_FORWARD ) and 1 or 0 ) - ( driver:KeyDown( IN_BACK ) and 1 or 0 )
-	end
-
-	local fwd = self:GetForward()
-	local right = self:GetRight()
-	local vel = phys:GetVelocity()
-	local fwdSpeed = vel:Dot( fwd )
-	local latSpeed = vel:Dot( right )
-
-	-- throttle / rolling resistance
-	local targetSpeed = 0
-	if drive > 0 then targetSpeed = DRIVE.maxSpeed elseif drive < 0 then targetSpeed = -DRIVE.reverseMax end
-	local rate = DRIVE.accel
-	if drive == 0 then rate = DRIVE.decel end
-	fwdSpeed = math.Approach( fwdSpeed, targetSpeed, rate * dt )
-
-	-- lateral damping: this is what turns gmod_ice into "wheels"
-	latSpeed = math.Approach( latSpeed, 0, DRIVE.latDamp * dt )
-	if math.abs( latSpeed ) < 8 then latSpeed = 0 end
-
-	-- steering: rate input, authority grows with speed; reversing flips the
-	-- turn direction like a real car
-	local speedFrac = math.min( math.abs( fwdSpeed ) / DRIVE.maxSpeed, 1 )
-	local turnRate = DRIVE.steerRate * ( DRIVE.pivotScale + ( 1 - DRIVE.pivotScale ) * speedFrac )
-	if steer ~= 0 then
-		local turnSign = steer
-		if fwdSpeed < -20 then turnSign = -turnSign end
-		self.aimYaw = math.NormalizeAngle( self.aimYaw + turnSign * turnRate * dt )
-	end
-
-	-- vertical: spring the hull to the ride height over floor, free fall
-	-- (authored gravity) when airborne
-	local upSpeed
-	if floorDist then
-		local err = DRIVE.rideHeight - floorDist -- positive = settle lower
-		upSpeed = math.Approach( vel.z, math.Clamp( err * DRIVE.suspension, -220, 260 ), DRIVE.suspSnap * dt )
-	else
-		upSpeed = vel.z - DRIVE.fallAccel * dt
-	end
-
-	local newVel = fwd * fwdSpeed + right * latSpeed
-	newVel.z = upSpeed
-	phys:SetVelocity( newVel )
-
-	phys:SetAngles( Angle( 0, self.aimYaw, 0 ) )
-
-	local zero = vector_origin
-	return zero, zero, SIM_NOTHING
-end
-
 -- Seat switching: number keys 1-5 while seated swap to an EMPTY seat without
 -- leaving the vehicle (exit + re-enter in the same tick; the orbit camera is
 -- anchored to the hull, so the swap is visually seamless).
@@ -510,6 +514,17 @@ end
 end -- SERVER
 
 if CLIENT then
+
+-- Render triage (temporary): one-shot proof that the hull's client draw
+-- callback actually fires; remove together with the server's spawn-sanity
+-- print once the invisible-hull live report closes.
+function ENT:Draw()
+	if not self.toldClientDraw then
+		self.toldClientDraw = true
+		print( "[Contention] contention_veh_apc client Draw() fired" )
+	end
+	self:DrawModel()
+end
 
 -- Third-person orbit for EVERY occupant (driver + passengers): the camera
 -- sits behind the player's mouse-aim angles, anchored to the hull center,
