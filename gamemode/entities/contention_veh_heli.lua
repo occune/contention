@@ -93,9 +93,10 @@ local FLIGHT = {
 	climb = 330,		-- u/s vertical (IN_JUMP / IN_DUCK)
 	descendCap = -80,	-- empty hull settle speed (u/s), gentle touchdown
 	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
+	pitchRate = 110,	-- deg/s max rate the pitch follows the pilot's look deltas
+	pitchMax = 55,		-- deg hull pitch clamp (a hover aircraft, not a looping plane)
 	velGain = 2.8,		-- velocity convergence per second
 	antiGravity = 640,	-- hover acceleration (roughly matches source gravity)
-	visPitchMax = 6,	-- cosmetic banking caps
 	visRollMax = 14,
 }
 
@@ -104,14 +105,26 @@ local CANNON_WAVS = { "weapons/airboat/airboat_gun_energy1.wav", "weapons/airboa
 local BOMB_LAUNCH = "weapons/mortar/mortar_fire1.wav"
 local BOMBFALL = "weapons/mortar/mortar_shell_incomming1.wav" -- (engine's misspelled name)
 
--- Pilot rockets: verified sound script names (same launcher the APC uses).
+-- Pilot rocket audio: verified sound SCRIPT names - "Weapon_RPG.Single" is
+-- keyed in scripts/sounds/hl2_game_sounds_weapons.txt and "Missile.Ignite"
+-- in scripts/sounds/hl2_game_sounds_items.txt, both shipped in
+-- garrysmod_dir.vpk (verified on this install). Same launcher the APC runs.
 local ROCKET_WAV = "Weapon_RPG.Single"
 local ROCKET_IGNITE = "Missile.Ignite"
--- Nose muzzle, LOCAL to the hull, clear of the physics mesh: a physical
--- projectile spawned inside the hull sticks to it (what the dropped mines
--- proved when their spawn sat at deck level). The in-hull cannon src is
--- fine for bullets, but rockets need the clearance.
-local ROCKET_MUZZLE = Vector( 170, 0, -8 )
+
+-- Rocket muzzle, LOCAL to the hull, WELL clear of the physics mesh: parsed
+-- combine_helicopter.mdl hull extents end at x 409.5 (the mesh nose), and the
+-- old src Vector(170,0,-8) sat ~240 units INSIDE the fuselage - the missile
+-- detonated on the hull the instant it spawned (live report "rockets explode
+-- right before being shot", same failure class as the clung mines). 470 puts
+-- the muzzle ~60 units ahead of the mesh. FireCannon's src needs no such
+-- clearance: FireBullets self-excludes the shooter, physical projectiles do
+-- not.
+local ROCKET_MUZZLE = Vector( 470, 0, -8 )
+-- Launch gate: fired into the rear arc the missile would cross the fuselage
+-- and detonate on it. A fixed nose tube only serves the forward half-space;
+-- steeper launches are skipped and cost no cooldown.
+local ROCKET_GATE = 0.4 -- dot( aim, hull nose ) floor (about 66 degrees off the nose)
 
 if SERVER then
 
@@ -175,7 +188,7 @@ function ENT:Initialize()
 	self.Pods = {}
 	self.seats = self.Pods -- legacy alias: sv_vehicles' mount router reads .seats
 	self.aimYaw = self:GetAngles().yaw
-	self.visPitch = 0
+	self.aimPitch = 0
 	self.visRoll = 0
 	self.engineSound = nil
 	self.engineOn = false
@@ -283,8 +296,9 @@ end
 -- this hull shipped with; build 18's motion-controller detour left it deaf
 -- to input because returned motion data only applies with a SIM flag above
 -- SIM_NOTHING, and manual velocity/angle sets inside PhysicsSimulate never
--- commanded the hull), then engine audio, gunner cannon (IN_ATTACK) and belly
--- bombs (IN_ATTACK2, gunner first, pilot fallback when seat 2 is empty).
+-- commanded the hull), then engine audio and the weapons: the PILOT fires
+-- rockets (IN_ATTACK; a solo pilot also keeps the mines on IN_ATTACK2), the
+-- gunner keeps the cannon (IN_ATTACK) and the mines (IN_ATTACK2).
 function ENT:Think()
 	-- spec: AutomaticFrameAdvance enabled on the entity so the rotor "idle"
 	-- sequence and pose parameters keep advancing on their own
@@ -306,6 +320,7 @@ function ENT:Think()
 			-- (fresh Vector: never write components onto the shared
 			-- vector_origin global)
 			self.lastEyeRel = nil
+			self.lastEyeRelP = nil
 			targetVel = Vector( 0, 0, 0 )
 			local pos = self:GetPos()
 			local floor = util.TraceLine( {
@@ -340,6 +355,23 @@ function ENT:Think()
 				self.lastEyeRel = rel
 			end
 
+			-- The same regime-proof follow on PITCH (live request: "turn/yaw/
+			-- pitch the heli along with the freelook direction too"): per-tick
+			-- delta of the pilot's look pitch relative to the hull's own
+			-- pitch, dead-banded and rate-capped, clamped to a hover range.
+			local eyeAng = pilot:GetAimVector():Angle()
+			local relP = math.NormalizeAngle( eyeAng.p - self.aimPitch )
+			local lastRelP = self.lastEyeRelP
+			if lastRelP then
+				local dP = math.NormalizeAngle( relP - lastRelP )
+				if dP > 3 or dP < -3 then
+					self.aimPitch = math.Clamp( self.aimPitch + math.Clamp( dP, -FLIGHT.pitchRate * dt, FLIGHT.pitchRate * dt ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
+				end
+				self.lastEyeRelP = relP
+			else
+				self.lastEyeRelP = relP
+			end
+
 			local fwdIn = ( pilot:KeyDown( IN_FORWARD ) and 1 or 0 ) + ( pilot:KeyDown( IN_BACK ) and -0.52 or 0 )
 			local strafeIn = ( pilot:KeyDown( IN_MOVERIGHT ) and 0.55 or 0 ) + ( pilot:KeyDown( IN_MOVELEFT ) and -0.55 or 0 )
 			local liftIn = ( pilot:KeyDown( IN_JUMP ) and 1 or 0 ) + ( pilot:KeyDown( IN_DUCK ) and -1 or 0 )
@@ -361,10 +393,11 @@ function ENT:Think()
 		end
 		phys:SetVelocity( velNew )
 
-		-- pitch and roll stay authored (cannot flip); yaw is mouse-delta driven
-		self.visPitch = math.Approach( self.visPitch, 0, dt * 18 )
+		-- roll stays cosmetic; the pilot's look now drives BOTH the yaw and
+		-- the actual hull pitch (visPitch was a decaying cosmetic trim until
+		-- the look-pitch follow replaced it)
 		self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
-		phys:SetAngles( Angle( self.visPitch, self.aimYaw, self.visRoll ) )
+		phys:SetAngles( Angle( self.aimPitch, self.aimYaw, self.visRoll ) )
 
 		phys:Wake()
 	end
@@ -388,7 +421,8 @@ function ENT:Think()
 	local now = CurTime()
 
 	if IsValid( pilot ) and pilot:KeyDown( IN_ATTACK ) and now >= self.nextRocket then
-		self.nextRocket = now + 2.5
+		-- FireRocket consumes the cooldown itself ONLY on a real launch, so
+		-- a rear-arc-gated attempt stays free to retry.
 		self:FireRocket( pilot )
 	end
 
@@ -439,6 +473,10 @@ end
 function ENT:FireRocket( shooter )
 	local dir = shooter:GetAimVector()
 	dir:Normalize()
+	-- Gate FIRST, before any side effects: a fixed nose tube cannot serve
+	-- the rear arc (the missile would cross the fuselage and pop on it).
+	if dir:Dot( self:GetForward() ) < ROCKET_GATE then return end
+
 	local src = self:LocalToWorld( ROCKET_MUZZLE )
 
 	-- Dumb-fire HL2 rocket: spawn, aim, launch (same launcher the APC runs;
@@ -450,6 +488,7 @@ function ENT:FireRocket( shooter )
 		print( "[Contention] Hunter-chopper: rpg_missile unavailable, shot skipped." )
 		return
 	end
+	self.nextRocket = CurTime() + 2.5
 	rocket:SetPos( src )
 	rocket:SetAngles( dir:Angle() )
 	rocket:SetOwner( shooter ) -- credit + lets relations check the shooter
