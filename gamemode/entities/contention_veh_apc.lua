@@ -35,11 +35,13 @@ AddCSLuaFile()
 --     prefer the model's own attachments ("muzzle" for the turret,
 --     "cannon_muzzle" for the roof tube - verified in combine_apc.mdl) and
 --     fall back to the local offsets if attachments ever fail to resolve.
---   * The visible BARRELS follow the same uplink: the body's con_gunaim
---     NWAngle is swept CLIENT-side into the model's vehicle_weapon_yaw/
---     pitch pose params every frame (the engine parks them at 0 and owns
---     the values per frame, so the client realm is the only honest place
---     to animate - see the tunables note and the CLIENT block).
+--   * The visible BARRELS follow the same aim: the stub Think streams
+--     vehicle_weapon_yaw/pitch SERVER-side from the seat's con_aim (the
+--     pose params replicate; server sets are the only values that stick,
+--     builds 38-44), and a client render-frame smoother re-applies the
+--     arrived values so the 15 Hz steps read smoothly (see the tunables
+--     note and the CLIENT block). The body's con_gunaim NWAngle remains
+--     the receiver's published summary for any future consumer.
 --   * Engine audio, wheel and chassis animation come from the engine vehicle
 --     controller itself (apc_gmod.txt vehicle_sounds + pose params) - the
 --     former Lua sound state machine and Think-authored kinematics are gone.
@@ -124,21 +126,31 @@ local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 local MUZZLE = Vector( 0, 28, 100 )
 local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 
--- Turret traverse (build 43): the model's own gun rig - the pose params
--- vehicle_weapon_yaw / vehicle_weapon_pitch, verified in combine_apc.mdl -
--- is streamed by the STUB THINK, server-side. Build 41's server-channel
--- rosetta scan proved the decisive realm fact: server pose sets replicate
--- to every client and stick (the tester watched the barrel run the whole
--- arc), while client pose writes die inside one network tick under
--- replication (live reports 38-41: the client chase marched its Lua state
--- while the params' readback never left the engine's park - "theater").
--- Build 32's old story (client anim state owns the values) is superseded
--- by its own probes. The uplink stays the same: the receiver writes the
--- seat's con_aim angle and the body's con_gunaim NWAngle; the stub Think
--- chases the hull-relative aim through SetPoseParameter each tick, and
--- keeps con_gunhold stamped TRUE while it streams so the CLIENT sweep
--- below never wakes up to fight replication. Rates are degrees/s of
--- turret traverse.
+-- Turret traverse (build 44): a two-channel pipeline. The SERVER streams
+-- the intent: the stub Think chases the hull-relative aim bearing through
+-- SetPoseParameter each tick, replicating to every client. The CLIENT
+-- applies it smoothly: the pose params arrive as netvars in 15 Hz steps
+-- (the engine has no pose-param interpolation) and render raw-stepped -
+-- the live "inside - stuttery, jittery, doesn't follow the camera
+-- movement" of build 43 - so a render-frame smoother re-applies the
+-- arrived value in angle-space chase before the draw, exactly the slot
+-- that made the pre-43 client sweep render (build 33 lost that race from
+-- Think; PreDrawOpaqueRenderables is the last word before the bones).
+-- Server sets stick (build 41's rosetta scan proved replication under
+-- them; client-only writes die at the next arrival) but WITHOUT the
+-- per-frame smoothing they are visibly steppy while moving.
+--
+-- Named enemy (build 44): the engine's own C++ parks the rig at +90-ish
+-- at spawn/exit - the build-43 change-log caught it only at those
+-- moments (init -> 90), the park read +90 = physically LEFT per the
+-- rosetta, matching the idle "faces left" while the deadzone suppressed
+-- our re-write. The server heal below corrects any drift > 1 deg between
+-- the live param and the maintained intent, spawn-park included.
+--
+-- Rates: GUN_YAW_RATE 120 is the traverse pace the pre-43 client chase
+-- validated for years, kept. GUN_SMOOTH_RATE is the client smoother's
+-- per-frame pace catching the 66 ms arrivals (needs to outrun 8 deg per
+-- server tick with headroom).
 --
 -- Live rosetta (build 42, hull-anchored): contention_apcbase steps gave
 -- the rig's axis from one standing spot - pose 0 renders the hull NOSE,
@@ -162,6 +174,8 @@ local GUN_YAW_RATE = 120
 local GUN_PITCH_RATE = 70
 local GUN_YAW_BASE = 0
 local GUN_PITCH_SIGN = 1
+-- client smoother (render-frame chase of the replicated param), deg/s
+local GUN_SMOOTH_RATE = 240
 
 if SERVER then
 
@@ -461,9 +475,9 @@ function ENT:Think()
 	-- decider runs held every angle exactly for its 6 s stamp. This
 	-- stub Think therefore streams the rig itself - chase the
 	-- hull-relative aim bearing at the traverse rate, relax to the
-	-- nose pose when the seat is empty. con_gunhold stays stamped TRUE
-	-- for as long as this streams, so the (theater) client sweep never
-	-- wakes to fight the replication. All names are proven on this
+	-- nose pose when the seat is empty; the client render-frame
+	-- smoother (build 44) re-applies the arrived values so they READ
+	-- smoothly instead of in 15 Hz steps. All names are proven on this
 	-- rig: the pose params (scan/decider readbacks), GetAngles (the
 	-- keepalive prints), con_aim (the receiver's own channel).
 	local srvRanges = body.conSrvRanges
@@ -484,9 +498,6 @@ function ENT:Think()
 		body.conSrvRanges = srvRanges
 	end
 	if srvRanges then
-		if not body:GetNWBool( "con_gunhold", false ) then
-			body:SetNWBool( "con_gunhold", true )
-		end
 		local driver = body:GetDriver()
 		local seat = ( IsValid( driver ) and driver:GetVehicle() ) or nil
 		local aim = ( IsValid( seat ) and seat.con_aim ) or angle_zero
@@ -508,20 +519,37 @@ function ENT:Think()
 			desYaw = math.Clamp( math.NormalizeAngle( alpha + GUN_YAW_BASE ), srvRanges.yMin, srvRanges.yMax )
 			desPitch = math.Clamp( GUN_PITCH_SIGN * aim.p, srvRanges.pMin, srvRanges.pMax )
 		end
+		local curYaw, curPitch = body.conSrvGunYaw or 0, body.conSrvGunPitch or 0
+		local nextYaw, nextPitch = curYaw, curPitch
+		local write = false
 		if not hold then
+			nextYaw = srvApproachPose( curYaw, desYaw, yawRate * dt )
+			nextPitch = srvApproachPose( curPitch, desPitch, pitchRate * dt )
 			-- per-tick stream; the tiny deadzone keeps a settled turret
 			-- from spamming unchanged pose values into replication and
 			-- into the change-log probe below.
-			local curYaw, curPitch = body.conSrvGunYaw or 0, body.conSrvGunPitch or 0
-			local nextYaw = srvApproachPose( curYaw, desYaw, yawRate * dt )
-			local nextPitch = srvApproachPose( curPitch, desPitch, pitchRate * dt )
-			if math.abs( math.NormalizeAngle( nextYaw - curYaw ) ) > 0.05
-				or math.abs( nextPitch - curPitch ) > 0.05 then
-				body:SetPoseParameter( "vehicle_weapon_yaw", nextYaw )
-				body:SetPoseParameter( "vehicle_weapon_pitch", nextPitch )
-			end
-			body.conSrvGunYaw, body.conSrvGunPitch = nextYaw, nextPitch
+			write = math.abs( math.NormalizeAngle( nextYaw - curYaw ) ) > 0.05
+				or math.abs( nextPitch - curPitch ) > 0.05
 		end
+		-- TEMP writer-heal: the engine's C++ parks the rig +90-ish at
+		-- spawn/exit - the build-43 change-log caught it only at those
+		-- moments ("init -> 90"), the park reads +90 = physically LEFT
+		-- per the rosetta, and that is exactly the idle "faces left"
+		-- while the deadzone above suppressed our re-set. If the live
+		-- param drifted past 1 deg from the maintained intent, correct
+		-- it in the same tick - regardless of hold, because the rosetta
+		-- commands themselves keep the state on their yoke values.
+		local okY, liveYaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
+		local okP, livePitch = pcall( body.GetPoseParameter, body, "vehicle_weapon_pitch" )
+		if ( okY and math.abs( math.NormalizeAngle( liveYaw - nextYaw ) ) > 1 )
+			or ( okP and math.abs( livePitch - nextPitch ) > 1 ) then
+			write = true
+		end
+		if write then
+			body:SetPoseParameter( "vehicle_weapon_yaw", nextYaw )
+			body:SetPoseParameter( "vehicle_weapon_pitch", nextPitch )
+		end
+		body.conSrvGunYaw, body.conSrvGunPitch = nextYaw, nextPitch
 		if not body.conSrvGunHeart or CurTime() >= body.conSrvGunHeart then
 			body.conSrvGunHeart = CurTime() + 2
 			local okY, ryaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
@@ -633,8 +661,8 @@ end
 -- through server sets. These console commands run server-side from
 -- the tester's console: they stamp the SWEEP's own hold (conSrvHold,
 -- server-local Lua state) so the streamed chase above stands down while
--- an explicit set must live visibly - the con_gunhold NWBool belongs to
--- the server sweep itself (its owner-stamp) from build 43 on.
+-- an explicit set must live visibly - plus the con_svhold NWBool so the
+-- client render-frame smoother leaves the yoked pose untouched.
 -- contention_apcsrvscan: the full -180..180 arc in 45-deg steps, 2.2 s
 -- per step, one printed marker per step for the notepad.
 -- contention_apcsrv <yaw> <pitch>: single explicit set + readback.
@@ -648,6 +676,9 @@ local function rosettaStep( body, yawDegrees, index, total )
 	if not IsValid( body ) then return end
 	body:SetPoseParameter( "vehicle_weapon_yaw", yawDegrees )
 	body:SetPoseParameter( "vehicle_weapon_pitch", 0 )
+	-- the sweep's maintained state follows the explicit value, so the
+	-- resume-after-hold and the writer-heal both agree with the yoke
+	body.conSrvGunYaw, body.conSrvGunPitch = yawDegrees, 0
 	local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
 	print( string.format( "[Contention] APC srv scan step %d/%d: yaw %g (srv readback %s).",
 		index, total, yawDegrees, okY and string.format( "%g", syaw ) or "n/a" ) )
@@ -659,6 +690,12 @@ concommand.Add( "contention_apcsrvscan", function( _, _ )
 	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
 		if IsValid( body ) then
 			body.conSrvHold = CurTime() + 22
+			-- the client render-hook smoother also stands down, so the
+			-- stepped scan arcs are SEEN rather than smoothed away
+			body:SetNWBool( "con_svhold", true )
+			timer.Simple( 22, function()
+				if IsValid( body ) then body:SetNWBool( "con_svhold", false ) end
+			end )
 			bodies[ #bodies + 1 ] = body
 		end
 	end
@@ -677,6 +714,11 @@ concommand.Add( "contention_apcsrv", function( _, _, args )
 	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
 		if IsValid( body ) then
 			body.conSrvHold = CurTime() + 6
+			body.conSrvGunYaw, body.conSrvGunPitch = yaw, pitch
+			body:SetNWBool( "con_svhold", true )
+			timer.Simple( 6, function()
+				if IsValid( body ) then body:SetNWBool( "con_svhold", false ) end
+			end )
 			body:SetPoseParameter( "vehicle_weapon_yaw", yaw )
 			body:SetPoseParameter( "vehicle_weapon_pitch", pitch )
 			local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
@@ -700,6 +742,11 @@ concommand.Add( "contention_apcbase", function( _, _, args )
 	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
 		if IsValid( body ) then
 			body.conSrvHold = CurTime() + 6
+			body.conSrvGunYaw, body.conSrvGunPitch = yaw, 0
+			body:SetNWBool( "con_svhold", true )
+			timer.Simple( 6, function()
+				if IsValid( body ) then body:SetNWBool( "con_svhold", false ) end
+			end )
 			body:SetPoseParameter( "vehicle_weapon_yaw", yaw )
 			body:SetPoseParameter( "vehicle_weapon_pitch", 0 )
 			local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
@@ -880,19 +927,23 @@ function ENT:Draw()
 	self:DrawModel()
 end
 
--- CLIENT-side gun rig sweep (the realm where pose params actually live -
--- see the tunables note at the top). Every client follows the body's
--- replicated con_gunaim NWAngle through the same rate-limited pursuit the
--- weapons use, so passengers and bystanders see the barrels swing with
--- the driver's aim too. Pose values are maintained in Lua-side state
--- (conGunYaw/Pitch): client pose READ-BACK is normalized 0-1 and the
--- engine itself re-writes these params every frame, so no read-modify-
--- write on the entity is ever coherent. When the driver seat is empty
--- the pursuit target is the nose at half rate. Everything here is
--- guarded per the pose-param house rule: an unexpected pose name (the
--- build 26 crash) or a realm-missing method (the build 32
--- InvalidateBoneCache error) can only degrade this sweep, never kill a
--- Think or weapons.
+-- CLIENT-side gun-rig smoother (build 44; replaces the pre-43 client
+-- chase - see the tunables note). The server streams the pose intent as
+-- netvars in 15 Hz steps with NO engine-side pose interpolation, so the
+-- rendered raw arrivals are visibly steppy ("stuttery, jittery"). This
+-- smoother runs in the render hook, reads the arrived param value
+-- client-side (raw 0-1 -> range units per the wiki's client GET
+-- semantics), chases it in angle-space per RENDER frame (60 fps) and
+-- writes back - the write slot that already proved visible pre-43
+-- (build 33 lost the race from Think, PreDrawOpaqueRenderables is the
+-- last word before the bones). The old anomaly holds exactly here: a
+-- client write lasts until the NEXT netvar arrival (<= one tick), which
+-- is why the 38-41 readbacks pinned the engine's parks while the WRITE
+-- still rendered - the two facts were never contradictory. Everything
+-- is guarded per the pose-param house rule: an unexpected pose name
+-- (the build 26 crash) or a realm-missing method (the build 32
+-- InvalidateBoneCache error) can only degrade this smoother, never kill
+-- a frame or a weapon.
 local function apcGunRanges( body )
 	local cached = body.conGunRanges
 	if cached ~= nil then return cached or nil end
@@ -920,146 +971,55 @@ local function approachPose( cur, des, maxStep )
 	return math.NormalizeAngle( cur + ( diff < 0 and -maxStep or maxStep ) )
 end
 
-local function apcDriveGun( body, dt )
+-- The smoother: read the replicated pose, chase it per frame, write back.
+-- Silent by design - the srv heartbeat (server) and the smoke line below
+-- (writer stomps) are the report; double heartbeats were the build 42
+-- noise. con_svhold (the rosetta commands stamp it) stands this down so
+-- an explicit yoked pose is SEEN, not smoothed away.
+local function apcSmoothGun( body, dt )
 	local rng = apcGunRanges( body )
 	if not rng then return end
+	if body:GetNWBool( "con_svhold", false ) then return end
 
-	local driver = body:GetDriver()
-	local aim = body:GetNWAngle( "con_gunaim" )
-	-- TEMP pose-yoke hold: while a CLIENT yoke command stamps it (the
-	-- contention_apcpose / apcscan commands), the sweep stands down -
-	-- no chase, no writes - so the yoked pose value can live in the
-	-- params; the heartbeat keeps printing for that case.
-	-- build 43: when the hold comes only from the SERVER flag, the
-	-- server sweep owns the channel and this chase is proven
-	-- replication theater next to it - stand down SILENTLY (no second
-	-- heartbeat doubling the srv sweep's line-for-line).
-	local hold = false
-	if body.conGunHold and CurTime() < body.conGunHold then
-		hold = true
-	elseif body:GetNWBool( "con_gunhold", false ) then
-		return
-	end
-	local yawRate, pitchRate = GUN_YAW_RATE, GUN_PITCH_RATE
-	local desYaw, desPitch = GUN_YAW_BASE, 0
-	if not hold and IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
-		-- Normalize AFTER the base shift: the shift lives in angle
-		-- space, and clamping the raw shift pinned the whole "more than
-		-- 90 deg right of the nose" aim branch onto pose -180 (build
-		-- 36's "tries to turn left, turns back" report - the same
-		-- direction described as 190 deg left wants pose +100, not the
-		-- -180 pin). The clamp stays as belt-and-braces against
-		-- narrower future rigs; on this full-circle rig it never binds.
-		desYaw = math.NormalizeAngle( math.NormalizeAngle( aim.y - body:GetAngles().y ) + GUN_YAW_BASE )
-		desYaw = math.Clamp( desYaw, rng.yMin, rng.yMax )
-		desPitch = math.Clamp( GUN_PITCH_SIGN * aim.p, rng.pMin, rng.pMax )
-	else
-		-- empty driver seat (or the aim has not arrived yet): the nose
-		-- POSE under the current rest-axis fact (des h=0 == the base,
-		-- i.e. -90 puts the barrels on the hull nose, not 90 left),
-		-- at half rate
-		yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
-	end
+	local rawY = body:GetPoseParameter( "vehicle_weapon_yaw" )
+	local rawP = body:GetPoseParameter( "vehicle_weapon_pitch" )
+	local nowY = rng.yMin + rawY * ( rng.yMax - rng.yMin )
+	local nowP = rng.pMin + rawP * ( rng.pMax - rng.pMin )
 
-	-- TEMP sweep heartbeat (one line per ~0.6 s per rig while visible;
-	-- remove when the gun-rig report closes): the replicated aim as this
-	-- client sees it, the branch (drive vs idle relax), the desired pose,
-	-- the pose values the sweep is maintaining, AND the live pose-param
-	-- readback remapped 0-1 -> range units (the wiki's client GET
-	-- semantics). A row whose readback disagrees with the maintained
-	-- pose means ANOTHER writer owns the params between our write and
-	-- the draw - the idle-state smoking gun. NOTE: all pairs here print
-	-- in (yaw, pitch) order, labels included.
-	local mode = "relax"
-	if hold then
-		mode = "hold"
-	elseif IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
-		mode = "drive"
-	end
-	if not body.conGunHeart or CurTime() >= body.conGunHeart then
-		body.conGunHeart = CurTime() + 0.6
-		local ryaw, rpitch = body:GetPoseParameter( "vehicle_weapon_yaw" ), body:GetPoseParameter( "vehicle_weapon_pitch" )
+	-- TEMP second-writer watch (remove with the idle-state report): the
+	-- server stream's own steps move the arrival <= 8 deg per tick at
+	-- GUN_YAW_RATE 120; anything far larger between frames is the
+	-- engine's C++ park writing itself between our writes. The writer
+	-- was caught by the change-log only at spawn/exit - this line says
+	-- whether it stomps DURING play too, one line/s max per body.
+	if body.conSmokeLast ~= nil
+		and math.abs( math.NormalizeAngle( nowY - body.conSmokeLast ) ) > 45
+		and CurTime() >= ( body.conSmokeAt or 0 ) then
+		body.conSmokeAt = CurTime() + 1
 		print( string.format(
-			"[Contention] APC gun sweep: %s  aim y p( %.1f %.1f )  des y p( %.2f %.2f )  pose y p( %.2f %.2f )  read y p( %.1f %.1f )",
-			mode, aim.y, aim.p, desYaw, desPitch, body.conGunYaw, body.conGunPitch,
-			rng.yMin + ryaw * ( rng.yMax - rng.yMin ), rng.pMin + rpitch * ( rng.pMax - rng.pMin ) ) )
+			"[Contention] APC gun smoke: %.1f deg param jump between frames - the second writer stomped.",
+			math.NormalizeAngle( nowY - body.conSmokeLast ) ) )
 	end
-	if hold then return end
+	body.conSmokeLast = nowY
 
-	body.conGunYaw = approachPose( body.conGunYaw or 0, desYaw, yawRate * dt )
-	body.conGunPitch = approachPose( body.conGunPitch or 0, desPitch, pitchRate * dt )
-	body:SetPoseParameter( "vehicle_weapon_yaw", body.conGunYaw )
-	body:SetPoseParameter( "vehicle_weapon_pitch", body.conGunPitch )
-	body:InvalidateBoneCache()
+	local smY = body.conGunSmYaw ~= nil and body.conGunSmYaw or nowY
+	local smP = body.conGunSmPitch ~= nil and body.conGunSmPitch or nowP
+	smY = approachPose( smY, nowY, GUN_SMOOTH_RATE * dt )
+	smP = approachPose( smP, nowP, GUN_SMOOTH_RATE * dt )
+	body.conGunSmYaw, body.conGunSmPitch = smY, smP
+	-- settled: no write, save the green frames
+	if math.abs( math.NormalizeAngle( smY - nowY ) ) < 0.2
+		and math.abs( smP - nowP ) < 0.2 then return end
+	body:SetPoseParameter( "vehicle_weapon_yaw", smY )
+	body:SetPoseParameter( "vehicle_weapon_pitch", smP )
+	if body.InvalidateBoneCache then body:InvalidateBoneCache() end
 end
 
--- At the START of the opaque pass: after the clientside engine vehicle
--- controller has already written its per-frame pose params, so this sweep
--- is the last word on the values before the bones are drawn. Build 33's
--- Think-time sweep lost that race - by render time the controller's
--- parked zeros had won again (the live "the barrel doesn't move").
--- TEMP pose yoke (remove with the idle-state report; WRAPS the CLIENT
--- block on purpose so the tester's console command can never be routed
--- to a server-side duplicate): snaps every gated APC's gun-rig pose
--- params to explicit angles through the SAME call the sweep uses, prints
--- the IMMEDIATE readback (raw 0-1 plus remapped degrees), and stamps a
--- 4 s hold so the sweep's chase doesn't eat the yoked value. Whatever
--- the idle mystery is, this interrogates the render path directly: a
--- barrel that obeys the yoke at all = the render follows pose params;
--- a barrel that ignores it (especially while driving) = another channel
--- owns the visuals and the whole pose-param campaign was camo.
-if CLIENT then
-	concommand.Add( "contention_apcpose", function( _, _, args )
-		local yaw, pitch = tonumber( args[ 1 ] ) or 0, tonumber( args[ 2 ] ) or 0
-		for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
-			if IsValid( body ) and IsValid( body:GetNWEntity( "con_vehicle" ) ) then
-				body.conGunHold = CurTime() + 4
-				body:SetPoseParameter( "vehicle_weapon_yaw", yaw )
-				body:SetPoseParameter( "vehicle_weapon_pitch", pitch )
-				if body.InvalidateBoneCache then body:InvalidateBoneCache() end
-				local ryaw, rpitch = body:GetPoseParameter( "vehicle_weapon_yaw" ), body:GetPoseParameter( "vehicle_weapon_pitch" )
-				local crng = body.conGunRanges
-				local decY, decP = "?", "?"
-				if crng then
-					decY = string.format( "%g", crng.yMin + ryaw * ( crng.yMax - crng.yMin ) )
-					decP = string.format( "%g", crng.pMin + rpitch * ( crng.pMax - crng.pMin ) )
-				end
-				print( string.format( "[Contention] APC pose yoke y p ->( %g %g )  instant readback raw( %.3f %.3f )  deg( %s %s ). sweep resumes in 4 s.",
-					yaw, pitch, ryaw, rpitch, decY, decP ) )
-			end
-		end
-	end )
-end
-
--- TEMP anchored rig scan (same lifecycle as the yoke; remove with the
--- idle-state report; CLIENT block on purpose): slews the yaw pose
--- through the full modeled arc in 45-deg steps with holds, printing one
--- marker per step for the tester to note the barrel's world direction
--- at. Notes taken FROM ONE FIXED STANDING SPOT pin left/right/back to
--- the hull once and for all, and map every pose value to a visual - the
--- rig's rosetta, whatever mechanism fights the writes. Also probes the
--- +/-180 seam (pose +180 vs -180 are the same machine direction).
-if CLIENT then
-	concommand.Add( "contention_apcscan", function()
-		local steps = { -180, -135, -90, -45, 0, 45, 90, 135, 180 }
-		for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
-			if IsValid( body ) and IsValid( body:GetNWEntity( "con_vehicle" ) ) then
-				body.conGunHold = CurTime() + 21
-				for i, v in ipairs( steps ) do
-					timer.Simple( ( i - 1 ) * 2.2, function()
-						if not IsValid( body ) then return end
-						body:SetPoseParameter( "vehicle_weapon_yaw", v )
-						body:SetPoseParameter( "vehicle_weapon_pitch", 0 )
-						if body.InvalidateBoneCache then body:InvalidateBoneCache() end
-						print( string.format(
-							"[Contention] APC scan step %d/%d: yaw %g - LOOK AND NOTE the barrel direction.",
-							i, #steps, v ) )
-					end )
-				end
-			end
-		end
-	end )
-end
+-- (The pre-43 CLIENT-realm yoke/scan commands are retired here: their
+-- channel - client pose writes dead at the next netvar arrival - is
+-- proven theater, and the server-realm equivalents contention_apcsrv /
+-- contention_apcsrvscan / contention_apcbase below now own the sticky
+-- channel with the smoother's con_svhold stand-down.)
 
 hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
 	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
@@ -1084,7 +1044,7 @@ hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
 							rawP, grng.pMin + rawP * ( grng.pMax - grng.pMin ) ) )
 					end
 				end
-				local ok, err = pcall( apcDriveGun, body, FrameTime() )
+				local ok, err = pcall( apcSmoothGun, body, FrameTime() )
 				if not ok and not body.conGunErrShown then
 					body.conGunErrShown = true
 					print( "[Contention] APC gun rig client error: " .. tostring( err ) )
