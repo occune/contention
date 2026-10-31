@@ -130,20 +130,29 @@ if SERVER then
 -- Seat switching key map (shared with PlayerButtonDown below)
 local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] = 5 }
 
--- Aim channel: hull weapons must hit AT the shooter's crosshair. With
--- limitview-0 freelook the server-replicated eye angle is the MOUSE's
--- absolute world angle - it does NOT compose with the parented hull
--- (build 23 probe: aim-in-hull == eye - hull exactly, and the eye slid
--- while the hull turned) - so the server cannot read what the player
--- actually aims at. Each occupant's CalcView broadcasts the angle it
--- renders as the seat's networked "con_aim", and weapons read it here.
--- Fallback: the replicated eye, for frames before the client's first
--- write.
+-- Aim channel: hull weapons must hit AT the shooter's crosshair, which is
+-- what the shooter's CLIENT renders and follows with its orbit camera. The
+-- server's replicated eye angle is the hull-composed pointer (both the
+-- build 23 and 24 probes) and cannot serve as the crosshair setpoint.
+-- Upload path: the client CalcView net-sends the angle it renders through
+-- "contention_setvehaim" (clientside networked vars do NOT reach the
+-- server - the build 24 probe read 0.0 0.0 back), and the receiver parks
+-- it on the seat. This channel is shared with the heli file.
+if not CONTENTION_VEH_AIM_REGISTERED then
+	CONTENTION_VEH_AIM_REGISTERED = true
+	util.AddNetworkString( "contention_setvehaim" )
+end
+net.Receive( "contention_setvehaim", function( _, ply )
+	if not IsValid( ply ) or not ply:IsPlayer() then return end
+	local seat = ply:GetVehicle()
+	if not IsValid( seat ) then return end
+	seat.con_aim = net.ReadAngle()
+end )
+
 local function crosshairDir( shooter )
 	local seat = shooter:GetVehicle()
-	if IsValid( seat ) and seat.GetNWAngle then
-		local ang = seat:GetNWAngle( "con_aim" )
-		if ang and not ang:IsZero() then return ang:Forward() end
+	if IsValid( seat ) and seat.con_aim then
+		return seat.con_aim:Forward()
 	end
 	return shooter:GetAimVector()
 end
@@ -454,22 +463,23 @@ function ENT:FireTurret( shooter )
 	if dir:Length() < 0.05 then return end
 
 	-- TEMP triage for the live "turret axis" report (one line per ~0.6 s
-	-- while firing; remove when the report closes): the shots use the same
-	-- replicated eye angles the client camera does, yet the tester sees
-	-- shots leave wrong after turning the hull. This logs the eye, the hull
-	-- and the eye against the HULL frame - if the eye rides the parented
-	-- hull, the local pair stays stable while turning; if it does not, the
-	-- local yaw slides by the hull's turn.
+	-- while firing; remove when the report closes): logs the replicated
+	-- eye, the uploaded CAMERA angle (cam) and the hull yaw. Build 24
+	-- proved two things at once: the uploaded NW channel read as 0.0
+	-- (clientside NW writes do not reach the server), and the replicated
+	-- eye is the hull-composed pointer (eye tracked the hull turn with the
+	-- mouse provably static). This paste decides whether the net uplink
+	-- works and whether the shots track the crosshair.
 	if not self.probeNext or CurTime() >= self.probeNext then
 		self.probeNext = CurTime() + 0.6
 		local a = dir:Angle()
 		local la = self:WorldToLocalAngles( a )
 		local seat = shooter:GetVehicle()
-		local nw = seat.GetNWAngle and seat:GetNWAngle( "con_aim" ) or Angle( 0, 0, 0 )
-		local nla = self:WorldToLocalAngles( nw )
+		local cam = seat.con_aim or Angle( 0, 0, 0 )
+		local cla = self:WorldToLocalAngles( cam )
 		print( string.format(
-			"[Contention] APC turret probe: eye py( %.1f %.1f )  nw py( %.1f %.1f )  hull y( %.1f )  aim-in-hull y( %.1f )  nw-in-hull y( %.1f )",
-			a.p, a.y, nw.p, nw.y, self:GetAngles().y, la.y, nla.y ) )
+			"[Contention] APC turret probe: eye py( %.1f %.1f )  cam py( %.1f %.1f )  hull y( %.1f )  aim-in-hull y( %.1f )  cam-in-hull y( %.1f )",
+			a.p, a.y, cam.p, cam.y, self:GetAngles().y, la.y, cla.y ) )
 	end
 	local src = self:LocalToWorld( MUZZLE )
 	self.cannonSwap = not self.cannonSwap
@@ -600,11 +610,19 @@ hook.Add( "CalcView", "contention_apc_3rdperson", function( ply, pos, ang, fov )
 	sm.r = 0
 	camSmooth[ id ] = sm
 
-	-- Broadcast the rendered view angle as this seat's crosshair: the
-	-- SERVER's weapons aim with it (crosshairDir) because the replicated
-	-- eye angle does not compose with the parented hull under freelook
-	-- (build 23 probe). Client-side networked-var writes replicate.
-	seat:SetNWAngle( "con_aim", sm )
+	-- Upload the angle this seat's client actually renders: the SERVER's
+	-- weapons aim with it (crosshairDir, see the shared note in the SERVER
+	-- block). GMod networked vars written clientside do NOT reach the
+	-- server (build 24 probe proved it), so this travels over net. Sends
+	-- only when the smoothed view changed - an idle mouse sends nothing.
+	if not seat.conAimSent
+		or math.abs( sm.p - seat.conAimSent.p ) > 0.3
+		or math.abs( math.NormalizeAngle( sm.y - seat.conAimSent.y ) ) > 0.3 then
+		seat.conAimSent = Angle( sm.p, sm.y, sm.r )
+		net.Start( "contention_setvehaim" )
+		net.WriteAngle( sm )
+		net.SendToServer()
+	end
 
 	local pivot = body:WorldSpaceCenter()
 	local dist = body.CamDistance or 250

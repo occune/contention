@@ -131,11 +131,31 @@ if SERVER then
 -- Seat switching key map (shared with PlayerButtonDown below)
 local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] = 5 }
 
+-- Shared camera uplink: the shooter's CLIENT renders the crosshair its own
+-- orbit camera follows, so the server must learn the true aim from it. The
+-- earlier NW attempt failed outright - networked vars written CLIENTSIDE
+-- do not reach the server (build 24 probe read 0.0 0.0 back) - hence this
+-- net channel. Both hull files register it; the duplicate registration is
+-- identical code, so last-wins is harmless.
+if not CONTENTION_VEH_AIM_REGISTERED then
+	CONTENTION_VEH_AIM_REGISTERED = true
+	util.AddNetworkString( "contention_setvehaim" )
+end
+net.Receive( "contention_setvehaim", function( _, ply )
+	if not IsValid( ply ) or not ply:IsPlayer() then return end
+	local seat = ply:GetVehicle()
+	if not IsValid( seat ) then return end
+	seat.con_aim = net.ReadAngle()
+end )
+
+-- Weapons aim through the uploaded CLIENT camera angle. Fallback: the
+-- replicated eye angle - the server's own view of the shooter is the
+-- hull-composed pointer (build 23/24 probes), which is why guessing the
+-- aim here cannot be trusted and the upload is the real channel.
 local function crosshairDir( shooter )
 	local seat = shooter:GetVehicle()
-	if IsValid( seat ) and seat.GetNWAngle then
-		local ang = seat:GetNWAngle( "con_aim" )
-		if ang and not ang:IsZero() then return ang:Forward() end
+	if IsValid( seat ) and seat.con_aim then
+		return seat.con_aim:Forward()
 	end
 	return shooter:GetAimVector()
 end
@@ -599,11 +619,19 @@ hook.Add( "CalcView", "contention_heli_3rdperson", function( ply, pos, ang, fov 
 	sm.r = 0
 	camSmooth[ id ] = sm
 
-	-- Broadcast the rendered view angle as this seat's crosshair: the
-	-- SERVER's weapons aim with it (crosshairDir) because the replicated
-	-- eye angle does not compose with the parented hull under freelook
-	-- (build 23 probe). Client-side networked-var writes replicate.
-	seat:SetNWAngle( "con_aim", sm )
+	-- Upload the angle this seat's client actually renders: the SERVER's
+	-- weapons/flight aim with it (crosshairDir / the flight chase). GMod
+	-- networked vars written clientside do NOT reach the server (build 24
+	-- probe proved it), so this travels over net. Sends only when the
+	-- smoothed view changed - an idle mouse sends nothing.
+	if not seat.conAimSent
+		or math.abs( sm.p - seat.conAimSent.p ) > 0.3
+		or math.abs( math.NormalizeAngle( sm.y - seat.conAimSent.y ) ) > 0.3 then
+		seat.conAimSent = Angle( sm.p, sm.y, sm.r )
+		net.Start( "contention_setvehaim" )
+		net.WriteAngle( sm )
+		net.SendToServer()
+	end
 
 	local pivot = body:WorldSpaceCenter()
 	local dist = body.CamDistance or 280
