@@ -828,11 +828,9 @@ function CON.Bots.Drive( ply, cmd )
 		local breakAng = Angle( 0, state.stuckYaw, 0 )
 		state.aimAng = LerpAngle( 0.4, state.aimAng, breakAng )
 		cmd:SetViewAngles( state.aimAng )
-	-- BOTH rotation channels: CUserCmd viewangles alone do not rotate a
-	-- player-bot's model/eyes on this engine build (live-tester report:
-	-- bots never turn around when engaging); server-side SetEyeAngles on
-	-- fake clients is the path that actually swings the body
-	ply:SetEyeAngles( state.aimAng )
+		-- the break bearing reaches the body through SetEyeAngles too
+		-- (rotation-channel note above)
+		ply:SetEyeAngles( state.aimAng )
 		cmd:SetForwardMove( ply:GetRunSpeed() or 400 )
 		cmd:SetSideMove( 0 )
 		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )

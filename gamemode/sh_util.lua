@@ -4,34 +4,6 @@ function CON.IsPlayer( e )
 	return IsValid( e ) and e:IsPlayer()
 end
 
-function CON.EnemiesOf( teamId )
-	if teamId == CON.TEAM_COMBINE then return { CON.TEAM_RESISTANCE } end
-	if teamId == CON.TEAM_RESISTANCE then return { CON.TEAM_COMBINE } end
-	return {}
-end
-
-function CON.TeamPosList( teamId )
-	local out = {}
-	for _, ply in ipairs( player.GetAll() ) do
-		if ply:Alive() and ply:Team() == teamId then
-			table.insert( out, ply:GetPos() )
-		end
-	end
-	return out
-end
-
-function CON.TraceEye( ply, maxDist, filter )
-	local src = IsValid( ply ) and ply:GetShootPos() or EyePos()
-	local dir = IsValid( ply ) and ply:GetAimVector() or EyeAngles():Forward()
-	local tr = util.TraceLine( {
-		start = src,
-		endpos = src + dir * ( maxDist or 2000 ),
-		filter = filter or ply,
-		mask = MASK_SOLID,
-	} )
-	return tr
-end
-
 -- Applies damage with a DamageInfo so attacker/inflictor credit works.
 function CON.Damage( target, amount, attacker, inflictor, dmgType )
 	if not IsValid( target ) or amount <= 0 then return end

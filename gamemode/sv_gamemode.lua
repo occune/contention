@@ -210,13 +210,6 @@ function CON.Chat( ply, msg )
 	if IsValid( ply ) then ply:ChatPrint( "[Contention] " .. msg ) end
 end
 
-function CON.CenterNotify( ply, msg, life )
-	net.Start( "con_notify" )
-	net.WriteString( msg )
-	net.WriteFloat( life or 4 )
-	net.Send( ply )
-end
-
 -- Tickets -------------------------------------------------------------------
 function CON.AddTickets( teamId, delta )
 	CON.Tickets[ teamId ] = math.max( ( CON.Tickets[ teamId ] or 0 ) + delta, 0 )
@@ -656,7 +649,7 @@ hook.Add( "EntityRemoved", "contention_turret_account", function( ent )
 	end
 end )
 
--- Used by ammo crates (ammo pack gadget), also called by the welder's big-fix mode.
+-- Used by the ammo pack crate's resupply pulse.
 local REFILL = {
 	["SMG1"] = 120,
 	["AR2"] = 90,
@@ -683,7 +676,10 @@ end
 
 -- Player hooks --------------------------------------------------------------
 function GM:PlayerInitialSpawn( ply )
-	-- balance teams: track humans and bots separately takes lower count first
+	-- team balance: a spawned bot joins its queued side (CON.BotsTakePending,
+	-- sv_bots middleware over CreateNextBot), a fresh join of an existing
+	-- combat team keeps its side, and everyone else lands on the
+	-- lower-count side
 	local pending = CON.BotsTakePending( ply )
 	if pending then
 		ply:SetTeam( pending )
