@@ -77,6 +77,7 @@ function ENT:CreateSeats()
 			pod:SetPos( spot.pos )
 			pod:SetAngles( angle )
 			pod:Spawn()
+			pod:Fire( "Unlock", "", 0 ) -- belt and braces: Lua-spawned vehicles can come up locked
 			pod:SetParent( self )
 			pod:SetNWString( "con_role", spot.role )
 			pod:SetNWEntity( "con_vehicle", self )
@@ -92,6 +93,31 @@ function ENT:GetSeat( role )
 		if IsValid( pod ) and pod:GetNWString( "con_role" ) == role then return pod end
 	end
 	return nil
+end
+
+-- Seat routing from the HULL. The pods sit INSIDE the hull volume (buried
+-- behind the body model), so the engine's range-based mount can never reach
+-- them and pressing E on the visually-obvious APC did nothing (live
+-- report: "vehicles do spawn but i can't seem to enter them"): route USE on
+-- the body into a free seat through a direct Lua mount.
+function ENT:Use( activator )
+	if not CON.IsPlayer( activator ) or not activator:Alive() then return end
+	if activator:InVehicle() then return end
+	if not CON.Vehicles.IsLive( self ) then return end -- exploding hull
+
+	if not self.seats then
+		CON.Chat( activator, "Seats still building - try again in a second." )
+		return
+	end
+	local pod = self:GetSeat( "pilot" )
+	if not IsValid( pod ) or IsValid( pod:GetDriver() ) then
+		pod = self:GetSeat( "gunner" )
+	end
+	if not IsValid( pod ) or IsValid( pod:GetDriver() ) then
+		CON.Chat( activator, "Vehicle full - every seat is taken." )
+		return
+	end
+	activator:EnterVehicle( pod )
 end
 
 function ENT:Think()

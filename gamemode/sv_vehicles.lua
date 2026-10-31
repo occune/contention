@@ -118,6 +118,10 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 		registerUnspawned( ent, def, spawner, vehKey )
 		ent:Spawn()
 		ent:Activate()
+		-- Lua-spawned engine vehicles can come up LOCKED on this engine even
+		-- with the VehicleLocked keyvalue at 0 (live report: "vehicles do
+		-- spawn but i can't seem to enter them"): fire the Unlock input too.
+		ent:Fire( "Unlock", "", 0 )
 		-- fallback health for anything that bypasses Lua entirely: with the
 		-- authored HP the engine's own damage system can no longer insta-kill
 		ent:SetMaxHealth( def.health )
@@ -451,3 +455,22 @@ function CON.Vehicles.TauThink( veh, dt )
 	end
 	state.prevAttack2 = attack2Down
 end
+
+-- Mount telemetry -------------------------------------------------------------
+-- While chasing the live report "vehicles do spawn but i can't seem to enter
+-- them": logs a use press on one of OUR live vehicles (throttled to 1/s per
+-- player) and confirms real entries. A silent ENGINE mount refusal - the use
+-- press prints but no entry line follows - would then prove the mount path,
+-- instead of being invisible.
+hook.Add( "PlayerUse", "contention_veh_uselog", function( ply, ent )
+	if not IsValid( ent ) or not CON.Vehicles.IsLive( ent ) then return end
+	if ( ply.conLastUseLog or 0 ) > CurTime() then return end
+	ply.conLastUseLog = CurTime() + 1
+	print( string.format( "[Contention] %s pressed USE on %s (owner team %d).",
+		ply:Nick(), ent:GetClass(), ent:GetNWInt( "con_owner", 0 ) ) )
+end )
+
+hook.Add( "PlayerEnteredVehicle", "contention_veh_entered", function( ply, vehicle )
+	print( string.format( "[Contention] %s entered %s.",
+		ply:Nick(), IsValid( vehicle ) and vehicle:GetClass() or "?" ) )
+end )

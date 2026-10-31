@@ -111,6 +111,12 @@ The `con_deploy` console command opens the same menu if you've rebound F4.
 | Combat Helicopter  | both       | 2 (pilot / gunner) | pilot: forward/back thrust, A/D strafe, jump/duck for altitude; gunner minigun |
 
 Vehicle spawns are placed in the editor; destroyed vehicles respawn after a delay.
+**Entering**: press E on the hull. The APC/helicopter route the press to a free
+seat through the body itself (their seats sit buried inside the hull, so a
+driver seat is preferred and the gunner seat is the fallback; a full vehicle
+says so in chat). If a mount is ever silently refused, the server console logs
+a throttled `USE:` line for the press — a logged press with no entry line
+means the engine refused the mount.
 Markers only raise a vehicle on *real* ground — a solid floor close below AND a
 navmesh area within reach. The out-of-world line (marker placement refusals and
 the vehicle scrap sweep) is derived from the lowest navmesh area rather than a
