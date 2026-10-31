@@ -328,8 +328,6 @@ function ENT:Think()
 			-- empty hull: brake, ease down, then rest once the floor is close
 			-- (fresh Vector: never write components onto the shared
 			-- vector_origin global)
-			self.lastEyeRel = nil
-			self.lastEyeRelP = nil
 			targetVel = Vector( 0, 0, 0 )
 			local pos = self:GetPos()
 			local floor = util.TraceLine( {
@@ -342,44 +340,23 @@ function ENT:Think()
 				targetVel.z = FLIGHT.descendCap
 			end
 		else
-			-- WASD drives, jump/duck climbs; hull yaw follows the pilot's
-			-- mouse ROTATION, not his absolute look yaw. While a rider is
-			-- seated his eye angles are anchored to the parented seat and
-			-- ride the hull's own rotation, so an absolute chase feeds the
-			-- hull's movement back into its target and spins it forever
-			-- (live report: "when i enter the pilot seat it spins around").
-			-- The relative-delta follow is loop-proof: mouse still = delta
-			-- collapses to the hull's own last step, which the dead band
-			-- swallows. A delta must clear the band before the hull reacts.
-			local eyeYaw = pilot:GetAimVector():Angle().yaw
-			local rel = math.NormalizeAngle( eyeYaw - self.aimYaw )
-			local lastRel = self.lastEyeRel
-			if lastRel then
-				local d = math.NormalizeAngle( rel - lastRel )
-				if d > 3 or d < -3 then
-					self.aimYaw = math.NormalizeAngle( self.aimYaw + math.Clamp( d, -FLIGHT.yawRate * dt, FLIGHT.yawRate * dt ) )
-				end
-				self.lastEyeRel = rel
-			else
-				self.lastEyeRel = rel
-			end
-
-			-- The same regime-proof follow on PITCH (live request: "turn/yaw/
-			-- pitch the heli along with the freelook direction too"): per-tick
-			-- delta of the pilot's look pitch relative to the hull's own
-			-- pitch, dead-banded and rate-capped, clamped to a hover range.
+			-- WASD drives, jump/duck climbs. Hull yaw AND pitch chase the
+			-- pilot's freelook HEADING in world space, rate capped: the hull
+			-- parks its nose where the camera looks. Under limitview-0
+			-- freelook the replicated eye is the mouse's ABSOLUTE world
+			-- angle and does not compose with the hull (build 23 probe), so
+			-- the setpoint only moves when the mouse moves and slewing
+			-- toward it converges. This chase is POSITION tracking, not
+			-- motion tracking: a flick-and-release completes instead of
+			-- stalling, and steering no longer runs at half rate (those
+			-- were artifacts of the previous delta follow, live report
+			-- "the heli doesn't turn along with the camera direction").
+			-- The yaw chase of this shape spun in build 20 only in the
+			-- limitview-LESS regime, where the engine viewpoint welded the
+			-- eye to the hull - that is not this regime.
 			local eyeAng = pilot:GetAimVector():Angle()
-			local relP = math.NormalizeAngle( eyeAng.p - self.aimPitch )
-			local lastRelP = self.lastEyeRelP
-			if lastRelP then
-				local dP = math.NormalizeAngle( relP - lastRelP )
-				if dP > 3 or dP < -3 then
-					self.aimPitch = math.Clamp( self.aimPitch + math.Clamp( dP, -FLIGHT.pitchRate * dt, FLIGHT.pitchRate * dt ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
-				end
-				self.lastEyeRelP = relP
-			else
-				self.lastEyeRelP = relP
-			end
+			self.aimYaw = math.ApproachAngle( self.aimYaw, eyeAng.yaw, FLIGHT.yawRate * dt )
+			self.aimPitch = math.Clamp( math.Approach( self.aimPitch, math.Clamp( eyeAng.pitch, -FLIGHT.pitchMax, FLIGHT.pitchMax ), FLIGHT.pitchRate * dt ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
 
 			local fwdIn = ( pilot:KeyDown( IN_FORWARD ) and 1 or 0 ) + ( pilot:KeyDown( IN_BACK ) and -0.52 or 0 )
 			local strafeIn = ( pilot:KeyDown( IN_MOVERIGHT ) and 0.55 or 0 ) + ( pilot:KeyDown( IN_MOVELEFT ) and -0.55 or 0 )
