@@ -487,7 +487,7 @@ end
 -- the Unlock fix), so ALL mounts on our vehicles are now Lua-routed: press E
 -- on a live body or on one of its buried pods and the server seats you.
 --   * jeep body            -> driver seat
---   * apc / heli hull      -> free pod (pilot first, gunner as the fallback)
+--   * apc / heli hull      -> free pod (ordered seat scan on multi-seat SENTs)
 --   * any parented pod     -> that seat, or the other one when it is taken
 -- The engine's own paths still run - guards below make the two attempts
 -- idempotent, so whoever wins, you end up seated. Exiting stays engine-side.
@@ -506,7 +506,12 @@ hook.Add( "PlayerUse", "contention_veh_mount", function( ply, ent )
 	end
 
 	local function freePod( body )
-		if not IsValid( body ) or not body.seats then return nil end
+		if not IsValid( body ) then return nil end
+		-- multi-seat SENTs expose an ordered first-free-pod scan (seats 1..N);
+		-- the legacy pilot->gunner role chain below stays as the fallback for
+		-- anything that predates GetFreeSeat
+		if body.GetFreeSeat then return body:GetFreeSeat() end
+		if not body.seats then return nil end
 		local pilot = body:GetSeat( "pilot" )
 		if IsValid( pilot ) and not IsValid( pilot:GetDriver() ) then return pilot end
 		local gunner = body:GetSeat( "gunner" )
@@ -546,7 +551,7 @@ hook.Add( "PlayerUse", "contention_veh_mount", function( ply, ent )
 	local pod = freePod( ent )
 	if pod then
 		mount( pod )
-	elseif not ent.seats then
+	elseif not ent.seats or #ent.seats == 0 then
 		CON.Chat( ply, "Seats still building - try again in a second." )
 	else
 		CON.Chat( ply, "Vehicle full - every seat is taken." )
