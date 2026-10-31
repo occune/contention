@@ -462,9 +462,23 @@ hook.Add( "PlayerUse", "contention_apc_hullmount", function( ply, ent )
 
 	local driver = ent:GetDriver()
 	if not IsValid( driver ) then
-		-- drive: the engine seat accepts (the Unlock input ran at spawn)
-		ply:EnterVehicle( ent )
-		print( string.format( "[Contention] %s mounted %s (driver).", ply:Nick(), ent:GetClass() ) )
+		-- DEFERRED driver mount: the mounting press is still inside its use
+		-- processing when this hook runs. If we EnterVehicle NOW (as every
+		-- build up to 29 did), the engine sees a driver appear mid-use and
+		-- the SAME E press ejects them immediately (live "upon entering the
+		-- APC i get kicked out of it immediately": seven enter/eject loops,
+		-- and not one probe row ever printed, so the seat never held for
+		-- even 0.6 s). The press tail now finishes while the player is
+		-- still standing; the mount lands next tick, out of any use
+		-- processing. The lock check above already consumed this press's
+		-- verdict; the deferred mount only re-validates.
+		timer.Simple( 0, function()
+			if not IsValid( ply ) or not ply:Alive() or ply:InVehicle() then return end
+			if not IsValid( ent ) or not IsValid( ent.contentionStub ) then return end
+			if IsValid( ent:GetDriver() ) then return end
+			ply:EnterVehicle( ent )
+			print( string.format( "[Contention] %s mounted %s (driver).", ply:Nick(), ent:GetClass() ) )
+		end )
 		return false
 	end
 
@@ -496,6 +510,7 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 		-- engine's own handling, which can wedge instead of exiting (live
 		-- report "confirmed, i can't leave only the drivers seat") - the
 		-- exit lock set on leave turns this press into a no-reseat path
+		ply.conSelfExit = true
 		ply:ExitVehicle()
 		return
 	end
@@ -503,6 +518,7 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 		-- deterministic leave for the whole rig: F is a key the engine
 		-- vehicle handling never looks at, so it cannot be wedged. The
 		-- flashlight's own F binding may toggle beside it - harmless.
+		ply.conSelfExit = true
 		ply:ExitVehicle()
 		return
 	end
@@ -522,6 +538,7 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 		ply:ChatPrint( "Seat " .. idx .. " is taken." )
 		return
 	end
+	ply.conSelfExit = true
 	ply:ExitVehicle()
 	-- the re-enter takes one tick: same-tick ExitVehicle+EnterVehicle on
 	-- engine vehicles has wedged the driver-input state enough to stop
@@ -554,6 +571,17 @@ hook.Add( "PlayerLeaveVehicle", "contention_apc_exit", function( ply, vehicle )
 	end
 
 	local seatIdx = math.floor( vehicle:GetNWFloat( "con_seatnum", 1 ) )
+
+	-- TEMP leave-reason probe (remove when the mount-eject / exit-wedge
+	-- report closes): our own key paths mark conSelfExit before their
+	-- ExitVehicle and this read clears it - a leave the mark did NOT claim
+	-- came from somewhere else, e.g. the engine ejecting the driver on its
+	-- own. One line per leave.
+	local selfExit = ply.conSelfExit
+	ply.conSelfExit = nil
+	print( string.format( "[Contention] %s left vehicle seat %d (%s).",
+		ply:Nick(), seatIdx, selfExit and "our key path" or "engine eject" ) )
+
 	local exitSpot = body.ExitOffsets and body.ExitOffsets[ seatIdx ] or body.ExitOffsets[ 1 ]
 	if not exitSpot then return end
 
