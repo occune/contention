@@ -14,6 +14,21 @@
 -- folder prepended with "gamemodes/" (e.g. "gamemodes/contention"), which is
 -- what file.Find resolves under the "GAME" search path.
 
+-- Registration-order notes:
+--   * entity/weapon tables are derived at register() time from the classes
+--     ALREADY in the registry, so a class must register after anything it
+--     derives from. Discovery below is alphabetical and can violate that
+--     between our own files (contention_ar2 derives from contention_base
+--     but sorts before it) - the sort() call fixes the file order.
+--   * engine base classes (base_gmodentity, base_anim, base_point,
+--     weapon_base, ...) reach the registry when the engine finishes
+--     booting, which can be AFTER a gamemode loads - never set
+--     ENT.Base/SWEP.Base to an engine class from here: the derive fails
+--     ("Trying to derive entity X from non existant entity base_gmodentity")
+--     and, for anim SENTS, the dead base link kills the default client
+--     draw (live: both vehicle hulls invisible in builds 18/20, visible in
+--     19 only through an explicit ENT:Draw).
+
 local function GamemodeName()
 	-- GM.FolderName is set automatically by the engine ("contention").
 	if isstring( GM.FolderName ) and GM.FolderName ~= "" then
@@ -124,6 +139,17 @@ function CON.RegisterClasses()
 
 	for _, group in ipairs( groups ) do
 		local files = FindClassFiles( group.folder ) or group.fallback
+
+		-- Dependency-first order: tables derive at register() time from the
+		-- classes already stored, so bases of our own files must register
+		-- first (alphabetical discovery would register contention_ar2
+		-- before the contention_base.lua it derives from).
+		table.sort( files, function( a, b )
+			local aBase = a == "contention_base.lua"
+			local bBase = b == "contention_base.lua"
+			if aBase ~= bBase then return aBase end
+			return a < b
+		end )
 
 		-- include() path styles, tried in order until one resolves.
 		local prefixes = {
