@@ -1129,7 +1129,7 @@ local function apcBoneWatch( body )
 			local last = body.conBoneYaw[ bone.i ]
 			body.conBoneYaw[ bone.i ] = rel
 			if last ~= nil and math.abs( math.NormalizeAngle( rel - last ) ) > 5 then
-				rows[ #rows + 1 ] = string.format( "%s %g(%+.1f)", bone.name, rel, rel - last )
+				rows[ #rows + 1 ] = string.format( "%s %g(%+.1f)", bone.name, rel, math.NormalizeAngle( rel - last ) )
 			end
 		end
 	end
@@ -1194,6 +1194,68 @@ hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
 				print( "[Contention] APC rig: body visible but its con_vehicle NW is not set on this client yet - sweep idle-gated." )
 			end
 		end
+	end
+end )
+
+-- TEMP aim lasers (remove with the whole APC TEMP kit; contention_apc_lasers
+-- toggles): settles the "which axis is actually wrong" debate IN THE TESTER'S
+-- EYES instead of through console rows, now that every measured link is
+-- consistent and the only open dispute is the visual read of the barrel.
+-- Drawn for the DRIVER only:
+--   green - the weapons' actual FIRE AXIS: from the muzzle hull-spot the
+--           server fires from (LocalToWorld MUZZLE, the probed constant
+--           while aiming) along the replicated world aim - it is the line
+--           every LMB bullet and RMB rocket leaves along this frame.
+--   pink  - the GUN-RIG bone's own forward (APC.Gun_Base's matrix), the same
+--           measure the bone watch reports; per the bone law (bone = pose -
+--           180) it points ANTI-parallel to the visual barrel - at hull
+--           pose 0 (front) the pink line must point straight BACK.
+-- Expect the BARREL graphic to sit between the two lines' agreement: green
+-- along the crosshair, pink exactly backwards. Anything else the tester sees
+-- on the barrel itself while both lines agree IS the remaining delta.
+local apcLaserOn = CreateClientConVar( "contention_apc_lasers", "1", true, false,
+	"DRAW the APC turret aim lasers (TEMP): fire axis green, gun-rig bone forward pink" )
+
+hook.Add( "PostDrawOpaqueRenderables", "contention_apc_gunlasers", function()
+	if not apcLaserOn:GetBool() then return end
+	local ply = LocalPlayer()
+	if not IsValid( ply ) then return end
+	local seat = ply:GetVehicle()
+	if not IsValid( seat ) or seat:GetClass() ~= "prop_vehicle_apc" then return end
+	local ok, err = pcall( function()
+		for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
+			if IsValid( body ) and IsValid( body:GetNWEntity( "con_vehicle" ) ) then
+				-- green: the fire axis this frame (replicated world aim)
+				local aimNw = body:GetNWAngle( "con_gunaim" )
+				local fireDir = Angle( aimNw.p, aimNw.y, 0 ):Forward()
+				local src = body:LocalToWorld( MUZZLE )
+				render.DrawLine( src, src + fireDir * 220, Color( 60, 255, 60 ), true )
+				-- pink: APC.Gun_Base's bone forward (cached index lookup)
+				local bIdx = body.conGunBoneIdx
+				if bIdx == nil then
+					local count = body:GetBoneCount() or 0
+					for i = 0, count - 1 do
+						local bname = body:GetBoneName( i )
+						if bname and bname:find( "Gun_Base" ) then
+							bIdx = i
+							break
+						end
+					end
+					body.conGunBoneIdx = bIdx
+				end
+				if bIdx then
+					local m = body:GetBoneMatrix( bIdx )
+					if m then
+						local bonePos = m:GetTranslation()
+						render.DrawLine( bonePos, bonePos + m:GetForward() * 220, Color( 255, 60, 255 ), true )
+					end
+				end
+			end
+		end
+	end )
+	if not ok and not ply.conLaserErrShown then
+		ply.conLaserErrShown = true
+		print( "[Contention] APC laser overlay error: " .. tostring( err ) )
 	end
 end )
 
