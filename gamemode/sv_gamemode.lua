@@ -582,6 +582,13 @@ timer.Create( "contention_ghost_overlap", 0.33, 0, function()
 end )
 
 -- Loadout -------------------------------------------------------------------
+-- Reserves for the stock HL2 sidearm entries (engine SWEPs carry no
+-- ContentionReserve); keyed by weapon class.
+local HL2_RESERVES = {
+	["weapon_pistol"] = 72,
+	["weapon_frag"] = 3,
+}
+
 function CON.GiveLoadout( ply )
 	local classId = ply.conClass or "assault"
 	local teamId = ply:Team()
@@ -592,10 +599,15 @@ function CON.GiveLoadout( ply )
 	for _, wepClass in ipairs( CON.GetLoadout( classId, teamId ) ) do
 		local wep = ply:Give( wepClass )
 		if IsValid( wep ) then
-			local reserve = wep.ContentionReserve
+			local reserve = wep.ContentionReserve or HL2_RESERVES[ wepClass ]
 			local at = wep:GetPrimaryAmmoType()
 			if reserve and at and at >= 0 then
 				ply:GiveAmmo( reserve, at, true )
+			end
+			-- deterministic first mag for the engine sidearms: fill to clip
+			-- size right away (frags carry no clip and skip this)
+			if HL2_RESERVES[ wepClass ] and wep:GetMaxClip1() > 0 then
+				wep:SetClip1( wep:GetMaxClip1() )
 			end
 			if not primary then primary = wepClass end
 		end
@@ -656,6 +668,8 @@ local REFILL = {
 	["RPG_Round"] = 4,
 	["Buckshot"] = 32,
 	["357"] = 18,
+	["Pistol"] = 72,
+	["Grenade"] = 3,
 }
 
 function CON.RefillPlayerAmmo( ply )

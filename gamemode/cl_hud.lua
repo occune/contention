@@ -375,14 +375,23 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		end
 	else
 		local wep = lp:GetActiveWeapon()
-		if IsValid( wep ) and wep.ContentionGun and wep.Primary then
-			local clip = wep:Clip1()
-			local reserve = lp:GetAmmoCount( wep:GetPrimaryAmmoType() )
-			draw.SimpleText( ( clip >= 0 and clip or "— Empty —" ) .. " / " .. reserve, "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
+		if IsValid( wep ) then
+			local at = wep:GetPrimaryAmmoType()
+			if at and at >= 0 then
+				local clip = wep:Clip1()
+				local reserve = lp:GetAmmoCount( at )
+				if clip >= 0 then
+					draw.SimpleText( clip .. " / " .. reserve, "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
 
-			-- reload help
-			if clip >= 0 and clip <= math.ceil( wep.Primary.ClipSize * 0.25 ) and reserve > 0 then
-				draw.SimpleText( "LOW AMMO — press R", "DermaDefaultBold", w / 2, h - 140, Color( 255, 180, 60 ), TEXT_ALIGN_CENTER )
+					-- reload help (mag-fed weapons only)
+					local clipMax = wep.Primary and wep.Primary.ClipSize or 12
+					if clip <= math.ceil( clipMax * 0.25 ) and reserve > 0 then
+						draw.SimpleText( "LOW AMMO — press R", "DermaDefaultBold", w / 2, h - 140, Color( 255, 180, 60 ), TEXT_ALIGN_CENTER )
+					end
+				else
+					-- no magazine (engine frags): the reserve IS the count
+					draw.SimpleText( tostring( reserve ), "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
+				end
 			end
 		end
 
