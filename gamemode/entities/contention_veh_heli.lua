@@ -10,9 +10,14 @@ AddCSLuaFile()
 --   * movement authored in ENTITY:Think (straight SetVelocity/SetAngles
 --     kinematics on the physics object - the live-proven pattern these two
 --     shipped with; build 18's motion-controller detour did not command the
---     hull, live report "can't drive / can't fly"), weapons and think
---     services in ENTITY:Think, third-person orbit camera for ALL occupants
---     (client)
+--     hull, live report "can't drive / can't fly"); hull yaw follows the
+--     pilot's mouse DELTAS - an absolute-aim chase never converges once the
+--     rider's eye angles ride the parented seat (live report: entering the
+--     pilot seat spun the heli)
+--   * weapons and think services in ENTITY:Think, third-person orbit camera
+--     for ALL occupants (client); seated player models are NOT drawn (live
+--     report: "you dont have to render the playmodels when inside of a
+--     vehicle")
 --   * seat switching with number keys 1-2 via GM:PlayerButtonDown
 --   * exiting players are repositioned outside the hull (PlayerLeaveVehicle)
 --
@@ -70,7 +75,7 @@ local FLIGHT = {
 	strafe = 340,		-- u/s sideways (IN_MOVELEFT/MOVERIGHT strafe)
 	climb = 330,		-- u/s vertical (IN_JUMP / IN_DUCK)
 	descendCap = -80,	-- empty hull settle speed (u/s), gentle touchdown
-	yawRate = 150,		-- deg/s yaw slew toward the pilot's look
+	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
 	velGain = 2.8,		-- velocity convergence per second
 	antiGravity = 640,	-- hover acceleration (roughly matches source gravity)
 	visPitchMax = 6,	-- cosmetic banking caps
@@ -153,19 +158,6 @@ function ENT:Initialize()
 	self.cannonSwap = false
 
 	-- Seats land next tick (spawn physics must settle once first).
-	--
-	-- render triage: one delayed log of what actually exists at rest - to be
-	-- removed together with the client Draw() probe once the invisible-hull
-	-- live report closes
-	timer.Simple( 1, function()
-		if not IsValid( self ) then return end
-		local mn, mx = self:GetModelRenderBounds()
-		local p = self:GetPos()
-		print( string.format(
-			"[Contention] %s up: model=%s bounds(%.0f %.0f %.0f)..(%.0f %.0f %.0f) pos(%.0f %.0f %.0f)",
-			self:GetClass(), tostring( self:GetModel() ),
-			mn.x, mn.y, mn.z, mx.x, mx.y, mx.z, p.x, p.y, p.z ) )
-	end )
 	timer.Simple( 0.1, function()
 		if not IsValid( self ) then return end
 		self:CreateSeats()
@@ -187,7 +179,10 @@ function ENT:CreateSeat( offsetPos, offsetAng, index, role )
 	if not IsValid( pod ) then return nil end
 
 	pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
-	pod:SetKeyValue( "limitview", "0" ) -- free look: eye angles are mouse-owned
+	-- NO limitview keyvalue: the pre-rewrite pods shipped without one and
+	-- never reported a spin; the rider's eye angles must not be welded to the
+	-- hull's rotation (an absolute-aim chase against hull-riding eyes can
+	-- never converge - see the yaw follow in ENT:Think).
 	pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
 	pod:SetPos( self:LocalToWorld( offsetPos ) )
 	pod:SetAngles( self:LocalToWorldAngles( offsetAng ) )
@@ -282,6 +277,7 @@ function ENT:Think()
 			-- empty hull: brake, ease down, then rest once the floor is close
 			-- (fresh Vector: never write components onto the shared
 			-- vector_origin global)
+			self.lastEyeRel = nil
 			targetVel = Vector( 0, 0, 0 )
 			local pos = self:GetPos()
 			local floor = util.TraceLine( {
@@ -294,9 +290,27 @@ function ENT:Think()
 				targetVel.z = FLIGHT.descendCap
 			end
 		else
-			-- yaw slews toward the pilot's look; WASD drives, jump/duck climbs
-			local yawAim = pilot:GetAimVector():Angle().yaw
-			self.aimYaw = math.ApproachAngle( self.aimYaw, yawAim, dt * FLIGHT.yawRate )
+			-- WASD drives, jump/duck climbs; hull yaw follows the pilot's
+			-- mouse ROTATION, not his absolute look yaw. While a rider is
+			-- seated his eye angles are anchored to the parented seat and
+			-- ride the hull's own rotation, so an absolute chase feeds the
+			-- hull's movement back into its target and spins it forever
+			-- (live report: "when i enter the pilot seat it spins around").
+			-- The relative-delta follow is loop-proof: mouse still = delta
+			-- collapses to the hull's own last step, which the dead band
+			-- swallows. A delta must clear the band before the hull reacts.
+			local eyeYaw = pilot:GetAimVector():Angle().yaw
+			local rel = math.NormalizeAngle( eyeYaw - self.aimYaw )
+			local lastRel = self.lastEyeRel
+			if lastRel then
+				local d = math.NormalizeAngle( rel - lastRel )
+				if d > 3 or d < -3 then
+					self.aimYaw = math.NormalizeAngle( self.aimYaw + math.Clamp( d, -FLIGHT.yawRate * dt, FLIGHT.yawRate * dt ) )
+				end
+				self.lastEyeRel = rel
+			else
+				self.lastEyeRel = rel
+			end
 
 			local fwdIn = ( pilot:KeyDown( IN_FORWARD ) and 1 or 0 ) + ( pilot:KeyDown( IN_BACK ) and -0.52 or 0 )
 			local strafeIn = ( pilot:KeyDown( IN_MOVERIGHT ) and 0.55 or 0 ) + ( pilot:KeyDown( IN_MOVELEFT ) and -0.55 or 0 )
@@ -319,7 +333,7 @@ function ENT:Think()
 		end
 		phys:SetVelocity( velNew )
 
-		-- pitch and roll stay authored (cannot flip); yaw slews to the pilot aim
+		-- pitch and roll stay authored (cannot flip); yaw is mouse-delta driven
 		self.visPitch = math.Approach( self.visPitch, 0, dt * 18 )
 		self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
 		phys:SetAngles( Angle( self.visPitch, self.aimYaw, self.visRoll ) )
@@ -458,21 +472,10 @@ end -- SERVER
 
 if CLIENT then
 
--- Render triage (temporary): one-shot proof that the hull's client draw
--- callback actually fires; remove together with the server's spawn-sanity
--- print once the invisible-hull live report closes.
-function ENT:Draw()
-	if not self.toldClientDraw then
-		self.toldClientDraw = true
-		print( "[Contention] contention_veh_heli client Draw() fired" )
-	end
-	self:DrawModel()
-end
-
 -- Third-person orbit for EVERY occupant (pilot and gunner): the camera sits
 -- behind the player's mouse-aim angles, anchored to the hull center, with an
--- anti-clip trace. Since pods read limitview 0, mouse look rotates the seat
--- EyeAngles and this view follows.
+-- anti-clip trace; mouse look spins the seat's eye angles and this view
+-- follows.
 local camSmooth = {}
 
 hook.Add( "CalcView", "contention_heli_3rdperson", function( ply, pos, ang, fov )
@@ -499,15 +502,6 @@ hook.Add( "CalcView", "contention_heli_3rdperson", function( ply, pos, ang, fov 
 	end
 
 	return { origin = desired, angles = sm, fov = fov }
-end )
-
--- the player model draws while we orbit around the hull
-hook.Add( "ShouldDrawLocalPlayer", "contention_heli_draw", function( ply )
-	local seat = ply:GetVehicle()
-	if not IsValid( seat ) then return end
-	local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
-	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
-	return true
 end )
 
 -- camera cache cleanup when a hull is removed
