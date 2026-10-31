@@ -17,7 +17,7 @@ AddCSLuaFile()
 --     on the body (parented child, identity transform); the body channels
 --     its system identity back through con_vehicle / CombineVehicleParent.
 --   * Seat 1 IS the engine body; pods 2-5 are prop_vehicle_prisoner_pods
---     (Pods[1] stays empty). E enters, number keys swap pods, E/F leave;
+--     (Pods[1] stays empty). E enters, number keys swap pods, E leaves;
 --     everything keys through the parent NWs so both seat kinds share one
 --     mount/exit path.
 --   * Weapons aim at the CLIENT crosshair: the orbit camera (CLIENT, below)
@@ -536,18 +536,11 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 	if not IsValid( body ) or body:GetClass() ~= "contention_veh_apc" then return end
 
 	if button == KEY_E then
-		-- pods exit natively; the engine driver seat's E goes through the
-		-- engine's own handling, which can wedge instead of exiting (live
-		-- report "confirmed, i can't leave only the drivers seat" - closed
-		-- in build 30: E and F both leave cleanly now) - the exit lock set
-		-- on leave turns a wedged press into a no-reseat path
-		ply:ExitVehicle()
-		return
-	end
-	if button == KEY_F then
-		-- deterministic leave for the whole rig: F is a key the engine
-		-- vehicle handling never looks at, so it cannot be wedged. The
-		-- flashlight's own F binding may toggle beside it - harmless.
+		-- pods exit natively; the engine driver seat's E is a direct
+		-- ExitVehicle here, so it deterministically leaves even when the
+		-- engine's own handling wedges (live report "confirmed, i can't
+		-- leave only the drivers seat", closed in build 30) - the exit
+		-- lock set on leave turns a wedged press into a no-reseat path
 		ply:ExitVehicle()
 		return
 	end
@@ -615,17 +608,6 @@ hook.Add( "PlayerLeaveVehicle", "contention_apc_exit", function( ply, vehicle )
 		if not IsValid( ply ) or ply:InVehicle() then return end
 		ply:SetPos( pos )
 	end )
-end )
-
--- Mount note: E exit on the engine driver seat can wedge engine-side (the
--- live reports), so F is the deterministic leave key for the whole rig -
--- teach it exactly when it matters, when a driver takes the engine seat.
-hook.Add( "PlayerEnteredVehicle", "contention_apc_exitnote", function( ply, vehicle )
-	if not IsValid( vehicle ) then return end
-	local stub = vehicle.contentionStub
-	if IsValid( stub ) and vehicle == stub.engine then
-		ply:ChatPrint( "Press F to leave the APC." )
-	end
 end )
 
 end -- SERVER
