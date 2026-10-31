@@ -602,6 +602,58 @@ function ENT:Think()
 	return true
 end
 
+-- Fire-origin slot (build 52): the birth spot fires along the CAMERA aim,
+-- not the hull's facing, so an aim backwards (or steeply down) draws the
+-- ray straight through the vehicle's own body (the hull AABB tops at
+-- z ~136.8 and the born-at-z-100 turret muzzle sits beneath it) and the
+-- bullet died at birth against the hull itself - the live report
+-- "it would get stuck if the camera is pointed backwards". Slab test in
+-- entity-local space: if the forward ray crosses the body's OBB anywhere
+-- ahead, re-birth the shot just past the far face; hull meshes live
+-- inside the OBB, and a ray that MISSES the OBB cannot graze the hull
+-- either, so a kept src is already hull-clean. The muzzle stays
+-- hull-fixed on purpose: engine attachment data is proven undependable
+-- on this rig (the live "shots from 0, 0, 0" report), and a hull-edge
+-- birth along the beam is the trustworthy aim-tracking proxy.
+local GUN_MUZZLE_PAD = 6
+local function gunMuzzleOut( body, src, dir )
+	local mins, maxs = body:OBBMins(), body:OBBMaxs()
+	local l0 = body:WorldToLocal( src )
+	local d = body:WorldToLocal( src + dir ) - l0
+	if d:LengthSqr() <= 0 then return src end
+	d:Normalize()
+	local tIn, tOut = -math.huge, math.huge
+	if d.x == 0 then
+		if l0.x < mins.x or l0.x > maxs.x then return src end
+	else
+		local a, b = ( mins.x - l0.x ) / d.x, ( maxs.x - l0.x ) / d.x
+		if a > b then a, b = b, a end
+		if a > tIn then tIn = a end
+		if b < tOut then tOut = b end
+	end
+	if d.y == 0 then
+		if l0.y < mins.y or l0.y > maxs.y then return src end
+	else
+		local a, b = ( mins.y - l0.y ) / d.y, ( maxs.y - l0.y ) / d.y
+		if a > b then a, b = b, a end
+		if a > tIn then tIn = a end
+		if b < tOut then tOut = b end
+	end
+	if d.z == 0 then
+		if l0.z < mins.z or l0.z > maxs.z then return src end
+	else
+		local a, b = ( mins.z - l0.z ) / d.z, ( maxs.z - l0.z ) / d.z
+		if a > b then a, b = b, a end
+		if a > tIn then tIn = a end
+		if b < tOut then tOut = b end
+	end
+	-- tIn > tOut (miss) or tOut < 0 (the box lies entirely behind the
+	-- birth): keep src. Otherwise the beam crosses the hull anywhere
+	-- ahead - slot the birth past the far face.
+	if tIn > tOut or tOut < 0 then return src end
+	return body:LocalToWorld( l0 + d * ( tOut + GUN_MUZZLE_PAD ) )
+end
+
 function ENT:FireTurret( shooter )
 	local body = IsValid( self.engine ) and self.engine or self
 	local dir = crosshairDir( shooter )
@@ -609,8 +661,10 @@ function ENT:FireTurret( shooter )
 
 	-- the verified local turret spot via LocalToWorld - attachments are
 	-- not dependable server-side on this rig (the "shots from 0, 0, 0"
-	-- live report)
-	local src = body:LocalToWorld( MUZZLE )
+	-- live report) - then slotted outside the hull along the beam (see
+	-- gunMuzzleOut above) so backwards/steep aims can never start inside
+	-- the hull's own collision and stick
+	local src = gunMuzzleOut( body, body:LocalToWorld( MUZZLE ), dir )
 
 	-- TEMP muzzle probe (~0.6 s cadence; removed when the origin-births
 	-- report closes): prints the src actually handed to FireBullets.
@@ -645,6 +699,7 @@ function ENT:FireTurret( shooter )
 		Inflictor = self,
 		Src = src,
 		Dir = dir,
+		IgnoreEntity = body,
 		Spread = Vector( 0.015, 0.015, 0 ),
 		Num = 1,
 		Damage = 12,
