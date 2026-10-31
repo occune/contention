@@ -126,32 +126,29 @@ local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 local MUZZLE = Vector( 0, 28, 100 )
 local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 
--- Turret traverse (build 45): the CLIENT renders from the CLEAN channel.
--- Build 44's two-channel idea died on the live report: the pose PARAM
--- netvars are CONTESTED by engine C++ (mid-drive the srv keepalive read
--- param 0 0 while our intent was 170 - it writes every tick after our
--- Lua write, ON TOP of the spawn/exit park "init -> 90"), so a smoother
--- chained to that value piped the writer's parks straight into the
--- render ("i face front and the barrel faces left", +90 = LEFT per the
--- rosetta). The renderer below instead chases the body's con_gunaim
--- NWAngle - co-writer immune - per RENDER frame, angle-space, written as
--- the last word before the bones: the exact pre-43 chase architecture
--- that testers confirmed tracking across builds 35-38, now fed the same
--- uplink and the rosetta-verified GUN_YAW_BASE 0 (per-state-split in
--- builds 50-51: driver branch carries the occupancy +90 compensation).
--- 50 per the mesh law above).
+-- Turret traverse: the CLIENT renders from the CLEAN channel. The pose
+-- PARAM netvars are CONTESTED by engine C++ (mid-drive the writers wrap
+-- the intent every tick, ON TOP of the spawn/exit park "init -> 90" -
+-- proven by the build 43-45 instrument chain), so a smoother chained to
+-- that value piped the writer's parks straight into the render. The
+-- renderer below instead chases the body's con_gunaim NWAngle -
+-- co-writer immune - per RENDER frame, angle-space, written as the last
+-- word before the bones: the exact pre-43 chase architecture that
+-- testers confirmed tracking across builds 35-38 and through the
+-- per-state rosetta of builds 50-51, now fed the same uplink
+-- (per-state bases: the driver branch carries the occupancy +90
+-- compensation).
 --
--- SERVER side (build 43-44, kept): the stub Think still streams the
--- intent into the pose params (with the >1 deg writer-heal) - the
--- netvar is no longer a render source, but heal + probes keep it honest
--- for diagnostics and external consumers, and the manual rosetta
--- commands run through it.
+-- SERVER side: retired. The Think streams nothing into the pose params
+-- any more - the client chase is the only render source, and the engine
+-- C++ writer is harmless wherever it parks (its values are overwritten
+-- every frame before the bones).
 --
--- Named enemy (still): the engine's own C++ (park +90 at spawn/exit,
--- per-tick zero writes mid-drive). The client "APC gun smoke" line
--- reports its stomps (one line/s max); the srv heartbeats document the
--- heal war from the other side. Rates: GUN_YAW_RATE 120 is the traverse
--- pace testers validated across the chase era.
+-- Named enemy, defanged: the engine's own C++ (park +90 at spawn/exit,
+-- per-tick writes mid-drive) still owns the params it touches, but the
+-- chase is the last word before the bones, so its parks live for one
+-- network tick at most. Rates: GUN_YAW_RATE 120 is the traverse pace
+-- testers validated across the chase era.
 --
 -- Named enemy (build 51, TRULY CLOSED): the skin skew is STATE-GATED,
 -- not a constant bake. The build-50 retune put the DRIVE half on screen
@@ -173,22 +170,20 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 --     the nose park at hull-right) = "barrel faces right at spawn/exit".
 -- The fix is the per-state base: the DRIVER branch sends pose = aim - 90
 -- (drawn barrel = the camera), the EMPTY branch keeps the identity map
--- with the nose rest at 0. Diagnostics print the raw pose values: an
--- occupied camera-front row reads des( -90 ) pose( -90 ) bone( +90 )
--- with the barrel ON the crosshair; an empty row reads des( 0 )
--- pose( 0 ) bone( 180 ) - purple BACK, barrel FRONT, green along both.
+-- with the nose rest at 0: an occupied camera-front sight draws the
+-- barrel ON the crosshair at pose -90; an empty hull fronts the barrel
+-- at pose 0.
 --
 -- Rosetta: EMPTY seat = identity (0 front, +90 left, -90 right, 180
 -- back - the build-42 map), OCCUPIED seat = +90-shifted skin, which the
--- -90 driver base compensates. Any contention_apcbase yoke reads will
--- be taken UNMOUNTED to test the identity map.
+-- -90 driver base compensates.
 --
 -- Second rig fact (build 36, still in force): the desired pose must be
 -- normalized INTO the rig's arc AFTER the base shift, and the pursuit
 -- travels the SHORTEST signed distance (approachPose in the client
--- sweep, srvApproachPose in the Think) - clamping the raw shift pinned a
--- whole 90-deg aim branch onto pose -180, and a wrap-blind pursuit then
--- ground visibly backward across the seam ("turns back").
+-- chase) - clamping the raw shift pinned a whole 90-deg aim branch onto
+-- pose -180, and a wrap-blind pursuit then ground visibly backward
+-- across the seam ("turns back").
 local GUN_YAW_RATE = 120
 local GUN_PITCH_RATE = 70
 -- The state-gated skin law (build 51): the engine draws the barrel skin
@@ -413,17 +408,6 @@ function ENT:GetOccupant( index )
 	return nil
 end
 
--- Angle-space pursuit, server mirror of the client sweep's approachPose
--- (the wrap fix of build 36, still in force): travel the SHORTEST signed
--- distance between two poses, step-capped. math.Approach has no wrap
--- awareness - a turret at +179 chasing -179 (the same physical spot
--- across the rig's seam) would grind 358 deg the long way.
-local function srvApproachPose( cur, des, maxStep )
-	local diff = math.NormalizeAngle( des - cur )
-	if math.abs( diff ) <= maxStep then return des end
-	return math.NormalizeAngle( cur + ( diff < 0 and -maxStep or maxStep ) )
-end
-
 -- Per-frame logic on the stub: the engine body drives itself (wheel physics,
 -- gear audio, dust - all engine-side now), so the stub only has to poll the
 -- driver seat for the weapons: top pulse turret (IN_ATTACK) and the dumb
@@ -446,142 +430,6 @@ function ENT:Think()
 		self.lastMirroredHp = hp
 		body:SetNWFloat( "con_vhp", hp )
 		body:SetNWFloat( "con_vhpmax", self:GetNWFloat( "con_vhpmax", 1500 ) )
-	end
-
-	-- TEMP srv gun-fact probe (~every 2 s per body; removed with the
-	-- idle-state report): pose params, driver's SERVER eye angles, and
-	-- the uplinked crosshair parked here. Prints on CHANGE plus a ~10 s
-	-- keepalive: whether the vanilla machinery STREAM-follows the gun
-	-- pose or only parks it once is the distinction every fix depends
-	-- on. pcall'd per the house rule.
-	if not self.conSrvGunProbe or CurTime() >= self.conSrvGunProbe then
-		self.conSrvGunProbe = CurTime() + 2
-		local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
-		local okP, spitch = pcall( body.GetPoseParameter, body, "vehicle_weapon_pitch" )
-		if okY and okP then
-			local moved = self.conLastSrvYaw == nil
-				or math.abs( syaw - self.conLastSrvYaw ) > 0.05
-				or math.abs( spitch - ( self.conLastSrvPitch or 0 ) ) > 0.05
-			if moved then
-				print( string.format( "[Contention] APC srv gun: pose yaw %s -> %g  pitch %s -> %g.",
-					self.conLastSrvYaw and string.format( "%g", self.conLastSrvYaw ) or "init",
-					syaw,
-					self.conLastSrvPitch and string.format( "%g", self.conLastSrvPitch ) or "init",
-					spitch ) )
-			end
-			self.conLastSrvYaw, self.conLastSrvPitch = syaw, spitch
-			self.conSrvGunTicks = ( self.conSrvGunTicks or 0 ) + 1
-			if self.conSrvGunTicks % 5 == 0 then
-				local hullYaw = body:GetAngles().y
-				local parts = {}
-				local pls = player.GetAll()
-				for i = 1, #pls do
-					local p = pls[ i ]
-					parts[ #parts + 1 ] = string.format( "%s: eye y( %.0f ) hull-rel( %.0f )",
-						p:Nick(), p:EyeAngles().y, math.NormalizeAngle( p:EyeAngles().y - hullYaw ) )
-				end
-				local drv = body:GetDriver()
-				local seat = ( IsValid( drv ) and drv:GetVehicle() ) or nil
-				print( string.format( "[Contention] APC srv gun keepalive: pose y p( %g %g )  hull y( %.0f )  aim y( %.0f )  | %s.",
-					syaw, spitch, hullYaw,
-					( IsValid( seat ) and seat.con_aim ) and seat.con_aim.y or 0,
-					( #parts > 0 and table.concat( parts, " | " ) ) or "no players" ) )
-			end
-		end
-	end
-
-	-- THE fix the whole investigation converged on (build 43): the
-	-- server realm owns the pose channel. Client pose writes die inside
-	-- one network tick under replication (live 38-41), while SERVER
-	-- sets stream to every client and stick: build 41's rosetta scan
-	-- walked the barrel through the full arc unmanned, and the build 42
-	-- decider runs held every angle exactly for its 6 s stamp. This
-	-- stub Think therefore streams the rig itself - chase the
-	-- hull-relative aim bearing at the traverse rate, relax to the
-	-- nose pose when the seat is empty; the client render-frame
-	-- smoother (build 44) re-applies the arrived values so they READ
-	-- smoothly instead of in 15 Hz steps. All names are proven on this
-	-- rig: the pose params (scan/decider readbacks), GetAngles (the
-	-- keepalive prints), con_aim (the receiver's own channel).
-	local srvRanges = body.conSrvRanges
-	if srvRanges == nil then
-		local okY, yMin, yMax = pcall( body.GetPoseParameterRange, body, "vehicle_weapon_yaw" )
-		local okP, pMin, pMax = pcall( body.GetPoseParameterRange, body, "vehicle_weapon_pitch" )
-		if okY and okP and yMin ~= yMax and pMin ~= pMax then
-			srvRanges = { yMin = yMin, yMax = yMax, pMin = pMin, pMax = pMax }
-			print( string.format( "[Contention] APC srv gun ranges: yaw( %g..%g ) pitch( %g..%g ).",
-				yMin, yMax, pMin, pMax ) )
-		else
-			srvRanges = false
-			-- GetPoseParameterRange has only been verified client-side
-			-- so far (the house rule: no unverified API ride-alongs).
-			-- A failure here disables the sweep and says so, once.
-			print( "[Contention] APC srv gun ranges: unavailable server-side - srv sweep disabled. PASTE THIS." )
-		end
-		body.conSrvRanges = srvRanges
-	end
-	if srvRanges then
-		local driver = body:GetDriver()
-		local seat = ( IsValid( driver ) and driver:GetVehicle() ) or nil
-		local aim = ( IsValid( seat ) and seat.con_aim ) or angle_zero
-		local alpha = math.NormalizeAngle( aim.y - body:GetAngles().y )
-		-- TEMP srv yoke hold: the rosetta commands stamp this server-local
-		-- timer so an explicit set can live its 6 s unchased.
-		local hold = body.conSrvHold and CurTime() < body.conSrvHold
-		local mode, desYaw, desPitch = "relax", GUN_YAW_BASE_EMPTY, 0
-		local yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
-		if hold then
-			mode = "hold"
-		elseif IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
-			mode = "drive"
-			yawRate, pitchRate = GUN_YAW_RATE, GUN_PITCH_RATE
-			-- Normalize AFTER the base shift (the build 36 branch bug,
-			-- same fix the client sweep carries), then clamp belt-and-
-			-- braces: this rig's arc is the full circle, the clamp
-			-- never binds on -180..180.
-			desYaw = math.Clamp( math.NormalizeAngle( alpha + GUN_YAW_BASE_DRIVER ), srvRanges.yMin, srvRanges.yMax )
-			desPitch = math.Clamp( GUN_PITCH_SIGN * aim.p, srvRanges.pMin, srvRanges.pMax )
-		end
-		local curYaw, curPitch = body.conSrvGunYaw or 0, body.conSrvGunPitch or 0
-		local nextYaw, nextPitch = curYaw, curPitch
-		local write = false
-		if not hold then
-			nextYaw = srvApproachPose( curYaw, desYaw, yawRate * dt )
-			nextPitch = srvApproachPose( curPitch, desPitch, pitchRate * dt )
-			-- per-tick stream; the tiny deadzone keeps a settled turret
-			-- from spamming unchanged pose values into replication and
-			-- into the change-log probe below.
-			write = math.abs( math.NormalizeAngle( nextYaw - curYaw ) ) > 0.05
-				or math.abs( nextPitch - curPitch ) > 0.05
-		end
-		-- TEMP writer-heal: the engine's C++ parks the rig +90-ish at
-		-- spawn/exit - the build-43 change-log caught it only at those
-		-- moments ("init -> 90"), the park reads +90 = physically LEFT
-		-- per the rosetta, and that is exactly the idle "faces left"
-		-- while the deadzone above suppressed our re-set. If the live
-		-- param drifted past 1 deg from the maintained intent, correct
-		-- it in the same tick - regardless of hold, because the rosetta
-		-- commands themselves keep the state on their yoke values.
-		local okY, liveYaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
-		local okP, livePitch = pcall( body.GetPoseParameter, body, "vehicle_weapon_pitch" )
-		if ( okY and math.abs( math.NormalizeAngle( liveYaw - nextYaw ) ) > 1 )
-			or ( okP and math.abs( livePitch - nextPitch ) > 1 ) then
-			write = true
-		end
-		if write then
-			body:SetPoseParameter( "vehicle_weapon_yaw", nextYaw )
-			body:SetPoseParameter( "vehicle_weapon_pitch", nextPitch )
-		end
-		body.conSrvGunYaw, body.conSrvGunPitch = nextYaw, nextPitch
-		if not body.conSrvGunHeart or CurTime() >= body.conSrvGunHeart then
-			body.conSrvGunHeart = CurTime() + 2
-			local okY, ryaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
-			local okP, rpitch = pcall( body.GetPoseParameter, body, "vehicle_weapon_pitch" )
-			print( string.format(
-				"[Contention] APC srv sweep: %s  aim y p( %.1f %.1f )  alpha %g  des y p( %.2f %.2f )  pose y p( %g %g ).",
-				mode, aim.y, aim.p, alpha, desYaw, desPitch,
-				okY and ryaw or -999, okP and rpitch or -999 ) )
-		end
 	end
 
 	local driver = body:GetDriver()
@@ -666,16 +514,6 @@ function ENT:FireTurret( shooter )
 	-- the hull's own collision and stick
 	local src = gunMuzzleOut( body, body:LocalToWorld( MUZZLE ), dir )
 
-	-- TEMP muzzle probe (~0.6 s cadence; removed when the origin-births
-	-- report closes): prints the src actually handed to FireBullets.
-	-- Non-zero rows + still origin-born visuals = the fault is upstream
-	-- (the tracer FX start), not this math; zero rows = satisfy both.
-	if not shooter.conMuzzleProbeLMB or CurTime() >= shooter.conMuzzleProbeLMB then
-		shooter.conMuzzleProbeLMB = CurTime() + 0.6
-		print( string.format( "[Contention] APC muzzle probe: LMB src world( %.0f %.0f %.0f ).",
-			src.x, src.y, src.z ) )
-	end
-
 	self.cannonSwap = not self.cannonSwap
 	-- raw file playback (no sound-script dependency on this install)
 	self:EmitSound( CANNON_WAVS[ self.cannonSwap and 2 or 1 ], 100, math.random( 94, 108 ) )
@@ -730,14 +568,6 @@ function ENT:LaunchRocket( shooter )
 	-- (attachments are not dependable server-side on this rig)
 	local src = body:LocalToWorld( ROCKET_MUZZLE )
 
-	-- TEMP muzzle probe, RMB analog (~0.6 s cadence; same closure as the
-	-- LMB probe above).
-	if not shooter.conMuzzleProbeRMB or CurTime() >= shooter.conMuzzleProbeRMB then
-		shooter.conMuzzleProbeRMB = CurTime() + 0.6
-		print( string.format( "[Contention] APC muzzle probe: RMB src world( %.0f %.0f %.0f ).",
-			src.x, src.y, src.z ) )
-	end
-
 	local dir = crosshairDir( shooter )
 	dir:Normalize()
 
@@ -756,113 +586,6 @@ function ENT:LaunchRocket( shooter )
 	rocket:EmitSound( ROCKET_IGNITE, 90, math.random( 98, 106 ) )
 	self:EmitSound( ROCKET_WAV, 100, math.random( 92, 100 ) )
 end
-
--- TEMP srv-channel rosetta kit (remove with the idle-state report):
--- the networked pose parameter is the ONE sticky channel here - the
--- vanilla turret machinery's own writes stream to every client (the
--- mysteriously parked +90), while client writes die inside a network
--- tick. So the rosetta (pose value -> barrel direction) must be taken
--- through server sets. These console commands run server-side from
--- the tester's console: they stamp the SWEEP's own hold (conSrvHold,
--- server-local Lua state) so the streamed chase above stands down while
--- an explicit set must live visibly - plus the con_svhold NWBool so the
--- client render-frame smoother leaves the yoked pose untouched.
--- contention_apcsrvscan: the full -180..180 arc in 45-deg steps, 2.2 s
--- per step, one printed marker per step for the notepad.
--- contention_apcsrv <yaw> <pitch>: single explicit set + readback.
--- contention_apcbase <yaw>: raw pose set held 6 s + a printed prompt to
--- name the barrel in HULL terms. On the build-51 law the yoke reads are
--- the EMPTY-state identity map (take them UNMOUNTED): 0 -> hull NOSE,
--- +90 -> hull LEFT, -90 -> hull RIGHT, +180/-180 -> BACK.
--- (Server concommand callbacks receive (ply, cmd, args): naming the
--- third slot wrong reads the command-name STRING instead of numbers -
--- the "every yoke ran as 0 0" trap.)
-local function rosettaStep( body, yawDegrees, index, total )
-	if not IsValid( body ) then return end
-	body:SetPoseParameter( "vehicle_weapon_yaw", yawDegrees )
-	body:SetPoseParameter( "vehicle_weapon_pitch", 0 )
-	-- the sweep's maintained state follows the explicit value, so the
-	-- resume-after-hold and the writer-heal both agree with the yoke
-	body.conSrvGunYaw, body.conSrvGunPitch = yawDegrees, 0
-	local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
-	print( string.format( "[Contention] APC srv scan step %d/%d: yaw %g (srv readback %s).",
-		index, total, yawDegrees, okY and string.format( "%g", syaw ) or "n/a" ) )
-end
-
-concommand.Add( "contention_apcsrvscan", function( _, _ )
-	local steps = { -180, -135, -90, -45, 0, 45, 90, 135, 180 }
-	local bodies = {}
-	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
-		if IsValid( body ) then
-			body.conSrvHold = CurTime() + 22
-			-- the client render-hook smoother also stands down, so the
-			-- stepped scan arcs are SEEN rather than smoothed away
-			body:SetNWBool( "con_svhold", true )
-			timer.Simple( 22, function()
-				if IsValid( body ) then body:SetNWBool( "con_svhold", false ) end
-			end )
-			bodies[ #bodies + 1 ] = body
-		end
-	end
-	for _, body in ipairs( bodies ) do
-		for i, v in ipairs( steps ) do
-			timer.Simple( ( i - 1 ) * 2.2, function()
-				rosettaStep( body, v, i, #steps )
-			end )
-		end
-	end
-end )
-
-concommand.Add( "contention_apcsrv", function( _, _, args )
-	local argtable = args or {}
-	local yaw, pitch = tonumber( argtable[ 1 ] ) or 0, tonumber( argtable[ 2 ] ) or 0
-	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
-		if IsValid( body ) then
-			body.conSrvHold = CurTime() + 6
-			body.conSrvGunYaw, body.conSrvGunPitch = yaw, pitch
-			body:SetNWBool( "con_svhold", true )
-			timer.Simple( 6, function()
-				if IsValid( body ) then body:SetNWBool( "con_svhold", false ) end
-			end )
-			body:SetPoseParameter( "vehicle_weapon_yaw", yaw )
-			body:SetPoseParameter( "vehicle_weapon_pitch", pitch )
-			local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
-			print( string.format( "[Contention] APC srv yoke y p ->( %g %g )  srv readback %g.",
-				yaw, pitch, okY and syaw or -999 ) )
-		end
-	end
-end )
-
--- TEMP rest-axis decider (same lifecycle as the other rosetta tools;
--- remove with the idle-state report): contention_apcbase <deg> snaps
--- the turret to ONE explicit angle through the sticky server channel
--- and holds it 6 s (the sweep's conSrvHold stands the streamed chase
--- down), then asks the tester to name the barrel's direction in HULL
--- terms from one fixed standing spot. Notes taken at 0 / +90 / -90 /
--- 180 anchor pose -> visual against the hull itself - the last datum
--- GUN_YAW_BASE needs before the server-side sweep ships.
-concommand.Add( "contention_apcbase", function( _, _, args )
-	local argtable = args or {}
-	local yaw = math.NormalizeAngle( tonumber( argtable[ 1 ] ) or 0 )
-	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
-		if IsValid( body ) then
-			body.conSrvHold = CurTime() + 6
-			body.conSrvGunYaw, body.conSrvGunPitch = yaw, 0
-			body:SetNWBool( "con_svhold", true )
-			timer.Simple( 6, function()
-				if IsValid( body ) then body:SetNWBool( "con_svhold", false ) end
-			end )
-			body:SetPoseParameter( "vehicle_weapon_yaw", yaw )
-			body:SetPoseParameter( "vehicle_weapon_pitch", 0 )
-			local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
-			print( string.format(
-				"[Contention] APC base decider: pose set to %g (srv readback %s), held 6 s." ..
-				" STAND IN ONE FIXED SPOT and name the barrel in HULL terms:" ..
-				" nose, 90deg right of nose, 90deg left of nose, or back.",
-				yaw, okY and string.format( "%g", syaw ) or "n/a" ) )
-		end
-	end
-end )
 
 -- Hull mounting for the engine body: the driver enters the ENGINE seat via
 -- EnterVehicle - the same call the shared router makes for the jeep body -
@@ -1050,9 +773,6 @@ local function apcGunRanges( body )
 	local okP, pMin, pMax = pcall( body.GetPoseParameterRange, body, "vehicle_weapon_pitch" )
 	if okY and okP and yMin ~= yMax and pMin ~= pMax then
 		body.conGunRanges = { yMin = yMin, yMax = yMax, pMin = pMin, pMax = pMax }
-		-- the reported range IS the barrel's mechanical traverse arc
-		print( string.format( "[Contention] APC gun rig ranges: yaw( %g..%g ) pitch( %g..%g ).",
-			yMin, yMax, pMin, pMax ) )
 	else
 		body.conGunRanges = false
 	end
@@ -1070,44 +790,21 @@ local function approachPose( cur, des, maxStep )
 	return math.NormalizeAngle( cur + ( diff < 0 and -maxStep or maxStep ) )
 end
 
--- The render-frame gun renderer (build 45; replaces build 44's smoother).
--- ROOT CAUSE FOUND this round: the pose PARAM netvars are CONTESTED -
--- engine C++ writes them too (per-tick zeroing seen in the srv keepalive
--- "pose y p( 0 0 )" while the intent was 170, on top of the spawn/exit
--- park "init -> 90"), so a smoother chained to the netvar piped the
--- writer's values straight into the render (the live "i face front and
--- the barrel faces left" = +90 rendering exactly per the rosetta). This
--- renderer renders from OUR channel instead - the body's con_gunaim
--- NWAngle - chased per RENDER frame in angle-space and written as the
--- LAST word before the bones: the pre-43 chase architecture (build 33's
--- lesson), now fed by the same uplink the server sweep uses. The pose
--- param war continues server-side and can no longer reach this render;
--- the smoke watch below stays to report the writer's stomps (with no
--- Lua writes touching the params client-side anymore, any inter-frame
--- param jump is the writer's, one line/s max).
+-- The render-frame gun renderer (build 45 architecture, kept after the
+-- build-51 closure): the pose PARAM netvars are CONTESTED by engine C++
+-- (per-tick writes on top of the spawn/exit park "init -> 90"), so a
+-- smoother chained to the netvar piped the writer's values straight into
+-- the render. This renderer renders from OUR channel instead - the
+-- body's con_gunaim NWAngle - chased per RENDER frame in angle-space
+-- and written as the LAST word before the bones: the pre-43 chase
+-- architecture (build 33's lesson), fed by the same uplink the testers
+-- validated across builds 35-38 and again through the per-state
+-- rosetta of builds 50-51. The chase state lives in Lua (conGunYaw/
+-- Pitch); the engine writer's parks can no longer reach the render, and
+-- its per-tick stomps are overwritten every frame before the bones.
 local function apcRenderGun( body, dt )
 	local rng = apcGunRanges( body )
 	if not rng then return end
-
-	-- TEMP smoke watch (remove with the idle-state report): reads the
-	-- contested param netvar and flags inter-frame movement far larger
-	-- than our per-tick server step (<= ~8 deg at GUN_YAW_RATE 120).
-	local rawY = body:GetPoseParameter( "vehicle_weapon_yaw" )
-	local rawP = body:GetPoseParameter( "vehicle_weapon_pitch" )
-	local nowY = rng.yMin + rawY * ( rng.yMax - rng.yMin )
-	if body.conSmokeLast ~= nil
-		and math.abs( math.NormalizeAngle( nowY - body.conSmokeLast ) ) > 45
-		and CurTime() >= ( body.conSmokeAt or 0 ) then
-		body.conSmokeAt = CurTime() + 1
-		print( string.format(
-			"[Contention] APC gun smoke: %.1f deg param jump between frames - the second writer stomped.",
-			math.NormalizeAngle( nowY - body.conSmokeLast ) ) )
-	end
-	body.conSmokeLast = nowY
-
-	-- TEMP stand-down: the server rosetta commands stamp con_svhold so
-	-- their explicit posed/stepped states render as-is, unchased.
-	if body:GetNWBool( "con_svhold", false ) then return end
 
 	local driver = body:GetDriver()
 	local aim = body:GetNWAngle( "con_gunaim" )
@@ -1127,13 +824,6 @@ local function apcRenderGun( body, dt )
 	-- (EMPTY-law identity: GUN_YAW_BASE_EMPTY = 0 = the drawn barrel
 	-- fronts), at half rate.
 
-	-- TEMP instrument stash (remove with the yaw-mirror report): the
-	-- bone-watch row prints the exact des this chase targeted and its
-	-- mode, so a tester's steady "camera at front" sample pins the
-	-- whole chain: alpha -> des -> pose -> bone, one row, no guess.
-	body.conRenderMode = ( IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) ) and "drive" or "relax"
-	body.conDesYaw, body.conDesPitch = desYaw, desPitch
-
 	-- angle-space chase in our own Lua state, written last before draw;
 	-- the first-ever frame adopts the target directly (no sweep-in).
 	body.conGunYaw = approachPose( body.conGunYaw or desYaw, desYaw, yawRate * dt )
@@ -1143,242 +833,15 @@ local function apcRenderGun( body, dt )
 	if body.InvalidateBoneCache then body:InvalidateBoneCache() end
 end
 
--- TEMP bone-watch resolver (remove with the yaw-mirror report): the
--- visible rig mirrors the written pose ONLY while client writes are
--- live ("camera front -> barrel left, camera back -> barrel right" =
--- visible ~ C - written pose, C ~ 90) while the UNmanned rosetta and
--- the idle/exit reports prove pose 0 = hull front. Both can only be
--- true if something conjugates the yaw BETWEEN the pose value and the
--- drawn bone - so the pose params are upstream of it, and the only
--- instrument that sees the drawn rig itself is GetBoneMatrix: the
--- matrices the client actually renders, not the params we set. Bones
--- are enumerated once per body; then once per second this prints ONLY
--- bones whose hull-relative yaw moved > 5 deg between samples
--- (hull-relative so the hull's own turning cancels out; wheel-spin
--- names are skipped and the line is capped). Every row carries the
--- pose value the engine just fed the anim (client 0-1 GET remapped),
--- so pose value <-> bone yaw names the conjugation constant in one
--- paste. The runs land AFTER the chase's same-frame pose write in the
--- hook below, and pcall into the same one-line-error-latch pattern.
-local function apcBoneWatch( body )
-	local list = body.conBoneList
-	if list == nil then
-		local count = body:GetBoneCount() or 0
-		list = {}
-		for i = 0, count - 1 do
-			local name = body:GetBoneName( i )
-			if name and name ~= "invalidbone" and not name:lower():find( "wheel" ) then
-				list[ #list + 1 ] = { i = i, name = name }
-			end
-		end
-		if #list == 0 then return end -- model not loaded yet; retry each second
-		body.conBoneList = list
-		body.conBoneYaw = {}
-	end
-	if CurTime() < ( body.conWatchNext or 0 ) then return end
-	body.conWatchNext = CurTime() + 1
-	local grng = apcGunRanges( body )
-	local poseDeg = grng
-		and grng.yMin + body:GetPoseParameter( "vehicle_weapon_yaw" ) * ( grng.yMax - grng.yMin )
-		or nil
-	local hullYaw = body:GetAngles().y
-	-- TEMP instrument columns (same lifecycle): aim/alpha/des/mode of
-	-- THIS frame, so a steady "camera at front" sample reads the whole
-	-- chain (alpha -> des -> pose -> bone) in ONE row and the tester's
-	-- visual claim can be matched to a row instead of interpolated.
-	local aimNw = body:GetNWAngle( "con_gunaim" )
-	local alpha = math.NormalizeAngle( aimNw.y - hullYaw )
-	local mode = body:GetNWBool( "con_svhold", false )
-		and "held" or ( body.conRenderMode or "?" )
-	local desS = body.conDesYaw ~= nil and string.format( "%g", body.conDesYaw ) or "n/a"
-	local rows = {}
-	for _, bone in ipairs( list ) do
-		local m = body:GetBoneMatrix( bone.i )
-		if m then
-			local fwd = m:GetForward()
-			local rel = math.NormalizeAngle( math.deg( math.atan2( fwd.y, fwd.x ) ) - hullYaw )
-			local last = body.conBoneYaw[ bone.i ]
-			body.conBoneYaw[ bone.i ] = rel
-			if last ~= nil and math.abs( math.NormalizeAngle( rel - last ) ) > 5 then
-				rows[ #rows + 1 ] = string.format( "%s %g(%+.1f)", bone.name, rel, math.NormalizeAngle( rel - last ) )
-			end
-		end
-	end
-	if #rows > 0 then
-		local shown = rows
-		if #shown > 8 then
-			shown = {}
-			for k = 1, 8 do shown[ k ] = rows[ k ] end
-			shown[ #shown + 1 ] = string.format( "...plus %d more", #rows - 8 )
-		end
-		print( string.format( "[Contention] APC bone watch: mode( %s ) hull( %.1f ) aim( %.1f ) alp( %s ) des( %s ) pose( %s ): ",
-			mode, hullYaw, aimNw.y, string.format( "%g", alpha ), desS,
-			poseDeg and string.format( "%g", poseDeg ) or "n/a" ) .. table.concat( shown, "; " ) )
-	end
-end
-
--- (The pre-43 CLIENT-realm yoke/scan commands are retired here: their
--- channel - client pose writes dead at the next netvar arrival - is
--- proven theater, and the server-realm equivalents contention_apcsrv /
--- contention_apcsrvscan / contention_apcbase below now own the sticky
--- channel with the smoother's con_svhold stand-down.)
-
 hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
 	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
-		if IsValid( body ) then
-			if IsValid( body:GetNWEntity( "con_vehicle" ) ) then
-				-- TEMP spawn-state readback (once per body; remove with
-				-- the idle-state report's closure): the pose params as the
-				-- ENGINE left them, read on this client BEFORE our first
-				-- write (raw 0-1 remapped into range units per the wiki's
-				-- client GET semantics). Decides whether the reported
-				-- "spawned with the barrel turned right" state lives in
-				-- the engine's own pose values or appears later.
-				if not body.conSpawnProbeShown then
-					body.conSpawnProbeShown = true
-					local grng = apcGunRanges( body )
-					if grng then
-						local rawY = body:GetPoseParameter( "vehicle_weapon_yaw" )
-						local rawP = body:GetPoseParameter( "vehicle_weapon_pitch" )
-						print( string.format(
-							"[Contention] APC rig spawn readback: raw 0-1 yaw( %.3f => %g deg ) pitch( %.3f => %g deg ).",
-							rawY, grng.yMin + rawY * ( grng.yMax - grng.yMin ),
-							rawP, grng.pMin + rawP * ( grng.pMax - grng.pMin ) ) )
-					end
-				end
-				local ok, err = pcall( apcRenderGun, body, FrameTime() )
-				if not ok and not body.conGunErrShown then
-					body.conGunErrShown = true
-					print( "[Contention] APC gun rig client error: " .. tostring( err ) )
-				end
-				-- TEMP bone-watch resolver (same lifecycle): runs AFTER
-				-- the chase's same-frame pose write above, so the bones
-				-- sampled here are the matrices the values we just sent
-				-- actually produced.
-				local okB, errB = pcall( apcBoneWatch, body )
-				if not okB and not body.conWatchErrShown then
-					body.conWatchErrShown = true
-					print( "[Contention] APC bone watch client error: " .. tostring( errB ) )
-				end
-			elseif not body.conGateProbeShown then
-				body.conGateProbeShown = true
-				print( "[Contention] APC rig: body visible but its con_vehicle NW is not set on this client yet - sweep idle-gated." )
+		if IsValid( body ) and IsValid( body:GetNWEntity( "con_vehicle" ) ) then
+			local ok, err = pcall( apcRenderGun, body, FrameTime() )
+			if not ok and not body.conGunErrShown then
+				body.conGunErrShown = true
+				print( "[Contention] APC gun rig client error: " .. tostring( err ) )
 			end
 		end
-	end
-end )
-
--- TEMP aim lasers (remove with the whole APC TEMP kit; contention_apc_lasers
--- toggles): settles the "which axis is actually wrong" debate IN THE TESTER'S
--- EYES instead of through console rows, now that every measured link is
--- consistent and the only open dispute is the visual read of the barrel.
--- Drawn for the DRIVER only:
---   green - the weapons' actual FIRE AXIS: from the muzzle hull-spot the
---           server fires from (LocalToWorld MUZZLE, the probed constant
---           while aiming) along the replicated world aim - it is the line
---           every LMB bullet and RMB rocket leaves along this frame.
---   pink  - the GUN-RIG bone's own forward (APC.Gun_Base's matrix), the same
---           measure the bone watch reports. Per the mesh law the pink line
---           is pose - 180: with the EMPTY-state identity skin it sits
---           ANTI-parallel to the barrel (back at the nose rest), and in the
---           OCCUPIED state (skin +90, family mean drawn at pose - 90) it
---           sits +90 CCW of the barrel - at a mounted camera-front sight
---           pink must point HULL-LEFT while the barrel fronts.
--- Expect the BARREL graphic to sit between the two lines' agreement: green
--- along the crosshair, pink exactly backwards. Anything else the tester sees
--- on the barrel itself while both lines agree IS the remaining delta.
-local apcLaserOn = CreateClientConVar( "contention_apc_lasers", "1", true, false,
-	"DRAW the APC turret aim lasers (TEMP): fire axis green, gun-rig bone forward pink" )
-local apcGhostOn = CreateClientConVar( "contention_apc_ghost", "1", true, false,
-	"SHOW the clean client-side APC ghost pose rig (TEMP)" )
-
-hook.Add( "PostDrawOpaqueRenderables", "contention_apc_gunlasers", function()
-	if not apcLaserOn:GetBool() then return end
-	local ply = LocalPlayer()
-	if not IsValid( ply ) then return end
-	local seat = ply:GetVehicle()
-	if not IsValid( seat ) or seat:GetClass() ~= "prop_vehicle_apc" then return end
-	local ok, err = pcall( function()
-		for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
-			if IsValid( body ) and IsValid( body:GetNWEntity( "con_vehicle" ) ) then
-				-- green: the fire axis this frame (replicated world aim)
-				local aimNw = body:GetNWAngle( "con_gunaim" )
-				local fireDir = Angle( aimNw.p, aimNw.y, 0 ):Forward()
-				local src = body:LocalToWorld( MUZZLE )
-				render.DrawLine( src, src + fireDir * 220, Color( 60, 255, 60 ), true )
-				-- pink: APC.Gun_Base's bone forward (cached index lookup)
-				local bIdx = body.conGunBoneIdx
-				if bIdx == nil then
-					local count = body:GetBoneCount() or 0
-					for i = 0, count - 1 do
-						local bname = body:GetBoneName( i )
-						if bname and bname:find( "Gun_Base" ) then
-							bIdx = i
-							break
-						end
-					end
-					body.conGunBoneIdx = bIdx
-				end
-				if bIdx then
-					local m = body:GetBoneMatrix( bIdx )
-					if m then
-						local bonePos = m:GetTranslation()
-						render.DrawLine( bonePos, bonePos + m:GetForward() * 220, Color( 255, 60, 255 ), true )
-					end
-				end
-
-				-- TEMP ghost rig (contention_apc_ghost; remove with the
-				-- whole APC TEMP kit): the settled drive rows broke the
-				-- bone law by 33-73 deg in the live paste while other
-				-- settled rows fit to 0.03 deg - something between the
-				-- pose value and the drawn bones is STATEFUL, not a
-				-- constant. This is a CLIENT-only second combine APC
-				-- floating 150 units above the real hull, driven ONLY by
-				-- our chase's own pose intent (conDesYaw/Pitch): no
-				-- engine vehicle controller, no server stream, no writer
-				-- war. The tester reads one glance - the ghost's barrel
-				-- shows the pose->skin law on OUR intent while the real
-				-- vehicle shows whatever its drive-context path actually
-				-- produces. Ghost follows the aim, real does not = the
-				-- vehicle path is the wrong layer; constant offset
-				-- between them = a baked mesh skew, readable on screen.
-				if apcGhostOn:GetBool() and body.conDesYaw ~= nil then
-					local ghost = body.conAPCGhost
-					if not IsValid( ghost ) and body.conAPCGhost ~= nil then
-						body.conAPCGhost = nil
-					end
-					if not IsValid( ghost ) then
-						ghost = ClientsideModel( "models/combine_apc.mdl", RENDERGROUP_TRANSLUCENT )
-						if IsValid( ghost ) then
-							ghost:SetRenderMode( kRenderTransAlpha or 2 )
-							ghost:SetColor( Color( 255, 255, 255, 100 ) )
-							body.conAPCGhost = ghost
-						end
-					end
-					if IsValid( ghost ) then
-						local grng = apcGunRanges( body )
-						ghost:SetPos( body:GetPos() + Vector( 0, 0, 150 ) )
-						ghost:SetAngles( body:GetAngles() )
-						local gy = body.conDesYaw or 0
-						local gp = body.conDesPitch or 0
-						if grng then
-							gy = math.Clamp( gy, grng.yMin, grng.yMax )
-							gp = math.Clamp( gp, grng.pMin, grng.pMax )
-						end
-						ghost:SetPoseParameter( "vehicle_weapon_yaw", gy )
-						ghost:SetPoseParameter( "vehicle_weapon_pitch", gp )
-						if ghost.InvalidateBoneCache then ghost:InvalidateBoneCache() end
-					end
-				elseif body.conAPCGhost ~= nil then
-					if IsValid( body.conAPCGhost ) then body.conAPCGhost:Remove() end
-					body.conAPCGhost = nil
-				end
-			end
-		end
-	end )
-	if not ok and not ply.conLaserErrShown then
-		ply.conLaserErrShown = true
-		print( "[Contention] APC laser overlay error: " .. tostring( err ) )
 	end
 end )
 
