@@ -137,7 +137,8 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- NWAngle - co-writer immune - per RENDER frame, angle-space, written as
 -- the last word before the bones: the exact pre-43 chase architecture
 -- that testers confirmed tracking across builds 35-38, now fed the same
--- uplink and the rosetta-verified GUN_YAW_BASE 0 (retuned -90 in build
+-- uplink and the rosetta-verified GUN_YAW_BASE 0 (per-state-split in
+-- builds 50-51: driver branch carries the occupancy +90 compensation).
 -- 50 per the mesh law above).
 --
 -- SERVER side (build 43-44, kept): the stub Think still streams the
@@ -152,27 +153,35 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- heal war from the other side. Rates: GUN_YAW_RATE 120 is the traverse
 -- pace testers validated across the chase era.
 --
--- Named enemy (build 50, CLOSED): the yaw mirror was never a mirror.
--- The mesh-skew triple converged in one round: settled drive rows fit the
--- bone law bone = pose - 180 within 0.6 deg (one row to 0.01), the tester's
--- laser read put Gun_Base's forward straight BACK at pose ~0 while BOTH
--- barrels - the real one AND the client-only ghost, whose params no writer
--- can touch - sat HULL-LEFT. So the gun rig's skin is BAKED +90 deg off the
--- pose value: barrel = pose + 90 in hull frame. Every layer reported since
--- was consistent under that law: the des = alpha chase drew the barrel at
--- alpha + 90, which IS "camera front -> left, camera back -> right", and
--- the "idle/yoke fronts" reads rode the older stack's narrative rather
--- than the mesh. The fix is the one-shot retune the promised data finally
--- landed: GUN_YAW_BASE = -90 (send pose = alpha - 90 so the drawn barrel
--- sits on the crosshair). The idle/exit NOSE park stays visually front -
--- it now reads pose -90 in the mesh frame.
+-- Named enemy (build 51, TRULY CLOSED): the skin skew is STATE-GATED,
+-- not a constant bake. The build-50 retune put the DRIVE half on screen
+-- ("barrel faces in the direction the camera is facing" while mounted,
+-- with des = alpha - 90) but the tester's spawn/exit read stayed RIGHT -
+-- and both facts coexist only if the ENGINE draws the gun skin shifted
+-- +90 while the driver seat is OCCUPIED, and by 0 while it is EMPTY.
+-- The full stack now says so in one voice: settled rows in BOTH states
+-- fit bone = pose - 180 exactly (the bones never lie); the barrel skin
+-- then sits pose + 90 off that bone when occupied (ghost + real skews
+-- the same - builds 49-50) and pose + 0 when empty (the build-42
+-- UNmanned rosetta's identity map, pose 0 = nose, was RIGHT all along
+-- for the empty state). Every historical story resolves under this:
+--   * "camera front -> left / back -> right" = the occupancy +90 leak:
+--     any des = alpha chain drew barrels at alpha + 90 whenever a
+--     driver was seated;
+--   * the spawn/exit "fronts" reports = the EMPTY law (identity);
+--   * build 50's idle regression (the -90 base under the EMPTY law drew
+--     the nose park at hull-right) = "barrel faces right at spawn/exit".
+-- The fix is the per-state base: the DRIVER branch sends pose = aim - 90
+-- (drawn barrel = the camera), the EMPTY branch keeps the identity map
+-- with the nose rest at 0. Diagnostics print the raw pose values: an
+-- occupied camera-front row reads des( -90 ) pose( -90 ) bone( +90 )
+-- with the barrel ON the crosshair; an empty row reads des( 0 )
+-- pose( 0 ) bone( 180 ) - purple BACK, barrel FRONT, green along both.
 --
--- Rosetta, mesh frame (builds 49-50, laser + ghost + bone-watch chain);
--- if the tester yokes with contention_apcbase again, expect: pose 0 = hull
--- LEFT, -90 = hull NOSE (the new rest), +90 = BACK, +/-180 = hull RIGHT.
--- The probe columns keep printing the raw pose values, so a settled
--- camera-front sight reads des( -90 ) pose( -90 ) bone( +90 ) - pink 90
--- deg CCW of the barrel, not backwards.
+-- Rosetta: EMPTY seat = identity (0 front, +90 left, -90 right, 180
+-- back - the build-42 map), OCCUPIED seat = +90-shifted skin, which the
+-- -90 driver base compensates. Any contention_apcbase yoke reads will
+-- be taken UNMOUNTED to test the identity map.
 --
 -- Second rig fact (build 36, still in force): the desired pose must be
 -- normalized INTO the rig's arc AFTER the base shift, and the pursuit
@@ -182,12 +191,13 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- ground visibly backward across the seam ("turns back").
 local GUN_YAW_RATE = 120
 local GUN_PITCH_RATE = 70
--- The mesh-skew retune (build 50): the drawn barrel = pose + 90 in hull
--- frame (bone law bone = pose - 180, plus the baked skin offset the
--- ghost rig proved un-writable), so the base shifts the whole chain -90:
--- pose = alpha - 90 puts the drawn barrel ON the crosshair, and the
--- relax/nose park reads pose -90.
-local GUN_YAW_BASE = -90
+-- The state-gated skin law (build 51): the engine draws the barrel skin
+-- at pose + 90 while the driver seat is OCCUPIED and at pose + 0 while
+-- EMPTY, so the des chains split per state - the DRIVER branch shifts
+-- -90 (drawn barrel = the camera), the EMPTY branch keeps the identity
+-- map with the nose rest at 0.
+local GUN_YAW_BASE_DRIVER = -90
+local GUN_YAW_BASE_EMPTY = 0
 local GUN_PITCH_SIGN = 1
 
 if SERVER then
@@ -518,7 +528,7 @@ function ENT:Think()
 		-- TEMP srv yoke hold: the rosetta commands stamp this server-local
 		-- timer so an explicit set can live its 6 s unchased.
 		local hold = body.conSrvHold and CurTime() < body.conSrvHold
-		local mode, desYaw, desPitch = "relax", GUN_YAW_BASE, 0
+		local mode, desYaw, desPitch = "relax", GUN_YAW_BASE_EMPTY, 0
 		local yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
 		if hold then
 			mode = "hold"
@@ -529,7 +539,7 @@ function ENT:Think()
 			-- same fix the client sweep carries), then clamp belt-and-
 			-- braces: this rig's arc is the full circle, the clamp
 			-- never binds on -180..180.
-			desYaw = math.Clamp( math.NormalizeAngle( alpha + GUN_YAW_BASE ), srvRanges.yMin, srvRanges.yMax )
+			desYaw = math.Clamp( math.NormalizeAngle( alpha + GUN_YAW_BASE_DRIVER ), srvRanges.yMin, srvRanges.yMax )
 			desPitch = math.Clamp( GUN_PITCH_SIGN * aim.p, srvRanges.pMin, srvRanges.pMax )
 		end
 		local curYaw, curPitch = body.conSrvGunYaw or 0, body.conSrvGunPitch or 0
@@ -706,9 +716,10 @@ end
 -- per step, one printed marker per step for the notepad.
 -- contention_apcsrv <yaw> <pitch>: single explicit set + readback.
 -- contention_apcbase <yaw>: raw pose set held 6 s + a printed prompt to
--- name the barrel in HULL terms. Under the build-50 mesh frame the reads
--- are: 0 -> hull LEFT, -90 -> hull NOSE, +90 -> BACK, +180/-180 -> hull
--- RIGHT. (Server concommand callbacks receive (ply, cmd, args): naming the
+-- name the barrel in HULL terms. On the build-51 law the yoke reads are
+-- the EMPTY-state identity map (take them UNMOUNTED): 0 -> hull NOSE,
+-- +90 -> hull LEFT, -90 -> hull RIGHT, +180/-180 -> BACK.
+-- (Server concommand callbacks receive (ply, cmd, args): naming the
 -- third slot wrong reads the command-name STRING instead of numbers -
 -- the "every yoke ran as 0 0" trap.)
 local function rosettaStep( body, yawDegrees, index, total )
@@ -1045,7 +1056,7 @@ local function apcRenderGun( body, dt )
 
 	local driver = body:GetDriver()
 	local aim = body:GetNWAngle( "con_gunaim" )
-	local desYaw, desPitch = GUN_YAW_BASE, 0
+	local desYaw, desPitch = GUN_YAW_BASE_EMPTY, 0
 	local yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
 	if IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
 		yawRate, pitchRate = GUN_YAW_RATE, GUN_PITCH_RATE
@@ -1054,12 +1065,12 @@ local function apcRenderGun( body, dt )
 		-- branch onto pose -180 (the build 36 branch bug, see the
 		-- tunables note). The clamp stays belt-and-braces; on this
 		-- full-circle rig it never binds.
-		desYaw = math.Clamp( math.NormalizeAngle( math.NormalizeAngle( aim.y - body:GetAngles().y ) + GUN_YAW_BASE ), rng.yMin, rng.yMax )
+		desYaw = math.Clamp( math.NormalizeAngle( math.NormalizeAngle( aim.y - body:GetAngles().y ) + GUN_YAW_BASE_DRIVER ), rng.yMin, rng.yMax )
 		desPitch = math.Clamp( GUN_PITCH_SIGN * aim.p, rng.pMin, rng.pMax )
 	end
 	-- else: empty seat or the aim has not arrived yet - the nose POSE
-	-- (mesh-frame rest GUN_YAW_BASE -90 = the drawn hull nose), at
-	-- half rate.
+	-- (EMPTY-law identity: GUN_YAW_BASE_EMPTY = 0 = the drawn barrel
+	-- fronts), at half rate.
 
 	-- TEMP instrument stash (remove with the yaw-mirror report): the
 	-- bone-watch row prints the exact des this chase targeted and its
@@ -1212,10 +1223,12 @@ end )
 --           while aiming) along the replicated world aim - it is the line
 --           every LMB bullet and RMB rocket leaves along this frame.
 --   pink  - the GUN-RIG bone's own forward (APC.Gun_Base's matrix), the same
---           measure the bone watch reports. Per the mesh law (build 50):
---           bone = pose - 180 and barrel = pose + 90, so pink sits +90 CCW
---           of the barrel - at the camera-front sight (pose -90) pink must
---           point HULL-LEFT while the barrel fronts.
+--           measure the bone watch reports. Per the mesh law the pink line
+--           is pose - 180: with the EMPTY-state identity skin it sits
+--           ANTI-parallel to the barrel (back at the nose rest), and in the
+--           OCCUPIED state (skin +90, family mean drawn at pose - 90) it
+--           sits +90 CCW of the barrel - at a mounted camera-front sight
+--           pink must point HULL-LEFT while the barrel fronts.
 -- Expect the BARREL graphic to sit between the two lines' agreement: green
 -- along the crosshair, pink exactly backwards. Anything else the tester sees
 -- on the barrel itself while both lines agree IS the remaining delta.
