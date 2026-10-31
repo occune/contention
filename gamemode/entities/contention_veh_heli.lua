@@ -4,7 +4,8 @@ AddCSLuaFile()
 -- Combine Hunter-Chopper (2 seats: Pilot + Gunner) - standalone SENT.
 --
 -- Architecture (per spec):
---   * anim base_gmodentity, spawnable, "Combine Vehicles" category
+--   * standalone anim SENT (no ENT.Base - see the ENT.Base note below),
+--     spawnable in "Combine Vehicles"
 --   * one base physics prop (models/combine_helicopter.mdl) parented
 --     prop_vehicle_prisoner_pod seats via ENT:CreateSeat -> self.Pods
 --   * movement authored in ENTITY:Think (straight SetVelocity/SetAngles
@@ -18,6 +19,11 @@ AddCSLuaFile()
 --     for ALL occupants (client); seated player models are NOT drawn (live
 --     report: "you dont have to render the playmodels when inside of a
 --     vehicle")
+--   * weapons: the PILOT fires rockets (IN_ATTACK, rpg_missile off the nose
+--     muzzle - live request "swap the heli gun for the pilot for rockets");
+--     the gunner keeps the airboat cannon (IN_ATTACK) and the belly mines
+--     (IN_ATTACK2, spawned under the deck with full velocity inheritance so
+--     they cannot cling to the hull); a solo pilot inherits the mines only
 --   * seat switching with number keys 1-2 via GM:PlayerButtonDown
 --   * exiting players are repositioned outside the hull (PlayerLeaveVehicle)
 --
@@ -33,6 +39,11 @@ AddCSLuaFile()
 --     are disk-verified raw files - raw paths play without sound scripts
 --     ("ambient/rotor_blade_loop1.wav", the pre-rewrite loop, does not exist
 --     on disk and never played).
+--   * Pilot rocket audio uses SOUND SCRIPT names, unlike the raw wav calls
+--     above: "Weapon_RPG.Single" is keyed in scripts/sounds/
+--     hl2_game_sounds_weapons.txt and "Missile.Ignite" in scripts/sounds/
+--     hl2_game_sounds_items.txt, both shipped in garrysmod_dir.vpk (verified
+--     on this install). Same launcher the APC already runs.
 --
 -- Edit the offset tables below to re-place seats, exits and the camera.
 -- ============================================================================
@@ -92,6 +103,15 @@ local ROTOR_SND = "vehicles/chopper_rotor2.wav"
 local CANNON_WAVS = { "weapons/airboat/airboat_gun_energy1.wav", "weapons/airboat/airboat_gun_energy2.wav" }
 local BOMB_LAUNCH = "weapons/mortar/mortar_fire1.wav"
 local BOMBFALL = "weapons/mortar/mortar_shell_incomming1.wav" -- (engine's misspelled name)
+
+-- Pilot rockets: verified sound script names (same launcher the APC uses).
+local ROCKET_WAV = "Weapon_RPG.Single"
+local ROCKET_IGNITE = "Missile.Ignite"
+-- Nose muzzle, LOCAL to the hull, clear of the physics mesh: a physical
+-- projectile spawned inside the hull sticks to it (what the dropped mines
+-- proved when their spawn sat at deck level). The in-hull cannon src is
+-- fine for bullets, but rockets need the clearance.
+local ROCKET_MUZZLE = Vector( 170, 0, -8 )
 
 if SERVER then
 
@@ -161,6 +181,7 @@ function ENT:Initialize()
 	self.engineOn = false
 	self.nextShot = 0
 	self.nextBomb = 0
+	self.nextRocket = 0
 	self.cannonSwap = false
 
 	-- Seats land next tick (spawn physics must settle once first).
@@ -185,10 +206,11 @@ function ENT:CreateSeat( offsetPos, offsetAng, index, role )
 	if not IsValid( pod ) then return nil end
 
 	pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
-	-- NO limitview keyvalue: the pre-rewrite pods shipped without one and
-	-- never reported a spin; the rider's eye angles must not be welded to the
-	-- hull's rotation (an absolute-aim chase against hull-riding eyes can
-	-- never converge - see the yaw follow in ENT:Think).
+	pod:SetKeyValue( "limitview", "0" )
+	-- Freelook: the rider's own mouse owns the eye angles, and the hull's
+	-- server-side yaw follow needs live eye angles to read aim from.
+	-- Build 21 briefly removed this keyvalue: the pod's engine vehicle view
+	-- then ran the show and the pilot's camera came up ~180 degrees off.
 	pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
 	pod:SetPos( self:LocalToWorld( offsetPos ) )
 	pod:SetAngles( self:LocalToWorldAngles( offsetAng ) )
@@ -359,17 +381,30 @@ function ENT:Think()
 		self.engineOn = false
 	end
 
-	local shooter = gunner
-	if not IsValid( shooter ) then shooter = pilot end
-	if IsValid( shooter ) then
-		local now = CurTime()
-		if shooter:KeyDown( IN_ATTACK ) and now >= self.nextShot then
+	-- Weapons: the pilot fires rockets on IN_ATTACK (his own weapon pod -
+	-- live request: swap the pilot's gun for rockets). The airboat cannon
+	-- and the belly mines belong to the gunner seat; a solo pilot still
+	-- inherits the mines on IN_ATTACK2.
+	local now = CurTime()
+
+	if IsValid( pilot ) and pilot:KeyDown( IN_ATTACK ) and now >= self.nextRocket then
+		self.nextRocket = now + 2.5
+		self:FireRocket( pilot )
+	end
+
+	if IsValid( gunner ) then
+		if gunner:KeyDown( IN_ATTACK ) and now >= self.nextShot then
 			self.nextShot = now + 0.11
-			self:FireCannon( shooter )
+			self:FireCannon( gunner )
 		end
-		if shooter:KeyDown( IN_ATTACK2 ) and now >= self.nextBomb then
+		if gunner:KeyDown( IN_ATTACK2 ) and now >= self.nextBomb then
 			self.nextBomb = now + 2.5
-			self:DropBomb( shooter )
+			self:DropBomb( gunner )
+		end
+	elseif IsValid( pilot ) then
+		if pilot:KeyDown( IN_ATTACK2 ) and now >= self.nextBomb then
+			self.nextBomb = now + 2.5
+			self:DropBomb( pilot )
 		end
 	end
 
@@ -401,8 +436,37 @@ function ENT:FireCannon( shooter )
 	} )
 end
 
+function ENT:FireRocket( shooter )
+	local dir = shooter:GetAimVector()
+	dir:Normalize()
+	local src = self:LocalToWorld( ROCKET_MUZZLE )
+
+	-- Dumb-fire HL2 rocket: spawn, aim, launch (same launcher the APC runs;
+	-- the muzzle sits ahead of the nose so the missile is born clear of the
+	-- hull's collision mesh - the dropped mines proved projectiles spawned
+	-- inside it cling to the hull).
+	local rocket = ents.Create( "rpg_missile" )
+	if not IsValid( rocket ) then
+		print( "[Contention] Hunter-chopper: rpg_missile unavailable, shot skipped." )
+		return
+	end
+	rocket:SetPos( src )
+	rocket:SetAngles( dir:Angle() )
+	rocket:SetOwner( shooter ) -- credit + lets relations check the shooter
+	rocket:Spawn()
+	rocket:SetVelocity( dir * 3600 )
+	rocket:EmitSound( ROCKET_IGNITE, 90, math.random( 98, 106 ) )
+	self:EmitSound( ROCKET_WAV, 100, math.random( 92, 100 ) )
+end
+
 function ENT:DropBomb( shooter )
-	local src = self:LocalToWorld( Vector( -20, 0, -58 ) )
+	-- Spawn under the deck, not AT it: the old src (z -58) sat at the hull's
+	-- bottom plane (hull extends to z -60), so the mine was born touching
+	-- the collision mesh, clung to the hull and its contact damage bit the
+	-- heli (live report "sometimes the mine could get stuck in the heli and
+	-- damage it"). ~50 units of clearance makes the first physics step carry
+	-- it away clean.
+	local src = self:LocalToWorld( Vector( 0, 0, -110 ) )
 	local bomb = ents.Create( "grenade_helicopter" )
 	if not IsValid( bomb ) then
 		-- engine class unavailable on some builds: fall back to a bare
@@ -416,7 +480,11 @@ function ENT:DropBomb( shooter )
 	bomb:SetOwner( shooter )
 	bomb:Spawn()
 	local phys = self:GetPhysicsObject()
-	local inherit = IsValid( phys ) and phys:GetVelocity() * 0.35 or vector_origin
+	-- FULL velocity inheritance (was a 0.35x damp): a dampened mine lags
+	-- behind the hull's motion and the hull slides over the spawn point.
+	-- With full inherit the mine keeps the hull's velocity exactly, so it
+	-- simply falls away - the clean launch-channel drop of a real aircraft.
+	local inherit = IsValid( phys ) and phys:GetVelocity() or vector_origin
 	bomb:SetVelocity( inherit + Vector( 0, 0, -170 ) )
 	bomb:EmitSound( BOMBFALL, 80, math.random( 90, 110 ) )
 	self:EmitSound( BOMB_LAUNCH, 95, math.random( 85, 100 ) )
