@@ -87,12 +87,13 @@ ENT.ExitOffsets = {
 ENT.CamDistance = 250
 ENT.CamHeight = 62
 
--- Drive tuning (values kept from the tested hover build where the spec left
--- them open; the ride behaviour itself is suspension + wheels-style damping)
+-- Drive tuning. maxSpeed/reverseMax/accel carry the +25% speed bump from
+-- build 22 (live request: "increase the APC driving speed for 25%"); the
+-- ride behaviour itself is suspension + wheels-style damping)
 local DRIVE = {
-	maxSpeed = 240,		-- u/s forward
-	reverseMax = 120,	-- u/s backward
-	accel = 200,		-- u/s^2 throttle response
+	maxSpeed = 300,		-- u/s forward (build 22: was 240)
+	reverseMax = 150,	-- u/s backward (build 22: was 120, same +25% scale)
+	accel = 250,		-- u/s^2 throttle response (build 22: was 200, scaled so the higher cap still comes up in useful time)
 	decel = 260,		-- u/s^2 when the throttle is released (rolling brake)
 	latDamp = 320,		-- u/s sideways bleed per second: wheels, not ice
 	steerRate = 70,		-- deg/s at full lock
@@ -220,9 +221,13 @@ function ENT:CreateSeat( offsetPos, offsetAng, index, role )
 	if not IsValid( pod ) then return nil end
 
 	pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
-	-- NO limitview keyvalue: the pre-rewrite pods shipped without one and
-	-- never reported a spin; the driver's eye angles must not be welded to
-	-- the hull's rotation (see the flight yaw note in the heli file).
+	pod:SetKeyValue( "limitview", "0" )
+	-- Freelook: the driver's own mouse owns the eye angles. Build 21 briefly
+	-- removed this keyvalue and the pod's engine vehicle view took over, so
+	-- the driver's thirdperson would not turn (live report: "i cant turn my
+	-- thirdperson camera properly while driving the APC"). Safe to restore
+	-- here: the APC is steered by keyboard (steerRate) and nothing follows
+	-- eye angles, so there is no feedback loop to fear.
 	pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
 	pod:SetPos( self:LocalToWorld( offsetPos ) )
 	pod:SetAngles( self:LocalToWorldAngles( offsetAng ) )
