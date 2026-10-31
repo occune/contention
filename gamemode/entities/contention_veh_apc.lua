@@ -121,6 +121,19 @@ local MUZZLE = Vector( 0, 28, 100 )
 -- model's "cannon_muzzle" attachment; z 175 stays the known-safe fallback.
 local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 
+-- Turret traverse (build 32): the model's own gun rig - the pose params
+-- vehicle_weapon_yaw / vehicle_weapon_pitch, verified in combine_apc.mdl -
+-- is driven from the DRIVER's uplinked crosshair angle. The engine itself
+-- leaves the gun parked at 0 (the build 27-28 probe rows), so without
+-- this the barrels never move while the shots do. Rates are degrees/s of
+-- turret traverse. Tunables: GUN_YAW_BASE is a constant hull-frame
+-- correction if the rig's rest pose ever disagrees with the nose
+-- heading; flip GUN_PITCH_SIGN to -1 if the barrel dips when aiming up.
+local GUN_YAW_RATE = 120
+local GUN_PITCH_RATE = 70
+local GUN_YAW_BASE = 0
+local GUN_PITCH_SIGN = 1
+
 if SERVER then
 
 -- Seat switching key map (shared with PlayerButtonDown below)
@@ -182,6 +195,39 @@ local function bodyMuzzle( body, attachmentName, fallbackLocal )
 		end
 	end
 	return body:LocalToWorld( fallbackLocal )
+end
+
+-- Gun-rig range resolve: cached per body on first use (one line per APC
+-- spawn - the reported range IS the barrel's mechanical traverse arc, the
+-- tuning facts behind GUN_YAW_BASE / GUN_PITCH_SIGN decisions). pcall'd
+-- per the pose-param house rule: an unexpected name can never kill a
+-- Think (the build 26 FindPoseParameter crash).
+local function resolveGunRanges( body )
+	if body.conGunRanges ~= nil then return body.conGunRanges or nil end
+	local okY, yMin, yMax = pcall( body.GetPoseParameterRange, body, "vehicle_weapon_yaw" )
+	local okP, pMin, pMax = pcall( body.GetPoseParameterRange, body, "vehicle_weapon_pitch" )
+	if okY and okP and yMin ~= yMax and pMin ~= pMax then
+		body.conGunRanges = { yMin = yMin, yMax = yMax, pMin = pMin, pMax = pMax }
+		print( string.format( "[Contention] APC gun rig ranges: yaw( %g..%g ) pitch( %g..%g ).",
+			yMin, yMax, pMin, pMax ) )
+	else
+		body.conGunRanges = false
+		print( "[Contention] APC gun rig: vehicle_weapon yaw/pitch unavailable - the gun mesh stays parked." )
+	end
+	return body.conGunRanges or nil
+end
+
+-- One tick of rate-limited gun pursuit toward the desired hull-frame
+-- angles (clamped by the caller). Server-side pose values are actual
+-- units - the range endpoints themselves - so read-modify-write is
+-- coherent here; InvalidateBoneCache follows the wiki's
+-- SetPoseParameter note.
+local function driveGunPose( body, desYaw, desPitch, dt, yawRate, pitchRate )
+	local curYaw = body:GetPoseParameter( "vehicle_weapon_yaw" )
+	local curPitch = body:GetPoseParameter( "vehicle_weapon_pitch" )
+	body:SetPoseParameter( "vehicle_weapon_yaw", math.Approach( curYaw, desYaw, yawRate * dt ) )
+	body:SetPoseParameter( "vehicle_weapon_pitch", math.Approach( curPitch, desPitch, pitchRate * dt ) )
+	body:InvalidateBoneCache()
 end
 
 function ENT:Initialize()
@@ -350,7 +396,30 @@ function ENT:Think()
 		body:SetNWFloat( "con_vhpmax", self:GetNWFloat( "con_vhpmax", 1500 ) )
 	end
 
+	-- Gun mesh pursuit: track the model's turret to the uplinked crosshair
+	-- while driving, and let it drift back to the nose when nobody is in
+	-- the driver seat. Yaw is hull-relative: the camera's world yaw minus
+	-- the hull heading, clamped into the rig's own traverse range - aims
+	-- beyond the mechanical arc park the barrel at the edge while our
+	-- shots stay crosshair-true regardless (they use con_aim, not the
+	-- pose).
+	local rng = resolveGunRanges( body )
 	local driver = body:GetDriver()
+	if rng then
+		local seat = ( IsValid( driver ) and driver:GetVehicle() ) or nil
+		local cam = ( IsValid( seat ) and seat.con_aim ) or nil
+		local yawRate, pitchRate = GUN_YAW_RATE, GUN_PITCH_RATE
+		local desYaw, desPitch = 0, 0
+		if cam then
+			desYaw = math.NormalizeAngle( cam.y - body:GetAngles().y ) + GUN_YAW_BASE
+			desYaw = math.Clamp( desYaw, rng.yMin, rng.yMax )
+			desPitch = math.Clamp( GUN_PITCH_SIGN * cam.p, rng.pMin, rng.pMax )
+		else
+			-- aim not settled yet (or the driver just left): half rate
+			yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
+		end
+		driveGunPose( body, desYaw, desPitch, dt, yawRate, pitchRate )
+	end
 	if not IsValid( driver ) then return true end
 
 	-- driver weapons; the hull is the Inflictor-standing STUB (tiny, not
