@@ -113,17 +113,15 @@ local CANNON_WAVS = { "weapons/airboat/airboat_gun_energy1.wav", "weapons/airboa
 local ROCKET_WAV = "Weapon_RPG.Single"	-- verified sound script name
 local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 
--- Turret muzzle FALLBACK, LOCAL to the hull in the mesh's real frame. The
--- primary muzzle is the model's own "muzzle" attachment (barrel tip of the
--- turret MG - the engine may even move it with the turret); this local spot
--- only serves if attachment lookup ever fails.
+-- Muzzles, LOCAL to the hull in the mesh's real frame - resolved with
+-- body:LocalToWorld, the same proven sync realm as the seat spots and
+-- exit points (the live report "shots are being shot from the 0, 0, 0"
+-- says the engine-side attachment data is not dependable on this rig,
+-- the attachment preference is OFF entirely). MUZZLE sits at the turret
+-- top bar; ROCKET_MUZZLE sits above the roof tube - z 175 clears the
+-- hull AABB (extents end at z 136.8): a rocket born INSIDE the hull
+-- detonates on its own hull (the heli's clung-mines failure class).
 local MUZZLE = Vector( 0, 28, 100 )
-
--- Rocket muzzle FALLBACK: the turret src works for FireBullets (bullets
--- self-exclude the shooter) but sits INSIDE the hull AABB (MDL extents end
--- at z 136.8) - a physical rpg_missile born there detonates on its own hull
--- (the heli's clung-mines failure class). The primary launch point is the
--- model's "cannon_muzzle" attachment; z 175 stays the known-safe fallback.
 local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 
 -- Turret traverse (build 33): the model's own gun rig - the pose params
@@ -207,20 +205,6 @@ local function isEnemyOf( victim, shooter, body )
 		return false
 	end
 	return true
-end
-
--- Muzzle resolver: prefer the model's own attachment (the engine - and its
--- moving turret - owns the real barrel tip inside), fall back to the local
--- offsets the legacy hull drove with.
-local function bodyMuzzle( body, attachmentName, fallbackLocal )
-	if IsValid( body ) and body.LookupAttachment then
-		local id = body:LookupAttachment( attachmentName )
-		if id and id > 0 then
-			local at = body:GetAttachment( id )
-			if at and at.Pos then return at.Pos end
-		end
-	end
-	return body:LocalToWorld( fallbackLocal )
 end
 
 function ENT:Initialize()
@@ -412,7 +396,10 @@ function ENT:FireTurret( shooter )
 	local dir = crosshairDir( shooter )
 	if dir:Length() < 0.05 then return end
 
-	local src = bodyMuzzle( body, "muzzle", MUZZLE )
+	-- the verified local turret spot via LocalToWorld - attachments are
+	-- not dependable server-side on this rig (the "shots from 0, 0, 0"
+	-- live report)
+	local src = body:LocalToWorld( MUZZLE )
 	self.cannonSwap = not self.cannonSwap
 	-- raw file playback (no sound-script dependency on this install)
 	self:EmitSound( CANNON_WAVS[ self.cannonSwap and 2 or 1 ], 100, math.random( 94, 108 ) )
@@ -436,7 +423,9 @@ end
 
 function ENT:LaunchRocket( shooter )
 	local body = IsValid( self.engine ) and self.engine or self
-	local src = bodyMuzzle( body, "cannon_muzzle", ROCKET_MUZZLE )
+	-- above the hull's roof tube, LocalToWorld on the verified local spot
+	-- (attachments are not dependable server-side on this rig)
+	local src = body:LocalToWorld( ROCKET_MUZZLE )
 	local dir = crosshairDir( shooter )
 	dir:Normalize()
 
@@ -670,6 +659,18 @@ local function apcDriveGun( body, dt )
 		yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
 	end
 
+	-- TEMP sweep heartbeat (one line per ~0.6 s per rig while visible;
+	-- remove when the gun-rig report closes): the decisive facts in one
+	-- line - the replicated aim as this client sees it, the desired pose
+	-- after clamps, the rig's resolved ranges, and the pose values the
+	-- sweep is maintaining.
+	if not body.conGunHeart or CurTime() >= body.conGunHeart then
+		body.conGunHeart = CurTime() + 0.6
+		print( string.format(
+			"[Contention] APC gun sweep: aim p y( %.1f %.1f )  des p y( %.2f %.2f )  rng( yaw %g..%g / pitch %g..%g )  pose( %.2f %.2f )",
+			aim.p, aim.y, desYaw, desPitch, rng.yMin, rng.yMax, rng.pMin, rng.pMax, body.conGunYaw, body.conGunPitch ) )
+	end
+
 	body.conGunYaw = math.Approach( body.conGunYaw or 0, desYaw, yawRate * dt )
 	body.conGunPitch = math.Approach( body.conGunPitch or 0, desPitch, pitchRate * dt )
 	body:SetPoseParameter( "vehicle_weapon_yaw", body.conGunYaw )
@@ -677,7 +678,12 @@ local function apcDriveGun( body, dt )
 	body:InvalidateBoneCache()
 end
 
-hook.Add( "Think", "contention_apc_gunrig", function()
+-- At the START of the opaque pass: after the clientside engine vehicle
+-- controller has already written its per-frame pose params, so this sweep
+-- is the last word on the values before the bones are drawn. Build 33's
+-- Think-time sweep lost that race - by render time the controller's
+-- parked zeros had won again (the live "the barrel doesn't move").
+hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
 	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
 		if IsValid( body ) and IsValid( body:GetNWEntity( "con_vehicle" ) ) then
 			local ok, err = pcall( apcDriveGun, body, FrameTime() )
