@@ -151,6 +151,18 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- heal war from the other side. Rates: GUN_YAW_RATE 120 is the traverse
 -- pace testers validated across the chase era.
 --
+-- Named enemy (build 46, OPEN): a YAW MIRROR on the live vehicle under
+-- client writes ("camera front -> barrel left, camera back -> barrel
+-- right" = visible ~ C - written pose, C ~ 90) while the UNmanned
+-- rosetta and the idle/exit reports both prove pose 0 = hull front.
+-- Both can only be true if something conjugates the yaw between the
+-- pose value and the drawn bone - so the fix is instrumented, not
+-- guessed: the client "APC bone watch" probe reads the DRAWN bones
+-- (GetBoneMatrix) while driving, and the pasted rows say whether the
+-- mirror is an affine conjugation (then the renderer sends C - alpha)
+-- or a hull-frame confound (then GUN_YAW_BASE is retuned once). NO
+-- constant changes until that data lands.
+--
 -- Live rosetta (build 42, hull-anchored): contention_apcbase steps gave
 -- the rig's axis from one standing spot - pose 0 renders the hull NOSE,
 -- +90 the hull LEFT, -90 the hull RIGHT, +/-180 the back. The identity
@@ -600,6 +612,20 @@ function ENT:FireTurret( shooter )
 	-- raw file playback (no sound-script dependency on this install)
 	self:EmitSound( CANNON_WAVS[ self.cannonSwap and 2 or 1 ], 100, math.random( 94, 108 ) )
 
+	-- Manual tracer (the live "lmb shoots from 0"): the wiki's
+	-- Entity:FireBullets states "Due to how FireBullets is set up
+	-- internally, bullet tracers will always originate from the first
+	-- attachment/index 1. This can be avoided by supplying your own
+	-- tracer effect." This stub has NO attachment 1 at all, so the
+	-- engine tracer births the beam at the world origin regardless of
+	-- the (probe-proven, non-zero) Src. Fix per the doc: suppress the
+	-- engine-side tracer (Bullet.Tracer = "show tracer for every x
+	-- bullets", 0 = never; TrueFreq 0 disables - the standard Source
+	-- tracerFreq guard) and draw OUR tracer from src to the bullet's
+	-- real hitpos in the callback below. Round-two lever if 0 ever
+	-- fails to suppress (also documented): the callback can return
+	-- { effects = false } - kills every default effect, impact FX
+	-- included - plus a manual Impact effect in its place.
 	self:FireBullets( {
 		Attacker = shooter,
 		Inflictor = self,
@@ -610,8 +636,20 @@ function ENT:FireTurret( shooter )
 		Damage = 12,
 		Force = 55,
 		Distance = 6000,
+		Tracer = 0,
 		TracerName = "AR2Tracer",
 		Callback = function( _, tr )
+			-- our tracer, from the muzzle this time: Start = muzzle
+			-- world pos, Origin = where the bullet actually ended up
+			-- (the trace the engine just did), Normal = the fire dir.
+			-- The 4th bool ignores the prediction filter - util.Effect's
+			-- own note recommends it when dispatching from the server.
+			local fx = EffectData()
+			fx:SetStart( src )
+			fx:SetOrigin( tr.HitPos )
+			fx:SetNormal( dir:GetNormalized() )
+			fx:SetEntity( body )
+			util.Effect( "Tracer", fx, true, true )
 			if not isEnemyOf( tr.Entity, shooter, self ) then return { damage = false } end
 		end,
 	} )
@@ -1027,6 +1065,70 @@ local function apcRenderGun( body, dt )
 	if body.InvalidateBoneCache then body:InvalidateBoneCache() end
 end
 
+-- TEMP bone-watch resolver (remove with the yaw-mirror report): the
+-- visible rig mirrors the written pose ONLY while client writes are
+-- live ("camera front -> barrel left, camera back -> barrel right" =
+-- visible ~ C - written pose, C ~ 90) while the UNmanned rosetta and
+-- the idle/exit reports prove pose 0 = hull front. Both can only be
+-- true if something conjugates the yaw BETWEEN the pose value and the
+-- drawn bone - so the pose params are upstream of it, and the only
+-- instrument that sees the drawn rig itself is GetBoneMatrix: the
+-- matrices the client actually renders, not the params we set. Bones
+-- are enumerated once per body; then once per second this prints ONLY
+-- bones whose hull-relative yaw moved > 5 deg between samples
+-- (hull-relative so the hull's own turning cancels out; wheel-spin
+-- names are skipped and the line is capped). Every row carries the
+-- pose value the engine just fed the anim (client 0-1 GET remapped),
+-- so pose value <-> bone yaw names the conjugation constant in one
+-- paste. The runs land AFTER the chase's same-frame pose write in the
+-- hook below, and pcall into the same one-line-error-latch pattern.
+local function apcBoneWatch( body )
+	local list = body.conBoneList
+	if list == nil then
+		local count = body:GetBoneCount() or 0
+		list = {}
+		for i = 0, count - 1 do
+			local name = body:GetBoneName( i )
+			if name and name ~= "invalidbone" and not name:lower():find( "wheel" ) then
+				list[ #list + 1 ] = { i = i, name = name }
+			end
+		end
+		if #list == 0 then return end -- model not loaded yet; retry each second
+		body.conBoneList = list
+		body.conBoneYaw = {}
+	end
+	if CurTime() < ( body.conWatchNext or 0 ) then return end
+	body.conWatchNext = CurTime() + 1
+	local grng = apcGunRanges( body )
+	local poseDeg = grng
+		and grng.yMin + body:GetPoseParameter( "vehicle_weapon_yaw" ) * ( grng.yMax - grng.yMin )
+		or nil
+	local hullYaw = body:GetAngles().y
+	local rows = {}
+	for _, bone in ipairs( list ) do
+		local m = body:GetBoneMatrix( bone.i )
+		if m then
+			local fwd = m:GetForward()
+			local rel = math.NormalizeAngle( math.deg( math.atan2( fwd.y, fwd.x ) ) - hullYaw )
+			local last = body.conBoneYaw[ bone.i ]
+			body.conBoneYaw[ bone.i ] = rel
+			if last ~= nil and math.abs( math.NormalizeAngle( rel - last ) ) > 5 then
+				rows[ #rows + 1 ] = string.format( "%s %g(%+.1f)", bone.name, rel, rel - last )
+			end
+		end
+	end
+	if #rows > 0 then
+		local shown = rows
+		if #shown > 8 then
+			shown = {}
+			for k = 1, 8 do shown[ k ] = rows[ k ] end
+			shown[ #shown + 1 ] = string.format( "...plus %d more", #rows - 8 )
+		end
+		print( string.format( "[Contention] APC bone watch: hull y( %g ) pose y( %s ): ",
+			hullYaw, poseDeg and string.format( "%g", poseDeg ) or "n/a" ) .. table.concat( shown, "; " ) )
+	end
+end
+
 -- (The pre-43 CLIENT-realm yoke/scan commands are retired here: their
 -- channel - client pose writes dead at the next netvar arrival - is
 -- proven theater, and the server-realm equivalents contention_apcsrv /
@@ -1060,6 +1162,15 @@ hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
 				if not ok and not body.conGunErrShown then
 					body.conGunErrShown = true
 					print( "[Contention] APC gun rig client error: " .. tostring( err ) )
+				end
+				-- TEMP bone-watch resolver (same lifecycle): runs AFTER
+				-- the chase's same-frame pose write above, so the bones
+				-- sampled here are the matrices the values we just sent
+				-- actually produced.
+				local okB, errB = pcall( apcBoneWatch, body )
+				if not okB and not body.conWatchErrShown then
+					body.conWatchErrShown = true
+					print( "[Contention] APC bone watch client error: " .. tostring( errB ) )
 				end
 			elseif not body.conGateProbeShown then
 				body.conGateProbeShown = true
