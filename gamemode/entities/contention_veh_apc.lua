@@ -124,7 +124,7 @@ local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 local MUZZLE = Vector( 0, 28, 100 )
 local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 
--- Turret traverse (build 36): the model's own gun rig - the pose params
+-- Turret traverse (build 37): the model's own gun rig - the pose params
 -- vehicle_weapon_yaw / vehicle_weapon_pitch, verified in combine_apc.mdl -
 -- follows the DRIVER's uplinked crosshair angle. The engine itself leaves
 -- the gun parked at 0 (the build 27-28 probe rows), so without this the
@@ -146,6 +146,16 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- gun yaw = hull heading + 90 rest - 90 base). If a future misread ever
 -- shows the barrel mirrored (parked RIGHT of the nose when aiming
 -- forward), flip this constant to +90.
+--
+-- Second rig fact (build 36): the first compensation round also exposed
+-- a pursuit branch bug, fixed with it (see the client sweep): the
+-- desired pose must be normalized INTO the rig's range AFTER the base
+-- shift - clamping the raw shift pinned a whole 90-deg-wide aim branch
+-- ("more than 90 right of the nose") onto pose -180, and the linear
+-- pursuit then ground visibly backward to reach the pin (live report
+-- "works JUST FINE and turns front, back, right but not left, tries to
+-- turn left, turns back"). Aiming ~190 deg left of the nose wants pose
+-- +100, not the -180 pin.
 local GUN_YAW_RATE = 120
 local GUN_PITCH_RATE = 70
 local GUN_YAW_BASE = -90
@@ -677,6 +687,17 @@ local function apcGunRanges( body )
 	return body.conGunRanges or nil
 end
 
+-- Angle-space pursuit: travel the SHORTEST signed distance between two
+-- poses, step-capped, staying in canonical pose space. math.Approach
+-- has no wrap awareness - a barrel at pose +179 chasing -179 (the same
+-- physical direction across the rig's seam) would grind 358 deg the
+-- long way, the visible "turns back" artifact of build 36 rows.
+local function approachPose( cur, des, maxStep )
+	local diff = math.NormalizeAngle( des - cur )
+	if math.abs( diff ) <= maxStep then return des end
+	return math.NormalizeAngle( cur + ( diff < 0 and -maxStep or maxStep ) )
+end
+
 local function apcDriveGun( body, dt )
 	local rng = apcGunRanges( body )
 	if not rng then return end
@@ -684,13 +705,23 @@ local function apcDriveGun( body, dt )
 	local driver = body:GetDriver()
 	local aim = body:GetNWAngle( "con_gunaim" )
 	local yawRate, pitchRate = GUN_YAW_RATE, GUN_PITCH_RATE
-	local desYaw, desPitch = 0, 0
+	local desYaw, desPitch = GUN_YAW_BASE, 0
 	if IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
-		desYaw = math.NormalizeAngle( aim.y - body:GetAngles().y ) + GUN_YAW_BASE
+		-- Normalize AFTER the base shift: the shift lives in angle
+		-- space, and clamping the raw shift pinned the whole "more than
+		-- 90 deg right of the nose" aim branch onto pose -180 (build
+		-- 36's "tries to turn left, turns back" report - the same
+		-- direction described as 190 deg left wants pose +100, not the
+		-- -180 pin). The clamp stays as belt-and-braces against
+		-- narrower future rigs; on this full-circle rig it never binds.
+		desYaw = math.NormalizeAngle( math.NormalizeAngle( aim.y - body:GetAngles().y ) + GUN_YAW_BASE )
 		desYaw = math.Clamp( desYaw, rng.yMin, rng.yMax )
 		desPitch = math.Clamp( GUN_PITCH_SIGN * aim.p, rng.pMin, rng.pMax )
 	else
-		-- empty driver seat (or the aim has not arrived yet): nose, half rate
+		-- empty driver seat (or the aim has not arrived yet): the nose
+		-- POSE under the current rest-axis fact (des h=0 == the base,
+		-- i.e. -90 puts the barrels on the hull nose, not 90 left),
+		-- at half rate
 		yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
 	end
 
@@ -706,8 +737,8 @@ local function apcDriveGun( body, dt )
 			aim.p, aim.y, desYaw, desPitch, rng.yMin, rng.yMax, rng.pMin, rng.pMax, body.conGunYaw, body.conGunPitch ) )
 	end
 
-	body.conGunYaw = math.Approach( body.conGunYaw or 0, desYaw, yawRate * dt )
-	body.conGunPitch = math.Approach( body.conGunPitch or 0, desPitch, pitchRate * dt )
+	body.conGunYaw = approachPose( body.conGunYaw or 0, desYaw, yawRate * dt )
+	body.conGunPitch = approachPose( body.conGunPitch or 0, desPitch, pitchRate * dt )
 	body:SetPoseParameter( "vehicle_weapon_yaw", body.conGunYaw )
 	body:SetPoseParameter( "vehicle_weapon_pitch", body.conGunPitch )
 	body:InvalidateBoneCache()
