@@ -361,22 +361,25 @@ function ENT:Think()
 			end
 		else
 			-- WASD drives, jump/duck climbs. Hull yaw AND pitch chase the
-			-- pilot's freelook HEADING in world space, rate capped: the hull
-			-- parks its nose where the camera looks. Under limitview-0
-			-- freelook the replicated eye is the mouse's ABSOLUTE world
-			-- angle and does not compose with the hull (build 23 probe), so
-			-- the setpoint only moves when the mouse moves and slewing
-			-- toward it converges. This chase is POSITION tracking, not
-			-- motion tracking: a flick-and-release completes instead of
-			-- stalling, and steering no longer runs at half rate (those
-			-- were artifacts of the previous delta follow, live report
-			-- "the heli doesn't turn along with the camera direction").
-			-- The yaw chase of this shape spun in build 20 only in the
-			-- limitview-LESS regime, where the engine viewpoint welded the
-			-- eye to the hull - that is not this regime.
-			local eyeAng = pilot:GetAimVector():Angle()
-			self.aimYaw = math.ApproachAngle( self.aimYaw, eyeAng.yaw, FLIGHT.yawRate * dt )
-			self.aimPitch = math.Clamp( math.Approach( self.aimPitch, math.Clamp( eyeAng.pitch, -FLIGHT.pitchMax, FLIGHT.pitchMax ), FLIGHT.pitchRate * dt ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
+			-- pilot's UPLOADED camera heading (seat.con_aim over the
+			-- "contention_setvehaim" net channel): rate-capped slew, the
+			-- nose parks where the camera looks, flick-and-release
+			-- completes. The setpoint MUST be the uploaded camera angle,
+			-- NOT the replicated eye: the build 24 probe proved the server
+			-- eye is the hull-composed pointer (eye delta == hull delta to
+			-- 0.1 deg with the mouse provably static, aim-in-hull pinned)
+			-- - chasing it manufactures a moving setpoint that feeds the
+			-- hull's own rotation back into itself, exactly the build 24
+			-- regression ("spins again and yawns towards the ground").
+			-- With nothing uploaded yet (freshly mounted seat) the hull
+			-- HOLDS its heading: the composed eye is never a fallback,
+			-- that shape spun in the build 20 era.
+			local seat = pilot:GetVehicle()
+			local cam = IsValid( seat ) and seat.con_aim or nil
+			if cam then
+				self.aimYaw = math.ApproachAngle( self.aimYaw, cam.yaw, FLIGHT.yawRate * dt )
+				self.aimPitch = math.Clamp( math.Approach( self.aimPitch, math.Clamp( cam.pitch, -FLIGHT.pitchMax, FLIGHT.pitchMax ), FLIGHT.pitchRate * dt ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
+			end
 
 			local fwdIn = ( pilot:KeyDown( IN_FORWARD ) and 1 or 0 ) + ( pilot:KeyDown( IN_BACK ) and -0.52 or 0 )
 			local strafeIn = ( pilot:KeyDown( IN_MOVERIGHT ) and 0.55 or 0 ) + ( pilot:KeyDown( IN_MOVELEFT ) and -0.55 or 0 )
