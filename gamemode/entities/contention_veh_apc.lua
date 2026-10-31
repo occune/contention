@@ -45,7 +45,12 @@ AddCSLuaFile()
 -- ============================================================================
 
 ENT.Type = "anim"
-ENT.Base = "base_gmodentity"
+-- No ENT.Base: engine base classes (base_gmodentity) reach the scripted_ents
+-- registry only when the engine finishes booting - after CON.RegisterClasses
+-- runs - so deriving here leaves a broken base link: the class stores, but
+-- the default client draw that comes from the base dies with it (same root
+-- as the heli's missing models, live "Trying to derive entity ... from
+-- non existant entity base_gmodentity!").
 ENT.PrintName = "Combine APC (Driver + 4 Passengers)"
 ENT.Author = "contention"
 ENT.Category = "Combine Vehicles"
@@ -518,6 +523,12 @@ end
 end -- SERVER
 
 if CLIENT then
+
+-- Explicit draw: the engine's default draw lives in the base class, and our
+-- classes cannot rely on a base at registration time (see the header note).
+function ENT:Draw()
+	self:DrawModel()
+end
 
 -- Third-person orbit for EVERY occupant (driver + passengers): the camera
 -- sits behind the player's mouse-aim angles, anchored to the hull center,

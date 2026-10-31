@@ -38,7 +38,13 @@ AddCSLuaFile()
 -- ============================================================================
 
 ENT.Type = "anim"
-ENT.Base = "base_gmodentity"
+-- No ENT.Base: engine base classes (base_gmodentity) reach the scripted_ents
+-- registry only when the engine finishes booting - after CON.RegisterClasses
+-- runs - so deriving here leaves a broken base link: the class stores, but
+-- the default client draw that comes from the base dies with it. The direct
+-- cause of both "models missing" reports (builds 18 and 20; build 19 drew
+-- only because it carried an explicit ENT:Draw). The pre-rewrite files and
+-- every sibling SENT in this gamemode set no Base either (sh_register.lua).
 ENT.PrintName = "Combine Hunter-Chopper (Pilot + Gunner)"
 ENT.Author = "contention"
 ENT.Category = "Combine Vehicles"
@@ -471,6 +477,14 @@ end
 end -- SERVER
 
 if CLIENT then
+
+-- Explicit draw: the engine's default draw lives in the base class, and our
+-- classes cannot rely on a base at registration time (see the header note).
+-- Build 19 rendered only because this function existed; dropping it in
+-- build 20 made both hulls vanish again.
+function ENT:Draw()
+	self:DrawModel()
+end
 
 -- Third-person orbit for EVERY occupant (pilot and gunner): the camera sits
 -- behind the player's mouse-aim angles, anchored to the hull center, with an
