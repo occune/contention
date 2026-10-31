@@ -6,8 +6,12 @@ SWEP.Base = "contention_base"
 SWEP.PrintName = "Contention AR2"
 SWEP.Slot = 2
 SWEP.HoldType = "ar2"
-SWEP.ViewModel = "models/weapons/v_ar2.mdl"
-SWEP.WorldModel = "models/weapons/w_ar2.mdl"
+-- Model note: the AR2 family does NOT exist as v_ar2/w_ar2 in the mounted
+-- content (verified against the install's VPKs - that path renders error.mdl,
+-- live report). HL2's pulse rifle files are named irifle; both paths below
+-- confirmed shipped on every install via GMod's own content.
+SWEP.ViewModel = "models/weapons/v_irifle.mdl"
+SWEP.WorldModel = "models/weapons/w_irifle.mdl"
 
 SWEP.Primary = {
 	Ammo = "AR2",
