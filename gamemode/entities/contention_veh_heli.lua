@@ -1,26 +1,120 @@
 AddCSLuaFile()
 
--- Two-manned combat helicopter (pilot + gunner). Arcade flight physics.
--- Health managed by sv_vehicles (con_vehtype).
-
-AddCSLuaFile()
+-- ============================================================================
+-- Combine Hunter-Chopper (2 seats: Pilot + Gunner) - standalone SENT.
+--
+-- Architecture (per spec):
+--   * anim base_gmodentity, spawnable, "Combine Vehicles" category
+--   * one base physics prop (models/combine_helicopter.mdl) parented
+--     prop_vehicle_prisoner_pod seats via ENT:CreateSeat -> self.Pods
+--   * movement in ENTITY:PhysicsSimulate (motion-controlled), weapons in
+--     ENTITY:Think, third-person orbit camera for ALL occupants (client)
+--   * seat switching with number keys 1-2 via GM:PlayerButtonDown
+--   * exiting players are repositioned outside the hull (PlayerLeaveVehicle)
+--
+-- Content provenance verified against this install's VPKs:
+--   * models/combine_helicopter.mdl -> GMod's hl2_misc_dir.vpk; the model
+--     carries the looping "idle" sequence (string-scanned), so ResetSequence
+--     ("idle") cannot fail here.
+--   * prop pod script scripts/vehicles/prisoner_pod.txt + model
+--     models/vehicles/prisoner_pod_inner.mdl ship in garrysmod_dir.vpk.
+--   * Rotor + cannon audio uses RAW .wav paths (sound scripts for
+--     NPC_Combine_Copter.* are NOT shipped in this install's packs):
+--     vehicles/chopper_rotor2.wav and weapons/airboat/airboat_gun_energyN.wav
+--     are disk-verified raw files - raw paths play without sound scripts
+--     ("ambient/rotor_blade_loop1.wav", the pre-rewrite loop, does not exist
+--     on disk and never played).
+--
+-- Edit the offset tables below to re-place seats, exits and the camera.
+-- ============================================================================
 
 ENT.Type = "anim"
-ENT.PrintName = "Combat Helicopter"
+ENT.Base = "base_gmodentity"
+ENT.PrintName = "Combine Hunter-Chopper (Pilot + Gunner)"
 ENT.Author = "contention"
-ENT.Spawnable = false
+ENT.Category = "Combine Vehicles"
+ENT.Spawnable = true
 ENT.AdminOnly = false
+
+ENT.Model = "models/combine_helicopter.mdl"
+
+-- advances the looping "idle" rotor sequence (Think keeps the frame advancing)
+ENT.AutomaticFrameAdvance = true
+
+-- Seat placement, LOCAL to the hull (+X = forward, +Y = left). Pods[1] is the
+-- pilot, Pods[2] the gunner.
+ENT.SeatOffsets = {
+	{ pos = Vector( 60, -10, -14 ),	ang = Angle( 0, 0, 0 ) },	-- 1: pilot
+	{ pos = Vector( -4, 12, -6 ),	ang = Angle( 0, 0, 0 ) },	-- 2: gunner
+}
+
+-- Exit points, LOCAL to the hull, OUTSIDE the hull volume so riders never
+-- rematerialize inside the physics mesh.
+ENT.ExitOffsets = {
+	{ pos = Vector( 80, 85, 20 ) },		-- pilot: nose-starboard
+	{ pos = Vector( -110, -80, 4 ) },	-- gunner: tail-port
+}
+
+-- Third-person camera (client), distance/height above the hull center.
+ENT.CamDistance = 280
+ENT.CamHeight = 46
+
+-- Flight tuning
+local FLIGHT = {
+	maxSpeed = 640,		-- u/s forward
+	reverse = 330,		-- u/s backward
+	strafe = 340,		-- u/s sideways (IN_MOVELEFT/MOVERIGHT strafe)
+	climb = 330,		-- u/s vertical (IN_JUMP / IN_DUCK)
+	descendCap = -80,	-- empty hull settle speed (u/s), gentle touchdown
+	yawRate = 150,		-- deg/s yaw slew toward the pilot's look
+	velGain = 2.8,		-- velocity convergence per second
+	antiGravity = 640,	-- hover acceleration (roughly matches source gravity)
+	visPitchMax = 6,	-- cosmetic banking caps
+	visRollMax = 14,
+}
+
+local ROTOR_SND = "vehicles/chopper_rotor2.wav"
+local CANNON_WAVS = { "weapons/airboat/airboat_gun_energy1.wav", "weapons/airboat/airboat_gun_energy2.wav" }
+local BOMB_LAUNCH = "weapons/mortar/mortar_fire1.wav"
+local BOMBFALL = "weapons/mortar/mortar_shell_incomming1.wav" -- (engine's misspelled name)
 
 if SERVER then
 
-local MAX_SPEED = 520
-local CLIMB = 260
+-- Seat switching key map (shared with PlayerButtonDown below)
+local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] = 5 }
 
-function ENT:Initialize()
-	self:SetModel( "models/combine_helicopter.mdl" )
+local function isEnemyOf( victim, shooter, body )
+	if not IsValid( victim ) then return false end
+	if victim == body then return false end
+	if victim == shooter then return false end
+	-- own rider pods: never damage them (the hull is friendly to its seats)
+	if victim.GetNWEntity then
+		local seatOf = victim:GetNWEntity( "con_vehicle" )
+		if IsValid( seatOf ) and seatOf == body then return false end
+	end
+	-- same team as the vehicle owner (neutral = owner 0 = hurt everyone)
+	local ownerTeam = body:GetNWInt( "con_owner", 0 )
+	if ownerTeam ~= 0 and victim:IsPlayer() and victim:Team() == ownerTeam then
+		return false
+	end
+	return true
+end
 
+-- Trace filter that also excludes the hull's own (parented) seat pods, which
+-- would otherwise shadow the floor probes.
+local function podFilter( body )
+	local filter = { body }
+	for i = 1, #body.Pods do
+		local pod = body.Pods[ i ]
+		if IsValid( pod ) then filter[ #filter + 1 ] = pod end
+	end
+	return filter
+end
+
+function ENT:InternalPhysicsInit()
 	local ok = self:PhysicsInit( SOLID_VPHYSICS )
 	if not ok then
+		-- sensible fallback hull sized for combine_helicopter.mdl
 		self:PhysicsInitBox( Vector( -140, -70, -60 ), Vector( 140, 70, 70 ) )
 	end
 	self:SetSolid( SOLID_VPHYSICS )
@@ -29,190 +123,391 @@ function ENT:Initialize()
 
 	local phys = self:GetPhysicsObject()
 	if IsValid( phys ) then
-		phys:SetMass( 2000 )
+		phys:SetMass( 2400 )
 		phys:EnableDrag( false )
+		-- The motion controller owns ALL motion (see PhysicsSimulate): pitch,
+		-- roll and hover are authored here, so the engine's gravity is off -
+		-- "counteract gravity while occupied" is honored by the controller's
+		-- hover term, and the empty hull settles via the emulated descent.
 		phys:EnableGravity( false )
 		phys:Wake()
 	end
+end
 
-	self:SetHealth( 200 )
+function ENT:Initialize()
+	self:SetModel( self.Model )
+	self:InternalPhysicsInit()
 
+	self.Pods = {}
+	self.seats = self.Pods -- legacy alias: sv_vehicles' mount router reads .seats
 	self.aimYaw = self:GetAngles().yaw
 	self.visPitch = 0
 	self.visRoll = 0
-	self.rotorSpin = 0
+	self.engineSound = nil
+	self.engineOn = false
+	self.nextShot = 0
+	self.nextBomb = 0
+	self.cannonSwap = false
 
+	-- PhysicsSimulate is only invoked by the engine once the motion
+	-- controller has been started.
+	self:StartMotionController()
+
+	-- Seats land next tick (spawn physics must settle once first).
 	timer.Simple( 0.1, function()
-		if IsValid( self ) then self:CreateSeats() end
+		if not IsValid( self ) then return end
+		self:CreateSeats()
+		-- Rotor animation: combine_helicopter.mdl carries the looping "idle"
+		-- sequence; ResetSequence does not accept a name right after SetModel,
+		-- hence this delayed tick.
+		local seq = self:LookupSequence( "idle" )
+		if seq ~= -1 then
+			self:ResetSequence( "idle" )
+			self:SetPlaybackRate( 1 )
+		end
 	end )
 end
 
-function ENT:CreateSeats()
-	if not IsValid( self ) then return end
-	self.seats = {}
-	local fwd = self:GetForward()
-	local right = self:GetRight()
-	local up = self:GetUp()
-	local baseAngle = Angle( 0, self:GetAngles().yaw, 0 )
+-- Spec: helper that spawns ONE seat pod. All editing is done by the tables
+-- above; this function is generic on purpose (drop-in copy for other hulls).
+function ENT:CreateSeat( offsetPos, offsetAng, index, role )
+	local pod = ents.Create( "prop_vehicle_prisoner_pod" )
+	if not IsValid( pod ) then return nil end
 
-	local spots = {
-		{ pos = self:GetPos() + fwd * 40 + right * 0 + up * 30, role = "pilot" },
-		{ pos = self:GetPos() - fwd * 70 + up * 20, role = "gunner" },
-	}
+	pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
+	pod:SetKeyValue( "limitview", "0" ) -- free look: eye angles are mouse-owned
+	pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
+	pod:SetPos( self:LocalToWorld( offsetPos ) )
+	pod:SetAngles( self:LocalToWorldAngles( offsetAng ) )
+	pod:Spawn()
+	pod:Fire( "Unlock", "", 0 ) -- Lua-spawned vehicles can come up locked
+	pod:SetParent( self )
+	pod:SetNoDraw( true ) -- the hull's own interior is the visual seat
+	pod:SetCollisionGroup( COLLISION_GROUP_IN_VEHICLE )
+	-- camera + seat-switch routing lands here; con_vehicle stays for the
+	-- gamemode's vehicle-health/HUD wiring
+	pod:SetNWEntity( "CombineVehicleParent", self )
+	pod:SetNWEntity( "con_vehicle", self )
+	pod:SetNWString( "con_role", role )
+	pod:SetNWFloat( "con_seatnum", index )
+	self:DeleteOnRemove( pod )
 
-	for i, spot in ipairs( spots ) do
-		local pod = ents.Create( "prop_vehicle_prisoner_pod" )
-		if IsValid( pod ) then
-			pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
-			pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
-			pod:SetPos( spot.pos )
-			pod:SetAngles( baseAngle )
-			pod:Spawn()
-			pod:Fire( "Unlock", "", 0 ) -- belt and braces: Lua-spawned vehicles can come up locked
-			pod:SetParent( self )
-			pod:SetNWString( "con_role", spot.role )
-			pod:SetNWEntity( "con_vehicle", self )
-			pod:SetNWFloat( "con_seatnum", i )
-			table.insert( self.seats, pod )
-		end
-	end
-
-	-- dummy motor sound placeholder: play hover hum from body
-	self:EmitSound( "ambient/rotor_blade_loop1.wav", 90, 90 )
+	self.Pods[ index ] = pod
+	self.seats = self.Pods
+	return pod
 end
 
+local SEAT_ROLES = { "pilot", "gunner" }
+
+function ENT:CreateSeats()
+	self.Pods = {}
+	for i, spot in ipairs( self.SeatOffsets ) do
+		self:CreateSeat( spot.pos, spot.ang, i, SEAT_ROLES[ i ] or "passenger" )
+	end
+end
+
+-- Seat lookup by role (legacy name used by the gamemode's mount router).
 function ENT:GetSeat( role )
-	if not self.seats then return nil end
-	for _, pod in ipairs( self.seats ) do
+	for _, pod in ipairs( self.Pods ) do
 		if IsValid( pod ) and pod:GetNWString( "con_role" ) == role then return pod end
 	end
 	return nil
 end
 
--- Seat routing from the HULL (same reason as the APC): the pods are buried
--- inside the helicopter body, so the engine's range-based mount never finds
--- them - USE on the hull seats you into a free pod (driver first, gunner
--- as the fallback when it is taken).
-function ENT:Use( activator )
-	if not CON.IsPlayer( activator ) or not activator:Alive() then return end
-	if activator:InVehicle() then return end
-	if not CON.Vehicles.IsLive( self ) then return end -- dying hull
-
-	if not self.seats then
-		CON.Chat( activator, "Seats still building - try again in a second." )
-		return
+-- First free pod in definition order (again exposed for the mount router).
+function ENT:GetFreeSeat()
+	for _, pod in ipairs( self.Pods ) do
+		if IsValid( pod ) and not IsValid( pod:GetDriver() ) then return pod end
 	end
-	local pod = self:GetSeat( "pilot" )
-	if not IsValid( pod ) or IsValid( pod:GetDriver() ) then
-		pod = self:GetSeat( "gunner" )
-	end
-	if not IsValid( pod ) or IsValid( pod:GetDriver() ) then
-		CON.Chat( activator, "Vehicle full - every seat is taken." )
-		return
-	end
-	activator:EnterVehicle( pod )
+	return nil
 end
 
+function ENT:GetOccupant( index )
+	local pod = self.Pods[ index ]
+	if IsValid( pod ) then return pod:GetDriver() end
+	return nil
+end
+
+-- E on the hull: first free seat in order (pilot, then gunner).
+function ENT:Use( activator, caller )
+	if not IsValid( activator ) or not activator:IsPlayer() then return end
+	if not activator:Alive() or activator:InVehicle() then return end
+	if not self.Pods or next( self.Pods ) == nil then
+		activator:ChatPrint( "Seats still building - try again in a second." )
+		return
+	end
+	local pod = self:GetFreeSeat()
+	if pod then
+		activator:EnterVehicle( pod )
+		return
+	end
+	activator:ChatPrint( "Vehicle full - every seat is taken." )
+end
+
+-- Per-frame logic: engine audio, gunner cannon (IN_ATTACK) and belly bombs
+-- (IN_ATTACK2, gunner first, pilot fallback when seat 2 is empty).
 function ENT:Think()
+	-- spec: AutomaticFrameAdvance enabled on the entity so the rotor "idle"
+	-- sequence and pose parameters keep advancing on their own
+	self.AutomaticFrameAdvance = true
+
+	self:NextThink( CurTime() )
 	local dt = FrameTime()
-	if dt == 0 then return end
-	if not self.seats then return end
+	if dt <= 0 then return true end
 
-	local phys = self:GetPhysicsObject()
-	if not IsValid( phys ) then return end
+	local pilot = self:GetOccupant( 1 )
+	local gunner = self:GetOccupant( 2 )
 
-	local pilotPod = self:GetSeat( "pilot" )
-	local gunnerPod = self:GetSeat( "gunner" )
-	local pilot = IsValid( pilotPod ) and pilotPod:GetDriver() or nil
-	local gunner = IsValid( gunnerPod ) and gunnerPod:GetDriver() or nil
-
-	local vel = phys:GetVelocity()
-	local eyeYaw = self.aimYaw
+	-- keep the motion sim awake while crewed (a parked hull may have slept)
 	if IsValid( pilot ) then
-		eyeYaw = pilot:GetAimVector():Angle().yaw
-	end
-	self.aimYaw = math.ApproachAngle( self.aimYaw, eyeYaw, dt * 120 )
-
-	-- translate inputs into target velocity relative to yaw
-	local fwdAmt, strafeAmt, liftAmt = 0, 0, 0
-	if IsValid( pilot ) then
-		fwdAmt = ( pilot:KeyDown( IN_FORWARD ) and 1 or 0 ) + ( pilot:KeyDown( IN_BACK ) and -0.5 or 0 )
-		strafeAmt = ( pilot:KeyDown( IN_MOVERIGHT ) and 0.6 or 0 ) + ( pilot:KeyDown( IN_MOVELEFT ) and -0.6 or 0 )
-		liftAmt = ( pilot:KeyDown( IN_JUMP ) and 1 or 0 ) + ( pilot:KeyDown( IN_DUCK ) and -1 or 0 )
+		local phys = self:GetPhysicsObject()
+		if IsValid( phys ) then phys:Wake() end
 	end
 
-	local dirVec = Angle( 0, self.aimYaw, 0 )
-	local targetVel = dirVec:Forward() * fwdAmt * MAX_SPEED + dirVec:Right() * strafeAmt * MAX_SPEED * 0.4
-	targetVel = targetVel + Vector( 0, 0, liftAmt * CLIMB )
-
-	-- auto-hover fallback when pilot absent: gentle descent
-	if not IsValid( pilot ) and self:GetPos().z > 300 then
-		targetVel.z = math.max( targetVel.z, -60 )
-	elseif not IsValid( pilot ) then
-		targetVel.z = 0
+	-- Engine/rotor loop: starts when Pods[1] is occupied, stops when empty.
+	if not self.engineSound then
+		self.engineSound = CreateSound( self, ROTOR_SND )
+	end
+	if IsValid( pilot ) and not self.engineOn then
+		self.engineSound:Play()
+		self.engineOn = true
+	elseif not IsValid( pilot ) and self.engineOn then
+		self.engineSound:Stop()
+		self.engineOn = false
 	end
 
-	local newVel = LerpVector( math.min( dt * 3.4, 1 ), vel, targetVel )
-	phys:SetVelocity( newVel )
-
-	-- banking visuals
-	self.visPitch = math.Approach( self.visPitch, fwdAmt * -0.12, dt * 0.9 )
-	self.visRoll = math.Approach( self.visRoll, strafeAmt * 0.28, dt * 1.4 )
-	phys:SetAngles( Angle( self.visPitch, self.aimYaw, self.visRoll ) )
-	phys:Wake()
-
-	-- rotor blade speed visual
-	self.rotorSpin = math.min( ( self.rotorSpin or 0 ) + dt * 14, 30 )
-
-	-- gunner mounted gun
-	if IsValid( gunner ) and CurTime() >= ( self.nextBurst or 0 ) then
-		self.nextBurst = CurTime() + 0.08
-		self:GunnerFire( gunner )
+	local shooter = gunner
+	if not IsValid( shooter ) then shooter = pilot end
+	if IsValid( shooter ) then
+		local now = CurTime()
+		if shooter:KeyDown( IN_ATTACK ) and now >= self.nextShot then
+			self.nextShot = now + 0.11
+			self:FireCannon( shooter )
+		end
+		if shooter:KeyDown( IN_ATTACK2 ) and now >= self.nextBomb then
+			self.nextBomb = now + 2.5
+			self:DropBomb( shooter )
+		end
 	end
 
 	return true
 end
 
-function ENT:GunnerFire( gunner )
-	local dir = gunner:GetAimVector()
-	if dir:Length() < 0.1 then return end
-	local src = self:GetPos() + dir * 110 + Vector( 0, 0, 25 )
+function ENT:FireCannon( shooter )
+	local dir = shooter:GetAimVector()
+	if dir:Length() < 0.05 then return end
+	local src = self:LocalToWorld( Vector( 130, 0, -8 ) )
+	self.cannonSwap = not self.cannonSwap
+	-- raw file playback (no sound-script dependency on this install)
+	self:EmitSound( CANNON_WAVS[ self.cannonSwap and 2 or 1 ], 100, math.random( 96, 112 ) )
 
-	local tr = util.TraceLine( {
-		start = src,
-		endpos = src + dir * 7000,
-		filter = { self },
-		mask = MASK_SHOT,
+	self:FireBullets( {
+		Attacker = shooter,
+		Inflictor = self,
+		Src = src,
+		Dir = dir,
+		Spread = Vector( 0.02, 0.02, 0 ),
+		Num = 2,
+		Damage = 9,
+		Force = 45,
+		Distance = 7000,
+		TracerName = "AR2Tracer",
+		Callback = function( _, tr )
+			if not isEnemyOf( tr.Entity, shooter, self ) then return { damage = false } end
+		end,
 	} )
-	local hitEnt = tr.Entity
-
-	if math.random( 0, 1 ) == 0 then
-		CON.FXBeam( src, tr.HitPos, Color( 255, 190, 90 ), 0.22 )
-		self:EmitSound( "Weapon_Alyx_Gun.Single", 95, math.random( 96, 112 ) )
-	end
-
-	if IsValid( hitEnt ) and not tr.HitWorld then
-		if CON.IsPlayer( hitEnt ) and hitEnt:InVehicle() and hitEnt:GetVehicle():GetNWEntity( "con_vehicle" ) == self then
-			return
-		end
-		if CON.IsPlayer( hitEnt ) and hitEnt:Team() == self:GetNWInt( "con_owner", 0 ) then
-			return
-		end
-		CON.Damage( hitEnt, 15, gunner, self, DMG_BULLET )
-
-		local fx = EffectData()
-		fx:SetOrigin( tr.HitPos )
-		fx:SetNormal( tr.HitNormal )
-		util.Effect( "Impact", fx )
-	end
 end
 
-function ENT:OnRemove()
-	if self.seats then
-		for _, pod in ipairs( self.seats ) do
-			if IsValid( pod ) then pod:Remove() end
+function ENT:DropBomb( shooter )
+	local src = self:LocalToWorld( Vector( -20, 0, -58 ) )
+	local bomb = ents.Create( "grenade_helicopter" )
+	if not IsValid( bomb ) then
+		-- engine class unavailable on some builds: fall back to a bare
+		-- explosion audio cue so the keypress at least reads correctly
+		self:EmitSound( BOMB_LAUNCH, 90, math.random( 80, 100 ) )
+		print( "[Contention] Hunter-chopper: grenade_helicopter unavailable, bomb skipped." )
+		return
+	end
+	bomb:SetPos( src )
+	bomb:SetAngles( Angle( 0, self:GetAngles().y, 0 ) )
+	bomb:SetOwner( shooter )
+	bomb:Spawn()
+	local phys = self:GetPhysicsObject()
+	local inherit = IsValid( phys ) and phys:GetVelocity() * 0.35 or vector_origin
+	bomb:SetVelocity( inherit + Vector( 0, 0, -170 ) )
+	bomb:EmitSound( BOMBFALL, 80, math.random( 90, 110 ) )
+	self:EmitSound( BOMB_LAUNCH, 95, math.random( 85, 100 ) )
+end
+
+-- Movement - motion controller, called every physics step.
+-- Control style: the flight is authored with immediate velocity/angle sets
+-- (the arc that shipped and was live-tested; force-feedback torques around
+-- mixed deg/rad APIs were judged too flame-prone). The triple return below
+-- satisfies the documented contract (angular, linear, SIM flag); SIM_NOTHING
+-- tells the controller "no further motion data" - whatever the engine does
+-- with our manual sets, both interpretations stay valid.
+function ENT:PhysicsSimulate( phys, delta )
+	phys:Wake()
+	local dt = math.max( delta, 0.0001 )
+	local pilot = self:GetOccupant( 1 )
+	local pos = self:GetPos()
+
+	local targetVel
+	local targetYaw
+
+	if not IsValid( pilot ) then
+		-- empty hull: brake, ease down, then rest once the floor is close
+		targetVel = vector_origin
+		local floor = util.TraceLine( {
+			start = pos,
+			endpos = pos - Vector( 0, 0, 140 ),
+			filter = podFilter( self ),
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+		if not floor.Hit or ( pos.z - floor.HitPos.z ) > 66 then
+			targetVel.z = FLIGHT.descendCap
 		end
+		targetYaw = self.aimYaw
+	else
+		local yawAim = pilot:GetAimVector():Angle().yaw
+		targetYaw = self.aimYaw
+		self.aimYaw = math.ApproachAngle( self.aimYaw, yawAim, dt * FLIGHT.yawRate )
+
+		local fwdIn = ( pilot:KeyDown( IN_FORWARD ) and 1 or 0 ) + ( pilot:KeyDown( IN_BACK ) and -0.52 or 0 )
+		local strafeIn = ( pilot:KeyDown( IN_MOVERIGHT ) and 0.55 or 0 ) + ( pilot:KeyDown( IN_MOVELEFT ) and -0.55 or 0 )
+		local liftIn = ( pilot:KeyDown( IN_JUMP ) and 1 or 0 ) + ( pilot:KeyDown( IN_DUCK ) and -1 or 0 )
+
+		local dir = Angle( 0, self.aimYaw, 0 )
+		targetVel = dir:Forward() * fwdIn * FLIGHT.maxSpeed
+		targetVel = targetVel + dir:Right() * strafeIn * FLIGHT.strafe
+		targetVel.z = liftIn * FLIGHT.climb
+	end
+
+	-- anti-gravity while occupied: the hover term keeps the hull aloft; empty
+	-- hulls get a midfield descent target instead ("counteract gravity")
+	local occupied = IsValid( pilot )
+	local vel = phys:GetVelocity()
+	local velNew = LerpVector( math.min( dt * FLIGHT.velGain, 1 ), vel, targetVel )
+	if occupied then
+		-- feed the hover force into the vertical convergence: gravity is
+		-- disabled on the phys object, the controller IS the anti-gravity
+		if math.abs( targetVel.z ) < 20 and math.abs( vel.z ) < FLIGHT.antiGravity * dt * 8 then
+			-- hover hold: cancel residual sink slice by slice
+			velNew.z = math.Clamp( velNew.z, -FLIGHT.antiGravity * dt * 6, FLIGHT.antiGravity * dt * 6 )
+		end
+	end
+
+	phys:SetVelocity( velNew )
+
+	-- pitch and roll stay authored (cannot flip); yaw slews to the pilots aim
+	self.visPitch = math.Approach( self.visPitch, 0, dt * 18 )
+	self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
+	phys:SetAngles( Angle( self.visPitch, self.aimYaw, self.visRoll ) )
+
+	local zero = vector_origin
+	return zero, zero, SIM_NOTHING
+end
+
+-- Seat switching: number keys 1-5 while seated swap to an EMPTY seat without
+-- leaving the vehicle (exit + re-enter in the same tick; the orbit camera is
+-- anchored to the hull, so the swap is visually seamless).
+hook.Add( "PlayerButtonDown", "contention_heli_seatkeys", function( ply, button )
+	local idx = SEAT_KEYS[ button ]
+	if not idx then return end
+	local seat = ply:GetVehicle()
+	if not IsValid( seat ) then return end
+	local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
+	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
+
+	local target = body.Pods and body.Pods[ idx ] or nil
+	if not IsValid( target ) or target == seat then return end
+	if IsValid( target:GetDriver() ) then
+		ply:ChatPrint( "Seat " .. idx .. " is taken." )
+		return
+	end
+	ply:ExitVehicle()
+	ply:EnterVehicle( target )
+end )
+
+-- Exit repositioning: drop exiting players OUTSIDE the hull so they never
+-- rematerialize inside the physics mesh. Delayed one tick; skips when the
+-- player re-seated within the same frame (seat switching above).
+hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
+	if not IsValid( vehicle ) then return end
+	local body = vehicle.GetNWEntity and vehicle:GetNWEntity( "CombineVehicleParent" ) or nil
+	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
+
+	local seatIdx = math.floor( vehicle:GetNWFloat( "con_seatnum", 1 ) )
+	local exitSpot = body.ExitOffsets and body.ExitOffsets[ seatIdx ] or body.ExitOffsets[ 1 ]
+	if not exitSpot then return end
+
+	local seatPos = vehicle:GetPos()
+	local desired = body:LocalToWorld( exitSpot.pos )
+	-- trace so walls and other hull geometry never block the exit
+	local tr = util.TraceLine( { start = seatPos, endpos = desired, filter = { body, vehicle }, mask = MASK_SOLID } )
+	local pos = tr.Hit and ( tr.HitPos - tr.Normal * 18 ) or desired
+
+	timer.Simple( 0, function()
+		if not IsValid( ply ) or ply:InVehicle() then return end
+		ply:SetPos( pos )
+	end )
+end )
+
+function ENT:OnRemove()
+	if self.engineSound then
+		self.engineSound:Stop()
+		self.engineSound = nil
 	end
 end
 
 end -- SERVER
+
+if CLIENT then
+
+-- Third-person orbit for EVERY occupant (pilot and gunner): the camera sits
+-- behind the player's mouse-aim angles, anchored to the hull center, with an
+-- anti-clip trace. Since pods read limitview 0, mouse look rotates the seat
+-- EyeAngles and this view follows.
+local camSmooth = {}
+
+hook.Add( "CalcView", "contention_heli_3rdperson", function( ply, pos, ang, fov )
+	local seat = ply:GetVehicle()
+	if not IsValid( seat ) then return end
+	local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
+	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
+
+	local aim = ply:EyeAngles()
+	aim = Angle( math.Clamp( aim.p, -58, 62 ), aim.y, 0 )
+	local id = body:EntIndex()
+	local sm = camSmooth[ id ] or aim
+	sm = LerpAngle( math.min( FrameTime() * 8, 1 ), sm, aim )
+	sm.r = 0
+	camSmooth[ id ] = sm
+
+	local pivot = body:WorldSpaceCenter()
+	local dist = body.CamDistance or 280
+	local desired = pivot - sm:Forward() * dist + Vector( 0, 0, body.CamHeight or 46 )
+
+	local tr = util.TraceLine( { start = pivot, endpos = desired, filter = { body, seat }, mask = MASK_SOLID_BRUSHONLY } )
+	if tr.Hit then
+		desired = tr.HitPos - sm:Forward() * 12
+	end
+
+	return { origin = desired, angles = sm, fov = fov }
+end )
+
+-- the player model draws while we orbit around the hull
+hook.Add( "ShouldDrawLocalPlayer", "contention_heli_draw", function( ply )
+	local seat = ply:GetVehicle()
+	if not IsValid( seat ) then return end
+	local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
+	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
+	return true
+end )
+
+-- camera cache cleanup when a hull is removed
+hook.Add( "EntityRemoved", "contention_heli_camclean", function( ent )
+	camSmooth[ ent:EntIndex() ] = nil
+end )
+
+end -- CLIENT
