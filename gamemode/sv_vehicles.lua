@@ -456,18 +456,76 @@ function CON.Vehicles.TauThink( veh, dt )
 	state.prevAttack2 = attack2Down
 end
 
--- Mount telemetry -------------------------------------------------------------
--- While chasing the live report "vehicles do spawn but i can't seem to enter
--- them": logs a use press on one of OUR live vehicles (throttled to 1/s per
--- player) and confirms real entries. A silent ENGINE mount refusal - the use
--- press prints but no entry line follows - would then prove the mount path,
--- instead of being invisible.
-hook.Add( "PlayerUse", "contention_veh_uselog", function( ply, ent )
-	if not IsValid( ent ) or not CON.Vehicles.IsLive( ent ) then return end
-	if ( ply.conLastUseLog or 0 ) > CurTime() then return end
-	ply.conLastUseLog = CurTime() + 1
-	print( string.format( "[Contention] %s pressed USE on %s (owner team %d).",
-		ply:Nick(), ent:GetClass(), ent:GetNWInt( "con_owner", 0 ) ) )
+-- Mount chauffeur --------------------------------------------------------------
+-- Engine mount gating kept silently refusing entry we could not influence
+-- (the whole "can't enter vehicles" thread - live report persisted through
+-- the Unlock fix), so ALL mounts on our vehicles are now Lua-routed: press E
+-- on a live body or on one of its buried pods and the server seats you.
+--   * jeep body            -> driver seat
+--   * apc / heli hull      -> free pod (pilot first, gunner as the fallback)
+--   * any parented pod     -> that seat, or the other one when it is taken
+-- The engine's own paths still run - guards below make the two attempts
+-- idempotent, so whoever wins, you end up seated. Exiting stays engine-side.
+hook.Add( "PlayerUse", "contention_veh_mount", function( ply, ent )
+	if not IsValid( ent ) then return end
+	if not ply:Alive() or ply:InVehicle() then return end -- seated: engine handles the exit
+	if ply:GetNWBool( "con_editing", false ) then return end -- despawned Zeus body
+
+	local function mount( seatEnt, note )
+		if not IsValid( seatEnt ) then return end
+		ply:EnterVehicle( seatEnt )
+		if note then CON.Chat( ply, note ) end
+		-- deterministic confirmation channel: PlayerEnteredVehicle may or may
+		-- not fire for a Lua mount depending on build, this print never lies
+		print( string.format( "[Contention] %s mounted %s.", ply:Nick(), seatEnt:GetClass() ) )
+	end
+
+	local function freePod( body )
+		if not IsValid( body ) or not body.seats then return nil end
+		local pilot = body:GetSeat( "pilot" )
+		if IsValid( pilot ) and not IsValid( pilot:GetDriver() ) then return pilot end
+		local gunner = body:GetSeat( "gunner" )
+		if IsValid( gunner ) and not IsValid( gunner:GetDriver() ) then return gunner end
+		return nil
+	end
+
+	-- a POD pressed directly: reach its owning body through the NW reference
+	local podBody = ent.GetNWEntity and ent:GetNWEntity( "con_vehicle" ) or nil
+	if IsValid( podBody ) and CON.Vehicles.IsLive( podBody ) then
+		if not IsValid( ent:GetDriver() ) then
+			mount( ent )
+		else
+			local other = freePod( podBody )
+			if other then
+				mount( other, "That seat was taken - taking the next free one." )
+			else
+				CON.Chat( ply, "Vehicle full - every seat is taken." )
+			end
+		end
+		return
+	end
+
+	-- one of OUR live bodies (jeep hull, APC hull, heli hull)
+	if not CON.Vehicles.IsLive( ent ) then return end
+	if ( ply.conLastUseLog or 0 ) <= CurTime() then
+		ply.conLastUseLog = CurTime() + 1
+		print( string.format( "[Contention] %s pressed USE on %s (owner team %d).",
+			ply:Nick(), ent:GetClass(), ent:GetNWInt( "con_owner", 0 ) ) )
+	end
+
+	if ent:GetClass() == "prop_vehicle_jeep" then
+		mount( ent )
+		return
+	end
+
+	local pod = freePod( ent )
+	if pod then
+		mount( pod )
+	elseif not ent.seats then
+		CON.Chat( ply, "Seats still building - try again in a second." )
+	else
+		CON.Chat( ply, "Vehicle full - every seat is taken." )
+	end
 end )
 
 hook.Add( "PlayerEnteredVehicle", "contention_veh_entered", function( ply, vehicle )

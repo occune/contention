@@ -626,10 +626,18 @@ function CON.TurretRelations()
 				end
 			end
 			-- vehicles are prop-based scripted ents; relationships apply the
-			-- same way the gunship module handles them
+			-- same way the gunship module handles them. NEUTRAL vehicles
+			-- (owner 0, e.g. an unteammed helicopter marker) must NOT read
+			-- D_HT or every deployed turret blasts parked unclaimed helis
+			-- (live report: "bots attack it (its neutral)").
 			for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
 				if other ~= t then
-					t:AddEntityRelationship( other, other:GetNWInt( "con_owner", 0 ) == teamId and D_LI or D_HT, 90 )
+					local otherOwner = other:GetNWInt( "con_owner", 0 )
+					if otherOwner == 0 then
+						t:AddEntityRelationship( other, D_NT, 90 )
+					else
+						t:AddEntityRelationship( other, otherOwner == teamId and D_LI or D_HT, 90 )
+					end
 				end
 			end
 		end
