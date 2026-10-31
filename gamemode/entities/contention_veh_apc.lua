@@ -543,6 +543,12 @@ end
 -- contention_apcsrvscan: the full -180..180 arc in 45-deg steps, 2.2 s
 -- per step, one printed marker per step for the notepad.
 -- contention_apcsrv <yaw> <pitch>: single explicit set + readback.
+-- contention_apcbase <yaw>: rest-axis decider - one explicit set held
+-- 6 s + a printed prompt to name the barrel in HULL terms; the notes
+-- from 0 / +90 / -90 / 180 tune GUN_YAW_BASE for the server sweep.
+-- (Server concommand callbacks receive (ply, cmd, args): naming the
+-- third slot wrong reads the command-name STRING instead of numbers -
+-- the "every yoke ran as 0 0" trap.)
 local function rosettaStep( body, yawDegrees, index, total )
 	if not IsValid( body ) then return end
 	body:SetPoseParameter( "vehicle_weapon_yaw", yawDegrees )
@@ -573,8 +579,9 @@ concommand.Add( "contention_apcsrvscan", function( _, _ )
 	end
 end )
 
-concommand.Add( "contention_apcsrv", function( _, args )
-	local yaw, pitch = tonumber( args[ 1 ] ) or 0, tonumber( args[ 2 ] ) or 0
+concommand.Add( "contention_apcsrv", function( _, _, args )
+	local argtable = args or {}
+	local yaw, pitch = tonumber( argtable[ 1 ] ) or 0, tonumber( argtable[ 2 ] ) or 0
 	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
 		if IsValid( body ) then
 			body:SetPoseParameter( "vehicle_weapon_yaw", yaw )
@@ -582,6 +589,35 @@ concommand.Add( "contention_apcsrv", function( _, args )
 			local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
 			print( string.format( "[Contention] APC srv yoke y p ->( %g %g )  srv readback %g.",
 				yaw, pitch, okY and syaw or -999 ) )
+		end
+	end
+end )
+
+-- TEMP rest-axis decider (same lifecycle as the other rosetta tools;
+-- remove with the idle-state report): contention_apcbase <deg> snaps
+-- the turret to ONE explicit angle through the sticky server channel
+-- and holds it 6 s (the con_gunhold NWBool stands the client sweep
+-- down), then asks the tester to name the barrel's direction in HULL
+-- terms from one fixed standing spot. Notes taken at 0 / +90 / -90 /
+-- 180 anchor pose -> visual against the hull itself - the last datum
+-- GUN_YAW_BASE needs before the server-side sweep ships.
+concommand.Add( "contention_apcbase", function( _, _, args )
+	local argtable = args or {}
+	local yaw = math.NormalizeAngle( tonumber( argtable[ 1 ] ) or 0 )
+	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
+		if IsValid( body ) then
+			body:SetNWBool( "con_gunhold", true )
+			timer.Simple( 6, function()
+				if IsValid( body ) then body:SetNWBool( "con_gunhold", false ) end
+			end )
+			body:SetPoseParameter( "vehicle_weapon_yaw", yaw )
+			body:SetPoseParameter( "vehicle_weapon_pitch", 0 )
+			local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
+			print( string.format(
+				"[Contention] APC base decider: pose set to %g (srv readback %s), held 6 s." ..
+				" STAND IN ONE FIXED SPOT and name the barrel in HULL terms:" ..
+				" nose, 90deg right of nose, 90deg left of nose, or back.",
+				yaw, okY and string.format( "%g", syaw ) or "n/a" ) )
 		end
 	end
 end )
