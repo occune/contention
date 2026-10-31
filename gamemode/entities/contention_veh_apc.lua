@@ -422,14 +422,20 @@ function ENT:Think()
 			self.conLastSrvYaw, self.conLastSrvPitch = syaw, spitch
 			self.conSrvGunTicks = ( self.conSrvGunTicks or 0 ) + 1
 			if self.conSrvGunTicks % 5 == 0 then
+				local hullYaw = body:GetAngles().y
+				local parts = {}
+				local pls = player.GetAll()
+				for i = 1, #pls do
+					local p = pls[ i ]
+					parts[ #parts + 1 ] = string.format( "%s: eye y( %.0f ) hull-rel( %.0f )",
+						p:Nick(), p:EyeAngles().y, math.NormalizeAngle( p:EyeAngles().y - hullYaw ) )
+				end
 				local drv = body:GetDriver()
 				local seat = ( IsValid( drv ) and drv:GetVehicle() ) or nil
-				local aim = ( IsValid( seat ) and seat.con_aim ) or angle_zero
-				print( string.format( "[Contention] APC srv gun keepalive: pose y p( %g %g )  eye y p( %.1f %.1f )  aim y p( %.1f %.1f ).",
-					syaw, spitch,
-					IsValid( drv ) and drv:EyeAngles().y or 0,
-					IsValid( drv ) and drv:EyeAngles().p or 0,
-					aim.y, aim.p ) )
+				print( string.format( "[Contention] APC srv gun keepalive: pose y p( %g %g )  hull y( %.0f )  aim y( %.0f )  | %s.",
+					syaw, spitch, hullYaw,
+					( IsValid( seat ) and seat.con_aim ) and seat.con_aim.y or 0,
+					( #parts > 0 and table.concat( parts, " | " ) ) or "no players" ) )
 			end
 		end
 	end
@@ -525,6 +531,60 @@ function ENT:LaunchRocket( shooter )
 	rocket:EmitSound( ROCKET_IGNITE, 90, math.random( 98, 106 ) )
 	self:EmitSound( ROCKET_WAV, 100, math.random( 92, 100 ) )
 end
+
+-- TEMP srv-channel rosetta kit (remove with the idle-state report):
+-- the networked pose parameter is the ONE sticky channel here - the
+-- vanilla turret machinery's own writes stream to every client (the
+-- mysteriously parked +90), while client writes die inside a network
+-- tick. So the rosetta (pose value -> barrel direction) must be taken
+-- through server sets. These two console commands run server-side from
+-- the tester's console; they also stamp the con_gunhold NWBool so the
+-- client sweep stands down and stops fighting the replication.
+-- contention_apcsrvscan: the full -180..180 arc in 45-deg steps, 2.2 s
+-- per step, one printed marker per step for the notepad.
+-- contention_apcsrv <yaw> <pitch>: single explicit set + readback.
+local function rosettaStep( body, yawDegrees, index, total )
+	if not IsValid( body ) then return end
+	body:SetPoseParameter( "vehicle_weapon_yaw", yawDegrees )
+	body:SetPoseParameter( "vehicle_weapon_pitch", 0 )
+	local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
+	print( string.format( "[Contention] APC srv scan step %d/%d: yaw %g (srv readback %s).",
+		index, total, yawDegrees, okY and string.format( "%g", syaw ) or "n/a" ) )
+end
+
+concommand.Add( "contention_apcsrvscan", function( _, _ )
+	local steps = { -180, -135, -90, -45, 0, 45, 90, 135, 180 }
+	local bodies = {}
+	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
+		if IsValid( body ) then
+			body:SetNWBool( "con_gunhold", true )
+			timer.Simple( 22, function()
+				if IsValid( body ) then body:SetNWBool( "con_gunhold", false ) end
+			end )
+			bodies[ #bodies + 1 ] = body
+		end
+	end
+	for _, body in ipairs( bodies ) do
+		for i, v in ipairs( steps ) do
+			timer.Simple( ( i - 1 ) * 2.2, function()
+				rosettaStep( body, v, i, #steps )
+			end )
+		end
+	end
+end )
+
+concommand.Add( "contention_apcsrv", function( _, args )
+	local yaw, pitch = tonumber( args[ 1 ] ) or 0, tonumber( args[ 2 ] ) or 0
+	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
+		if IsValid( body ) then
+			body:SetPoseParameter( "vehicle_weapon_yaw", yaw )
+			body:SetPoseParameter( "vehicle_weapon_pitch", pitch )
+			local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
+			print( string.format( "[Contention] APC srv yoke y p ->( %g %g )  srv readback %g.",
+				yaw, pitch, okY and syaw or -999 ) )
+		end
+	end
+end )
 
 -- Hull mounting for the engine body: the driver enters the ENGINE seat via
 -- EnterVehicle - the same call the shared router makes for the jeep body -
@@ -740,12 +800,17 @@ local function apcDriveGun( body, dt )
 
 	local driver = body:GetDriver()
 	local aim = body:GetNWAngle( "con_gunaim" )
-	-- TEMP pose-yoke hold: while set (the contention_apcpose command
-	-- stamps it), the sweep stands down - no chase, no writes - so a
-	-- yoked pose value can live in the params; the heartbeat keeps
-	-- printing so the readback shows how fast - and to what - another
-	-- mechanism puts the params back.
-	local hold = body.conGunHold and CurTime() < body.conGunHold
+	-- TEMP pose-yoke hold: while set (the yoke commands or the
+	-- server-side rosetta scan stamp it), the sweep stands down - no
+	-- chase, no writes - so a yoked pose value can live in the params;
+	-- the heartbeat keeps printing so the readback shows how fast -
+	-- and to what - another mechanism puts the params back.
+	local hold = false
+	if body.conGunHold and CurTime() < body.conGunHold then
+		hold = true
+	elseif body:GetNWBool( "con_gunhold", false ) then
+		hold = true
+	end
 	local yawRate, pitchRate = GUN_YAW_RATE, GUN_PITCH_RATE
 	local desYaw, desPitch = GUN_YAW_BASE, 0
 	if not hold and IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
