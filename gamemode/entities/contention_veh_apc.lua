@@ -117,6 +117,14 @@ local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 -- re-enter our own collision mesh).
 local MUZZLE = Vector( 0, 28, 100 )
 
+-- Rocket muzzle, separate: the turret src works for FireBullets (bullets
+-- self-exclude the shooter) but sits INSIDE the hull AABB (MDL extents end
+-- at z 136.8, and x 0 / y 28 is mid-hull) - a physical rpg_missile born
+-- there detonates on its own hull, exactly the failure the heli's clung
+-- mines proved. z 175 parks the muzzle ~38 units above the roof; steep-down
+-- launches can still graze the roof (a roof tube is not a bombing sight).
+local ROCKET_MUZZLE = Vector( 0, 55, 175 )
+
 if SERVER then
 
 -- Seat switching key map (shared with PlayerButtonDown below)
@@ -426,6 +434,22 @@ end
 function ENT:FireTurret( shooter )
 	local dir = shooter:GetAimVector()
 	if dir:Length() < 0.05 then return end
+
+	-- TEMP triage for the live "turret axis" report (one line per ~0.6 s
+	-- while firing; remove when the report closes): the shots use the same
+	-- replicated eye angles the client camera does, yet the tester sees
+	-- shots leave wrong after turning the hull. This logs the eye, the hull
+	-- and the eye against the HULL frame - if the eye rides the parented
+	-- hull, the local pair stays stable while turning; if it does not, the
+	-- local yaw slides by the hull's turn.
+	if not self.probeNext or CurTime() >= self.probeNext then
+		self.probeNext = CurTime() + 0.6
+		local a = dir:Angle()
+		local la = self:WorldToLocalAngles( a )
+		print( string.format(
+			"[Contention] APC turret probe: eye py( %.1f %.1f )  hull y( %.1f )  aim-in-hull py( %.1f %.1f )",
+			a.p, a.y, self:GetAngles().y, la.p, la.y ) )
+	end
 	local src = self:LocalToWorld( MUZZLE )
 	self.cannonSwap = not self.cannonSwap
 	-- raw file playback (no sound-script dependency on this install)
@@ -449,7 +473,7 @@ function ENT:FireTurret( shooter )
 end
 
 function ENT:LaunchRocket( shooter )
-	local src = self:LocalToWorld( MUZZLE )
+	local src = self:LocalToWorld( ROCKET_MUZZLE )
 	local dir = shooter:GetAimVector()
 	dir:Normalize()
 
