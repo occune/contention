@@ -320,6 +320,35 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		end
 	end
 
+	-- Stim tooltip --------------------------------------------------------------
+	-- ONE extract owns every stim read (live report: the old draw lived in
+	-- the SWEP, which only runs while the stim is HELD, so swapping to a gun
+	-- or climbing into a vehicle wiped the only indicator of an active
+	-- boost). The server con_stim NWBool spans the whole active window:
+	--   * stim running            -> "STIM ACTIVE - x.xs" + duration bar
+	--   * stim merely held, idle  -> ready / recharging read at the same spot
+	if lp:Alive() then
+		local active = lp:GetNWBool( "con_stim", false )
+		local wep = lp:GetActiveWeapon()
+		local holding = IsValid( wep ) and wep:GetClass() == "contention_stim"
+		if active or holding then
+			local col = Color( 150, 220, 255, 255 )
+			if active then
+				local left = math.max( lp:GetNWFloat( "con_stimends", 0 ) - CurTime(), 0 )
+				local frac = math.Clamp( left / math.max( CON.GetConfig( "StimDuration", 8 ), 0.01 ), 0, 1 )
+				draw.SimpleText( "STIM ACTIVE - " .. string.format( "%.1fs", left ), "DermaDefaultBold", w / 2, h - 170, col, TEXT_ALIGN_CENTER )
+				surface.SetDrawColor( 20, 20, 20, 180 )
+				surface.DrawRect( w / 2 - 120, h - 154, 240, 8 )
+				surface.SetDrawColor( 90, 200, 255, 230 )
+				surface.DrawRect( w / 2 - 118, h - 152, 236 * frac, 4 )
+			else
+				local left = math.max( lp:GetNWFloat( "con_stimready", 0 ) - CurTime(), 0 )
+				draw.SimpleText( left > 0 and ( "Stim: recharging - " .. string.format( "%.1fs", left ) ) or "Stim: ready",
+					"DermaDefaultBold", w / 2, h - 170, col, TEXT_ALIGN_CENTER )
+			end
+		end
+	end
+
 	drawCenterNotices()
 
 	-- ammo / vehicle status

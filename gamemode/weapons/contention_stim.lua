@@ -53,6 +53,7 @@ function SWEP:PrimaryAttack()
 	ply.stimEnds = CurTime() + CFG( "StimDuration", 8 )
 	ply:SetNWBool( "con_stim", true )
 	ply:SetNWFloat( "con_stimready", ply.stimReadyAt )
+	ply:SetNWFloat( "con_stimends", ply.stimEnds )
 
 	local class = CON.GetClassOrDefault( ply.conClass )
 	ply:SetRunSpeed( class.speeds.run * 1.45 )
@@ -61,8 +62,13 @@ function SWEP:PrimaryAttack()
 	ply:EmitSound( "Weapon_StunStick.Activate", 75, math.random( 105, 120 ) )
 
 	timer.Simple( CFG( "StimDuration", 8 ), function()
-		if not IsValid( ply ) or not ply:Alive() then return end
+		if not IsValid( ply ) then return end
+		-- ALWAYS clear the networked flag, dead or alive: the old early-return
+		-- left con_stim true forever after dying mid-boost, which read to the
+		-- HUD as a permanent stim. Dead players skip only the speed restore
+		-- (respawn re-applies the class speeds anyway).
 		ply:SetNWBool( "con_stim", false )
+		if not ply:Alive() then return end
 		if ply.conClass then
 			local c = CON.GetClassOrDefault( ply.conClass )
 			ply:SetRunSpeed( c.speeds.run )
@@ -86,13 +92,9 @@ end
 
 if CLIENT then
 
-local COOLDOWN_COLOR = Color( 150, 220, 255 )
-
-function SWEP:DrawHUD()
-	local ply = LocalPlayer()
-	if not IsValid( ply ) then return end
-	local left = math.max( 0, ( ply:GetNWFloat( "con_stimready", 0 ) ) - CurTime() )
-	draw.SimpleText( left > 0 and ( "Stim: " .. string.format( "%.1f", left ) .. "s" ) or "Stim: ready", "DermaDefaultBold", ScrW() / 2, ScrH() - 170, COOLDOWN_COLOR, TEXT_ALIGN_CENTER )
-end
+-- The tooltip draws cl_hud.lua (both realms read the con_stim NWBool /
+-- con_stimends float there), so NOTHING shows while the stim is merely
+-- selected - a SWEP-side draw only works while held, which read as
+-- "tooltip missing" the moment its user swapped to a gun (live report).
 
 end -- CLIENT
