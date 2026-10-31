@@ -61,7 +61,7 @@ function ENT:CreateSeats()
 	}
 
 	for i, spot in ipairs( spots ) do
-		local pod = ents.Create( "prop_vehicle_prisonerpod" )
+		local pod = ents.Create( "prop_vehicle_prisoner_pod" )
 		if IsValid( pod ) then
 			pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
 			pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
