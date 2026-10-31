@@ -1056,6 +1056,13 @@ local function apcRenderGun( body, dt )
 	-- else: empty seat or the aim has not arrived yet - the nose POSE
 	-- (base 0 = hull front per the rosetta), at half rate.
 
+	-- TEMP instrument stash (remove with the yaw-mirror report): the
+	-- bone-watch row prints the exact des this chase targeted and its
+	-- mode, so a tester's steady "camera at front" sample pins the
+	-- whole chain: alpha -> des -> pose -> bone, one row, no guess.
+	body.conRenderMode = ( IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) ) and "drive" or "relax"
+	body.conDesYaw, body.conDesPitch = desYaw, desPitch
+
 	-- angle-space chase in our own Lua state, written last before draw;
 	-- the first-ever frame adopts the target directly (no sweep-in).
 	body.conGunYaw = approachPose( body.conGunYaw or desYaw, desYaw, yawRate * dt )
@@ -1104,6 +1111,15 @@ local function apcBoneWatch( body )
 		and grng.yMin + body:GetPoseParameter( "vehicle_weapon_yaw" ) * ( grng.yMax - grng.yMin )
 		or nil
 	local hullYaw = body:GetAngles().y
+	-- TEMP instrument columns (same lifecycle): aim/alpha/des/mode of
+	-- THIS frame, so a steady "camera at front" sample reads the whole
+	-- chain (alpha -> des -> pose -> bone) in ONE row and the tester's
+	-- visual claim can be matched to a row instead of interpolated.
+	local aimNw = body:GetNWAngle( "con_gunaim" )
+	local alpha = math.NormalizeAngle( aimNw.y - hullYaw )
+	local mode = body:GetNWBool( "con_svhold", false )
+		and "held" or ( body.conRenderMode or "?" )
+	local desS = body.conDesYaw ~= nil and string.format( "%g", body.conDesYaw ) or "n/a"
 	local rows = {}
 	for _, bone in ipairs( list ) do
 		local m = body:GetBoneMatrix( bone.i )
@@ -1124,8 +1140,9 @@ local function apcBoneWatch( body )
 			for k = 1, 8 do shown[ k ] = rows[ k ] end
 			shown[ #shown + 1 ] = string.format( "...plus %d more", #rows - 8 )
 		end
-		print( string.format( "[Contention] APC bone watch: hull y( %g ) pose y( %s ): ",
-			hullYaw, poseDeg and string.format( "%g", poseDeg ) or "n/a" ) .. table.concat( shown, "; " ) )
+		print( string.format( "[Contention] APC bone watch: mode( %s ) hull( %.1f ) aim( %.1f ) alp( %s ) des( %s ) pose( %s ): ",
+			mode, hullYaw, aimNw.y, string.format( "%g", alpha ), desS,
+			poseDeg and string.format( "%g", poseDeg ) or "n/a" ) .. table.concat( shown, "; " ) )
 	end
 end
 
