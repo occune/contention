@@ -131,6 +131,15 @@ if SERVER then
 -- Seat switching key map (shared with PlayerButtonDown below)
 local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] = 5 }
 
+local function crosshairDir( shooter )
+	local seat = shooter:GetVehicle()
+	if IsValid( seat ) and seat.GetNWAngle then
+		local ang = seat:GetNWAngle( "con_aim" )
+		if ang and not ang:IsZero() then return ang:Forward() end
+	end
+	return shooter:GetAimVector()
+end
+
 local function isEnemyOf( victim, shooter, body )
 	if not IsValid( victim ) then return false end
 	if victim == body then return false end
@@ -446,7 +455,7 @@ function ENT:Think()
 end
 
 function ENT:FireCannon( shooter )
-	local dir = shooter:GetAimVector()
+	local dir = crosshairDir( shooter )
 	if dir:Length() < 0.05 then return end
 	local src = self:LocalToWorld( Vector( 130, 0, -8 ) )
 	self.cannonSwap = not self.cannonSwap
@@ -471,7 +480,7 @@ function ENT:FireCannon( shooter )
 end
 
 function ENT:FireRocket( shooter )
-	local dir = shooter:GetAimVector()
+	local dir = crosshairDir( shooter )
 	dir:Normalize()
 	-- Gate FIRST, before any side effects: a fixed nose tube cannot serve
 	-- the rear arc (the missile would cross the fuselage and pop on it).
@@ -612,6 +621,12 @@ hook.Add( "CalcView", "contention_heli_3rdperson", function( ply, pos, ang, fov 
 	sm = LerpAngle( math.min( FrameTime() * 8, 1 ), sm, aim )
 	sm.r = 0
 	camSmooth[ id ] = sm
+
+	-- Broadcast the rendered view angle as this seat's crosshair: the
+	-- SERVER's weapons aim with it (crosshairDir) because the replicated
+	-- eye angle does not compose with the parented hull under freelook
+	-- (build 23 probe). Client-side networked-var writes replicate.
+	seat:SetNWAngle( "con_aim", sm )
 
 	local pivot = body:WorldSpaceCenter()
 	local dist = body.CamDistance or 280

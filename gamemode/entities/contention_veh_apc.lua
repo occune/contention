@@ -130,6 +130,24 @@ if SERVER then
 -- Seat switching key map (shared with PlayerButtonDown below)
 local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] = 5 }
 
+-- Aim channel: hull weapons must hit AT the shooter's crosshair. With
+-- limitview-0 freelook the server-replicated eye angle is the MOUSE's
+-- absolute world angle - it does NOT compose with the parented hull
+-- (build 23 probe: aim-in-hull == eye - hull exactly, and the eye slid
+-- while the hull turned) - so the server cannot read what the player
+-- actually aims at. Each occupant's CalcView broadcasts the angle it
+-- renders as the seat's networked "con_aim", and weapons read it here.
+-- Fallback: the replicated eye, for frames before the client's first
+-- write.
+local function crosshairDir( shooter )
+	local seat = shooter:GetVehicle()
+	if IsValid( seat ) and seat.GetNWAngle then
+		local ang = seat:GetNWAngle( "con_aim" )
+		if ang and not ang:IsZero() then return ang:Forward() end
+	end
+	return shooter:GetAimVector()
+end
+
 local function isEnemyOf( victim, shooter, body )
 	if not IsValid( victim ) then return false end
 	if victim == body then return false end
@@ -432,7 +450,7 @@ function ENT:Think()
 end
 
 function ENT:FireTurret( shooter )
-	local dir = shooter:GetAimVector()
+	local dir = crosshairDir( shooter )
 	if dir:Length() < 0.05 then return end
 
 	-- TEMP triage for the live "turret axis" report (one line per ~0.6 s
@@ -446,9 +464,12 @@ function ENT:FireTurret( shooter )
 		self.probeNext = CurTime() + 0.6
 		local a = dir:Angle()
 		local la = self:WorldToLocalAngles( a )
+		local seat = shooter:GetVehicle()
+		local nw = seat.GetNWAngle and seat:GetNWAngle( "con_aim" ) or Angle( 0, 0, 0 )
+		local nla = self:WorldToLocalAngles( nw )
 		print( string.format(
-			"[Contention] APC turret probe: eye py( %.1f %.1f )  hull y( %.1f )  aim-in-hull py( %.1f %.1f )",
-			a.p, a.y, self:GetAngles().y, la.p, la.y ) )
+			"[Contention] APC turret probe: eye py( %.1f %.1f )  nw py( %.1f %.1f )  hull y( %.1f )  aim-in-hull y( %.1f )  nw-in-hull y( %.1f )",
+			a.p, a.y, nw.p, nw.y, self:GetAngles().y, la.y, nla.y ) )
 	end
 	local src = self:LocalToWorld( MUZZLE )
 	self.cannonSwap = not self.cannonSwap
@@ -474,7 +495,7 @@ end
 
 function ENT:LaunchRocket( shooter )
 	local src = self:LocalToWorld( ROCKET_MUZZLE )
-	local dir = shooter:GetAimVector()
+	local dir = crosshairDir( shooter )
 	dir:Normalize()
 
 	-- Dumb-fire HL2 rocket: spawn, aim, launch. The engine class handles the
@@ -578,6 +599,12 @@ hook.Add( "CalcView", "contention_apc_3rdperson", function( ply, pos, ang, fov )
 	sm = LerpAngle( math.min( FrameTime() * 8, 1 ), sm, aim )
 	sm.r = 0
 	camSmooth[ id ] = sm
+
+	-- Broadcast the rendered view angle as this seat's crosshair: the
+	-- SERVER's weapons aim with it (crosshairDir) because the replicated
+	-- eye angle does not compose with the parented hull under freelook
+	-- (build 23 probe). Client-side networked-var writes replicate.
+	seat:SetNWAngle( "con_aim", sm )
 
 	local pivot = body:WorldSpaceCenter()
 	local dist = body.CamDistance or 250
