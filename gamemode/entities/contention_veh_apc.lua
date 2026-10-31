@@ -137,7 +137,8 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- NWAngle - co-writer immune - per RENDER frame, angle-space, written as
 -- the last word before the bones: the exact pre-43 chase architecture
 -- that testers confirmed tracking across builds 35-38, now fed the same
--- uplink and the rosetta-verified GUN_YAW_BASE 0.
+-- uplink and the rosetta-verified GUN_YAW_BASE 0 (retuned -90 in build
+-- 50 per the mesh law above).
 --
 -- SERVER side (build 43-44, kept): the stub Think still streams the
 -- intent into the pose params (with the >1 deg writer-heal) - the
@@ -151,29 +152,27 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- heal war from the other side. Rates: GUN_YAW_RATE 120 is the traverse
 -- pace testers validated across the chase era.
 --
--- Named enemy (build 46, OPEN): a YAW MIRROR on the live vehicle under
--- client writes ("camera front -> barrel left, camera back -> barrel
--- right" = visible ~ C - written pose, C ~ 90) while the UNmanned
--- rosetta and the idle/exit reports both prove pose 0 = hull front.
--- Both can only be true if something conjugates the yaw between the
--- pose value and the drawn bone - so the fix is instrumented, not
--- guessed: the client "APC bone watch" probe reads the DRAWN bones
--- (GetBoneMatrix) while driving, and the pasted rows say whether the
--- mirror is an affine conjugation (then the renderer sends C - alpha)
--- or a hull-frame confound (then GUN_YAW_BASE is retuned once). NO
--- constant changes until that data lands.
+-- Named enemy (build 50, CLOSED): the yaw mirror was never a mirror.
+-- The mesh-skew triple converged in one round: settled drive rows fit the
+-- bone law bone = pose - 180 within 0.6 deg (one row to 0.01), the tester's
+-- laser read put Gun_Base's forward straight BACK at pose ~0 while BOTH
+-- barrels - the real one AND the client-only ghost, whose params no writer
+-- can touch - sat HULL-LEFT. So the gun rig's skin is BAKED +90 deg off the
+-- pose value: barrel = pose + 90 in hull frame. Every layer reported since
+-- was consistent under that law: the des = alpha chase drew the barrel at
+-- alpha + 90, which IS "camera front -> left, camera back -> right", and
+-- the "idle/yoke fronts" reads rode the older stack's narrative rather
+-- than the mesh. The fix is the one-shot retune the promised data finally
+-- landed: GUN_YAW_BASE = -90 (send pose = alpha - 90 so the drawn barrel
+-- sits on the crosshair). The idle/exit NOSE park stays visually front -
+-- it now reads pose -90 in the mesh frame.
 --
--- Live rosetta (build 42, hull-anchored): contention_apcbase steps gave
--- the rig's axis from one standing spot - pose 0 renders the hull NOSE,
--- +90 the hull LEFT, -90 the hull RIGHT, +/-180 the back. The identity
--- map: the pose value IS the hull-relative bearing, so GUN_YAW_BASE is 0
--- (the build 35-41 rest-axis compensation -90 was carved from the
--- pre-rosetta visual reports and is retired). The one link NOT yet
--- anchored is the entity's angle frame against the hull nose (any
--- model-authored counter-rotation): the drive-round alpha notes (aim at
--- the nose / each side / the back, note the barrel) settle any residual
--- constant in GUN_YAW_BASE alone, and the pitch ask (aim up -> barrels
--- rise?) stays open with GUN_PITCH_SIGN the knob.
+-- Rosetta, mesh frame (builds 49-50, laser + ghost + bone-watch chain);
+-- if the tester yokes with contention_apcbase again, expect: pose 0 = hull
+-- LEFT, -90 = hull NOSE (the new rest), +90 = BACK, +/-180 = hull RIGHT.
+-- The probe columns keep printing the raw pose values, so a settled
+-- camera-front sight reads des( -90 ) pose( -90 ) bone( +90 ) - pink 90
+-- deg CCW of the barrel, not backwards.
 --
 -- Second rig fact (build 36, still in force): the desired pose must be
 -- normalized INTO the rig's arc AFTER the base shift, and the pursuit
@@ -183,7 +182,12 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- ground visibly backward across the seam ("turns back").
 local GUN_YAW_RATE = 120
 local GUN_PITCH_RATE = 70
-local GUN_YAW_BASE = 0
+-- The mesh-skew retune (build 50): the drawn barrel = pose + 90 in hull
+-- frame (bone law bone = pose - 180, plus the baked skin offset the
+-- ghost rig proved un-writable), so the base shifts the whole chain -90:
+-- pose = alpha - 90 puts the drawn barrel ON the crosshair, and the
+-- relax/nose park reads pose -90.
+local GUN_YAW_BASE = -90
 local GUN_PITCH_SIGN = 1
 
 if SERVER then
@@ -701,10 +705,10 @@ end
 -- contention_apcsrvscan: the full -180..180 arc in 45-deg steps, 2.2 s
 -- per step, one printed marker per step for the notepad.
 -- contention_apcsrv <yaw> <pitch>: single explicit set + readback.
--- contention_apcbase <yaw>: rest-axis decider - one explicit set held
--- 6 s + a printed prompt to name the barrel in HULL terms; the notes
--- from 0 / +90 / -90 / 180 tuned GUN_YAW_BASE for the server sweep.
--- (Server concommand callbacks receive (ply, cmd, args): naming the
+-- contention_apcbase <yaw>: raw pose set held 6 s + a printed prompt to
+-- name the barrel in HULL terms. Under the build-50 mesh frame the reads
+-- are: 0 -> hull LEFT, -90 -> hull NOSE, +90 -> BACK, +180/-180 -> hull
+-- RIGHT. (Server concommand callbacks receive (ply, cmd, args): naming the
 -- third slot wrong reads the command-name STRING instead of numbers -
 -- the "every yoke ran as 0 0" trap.)
 local function rosettaStep( body, yawDegrees, index, total )
@@ -1054,7 +1058,8 @@ local function apcRenderGun( body, dt )
 		desPitch = math.Clamp( GUN_PITCH_SIGN * aim.p, rng.pMin, rng.pMax )
 	end
 	-- else: empty seat or the aim has not arrived yet - the nose POSE
-	-- (base 0 = hull front per the rosetta), at half rate.
+	-- (mesh-frame rest GUN_YAW_BASE -90 = the drawn hull nose), at
+	-- half rate.
 
 	-- TEMP instrument stash (remove with the yaw-mirror report): the
 	-- bone-watch row prints the exact des this chase targeted and its
@@ -1207,9 +1212,10 @@ end )
 --           while aiming) along the replicated world aim - it is the line
 --           every LMB bullet and RMB rocket leaves along this frame.
 --   pink  - the GUN-RIG bone's own forward (APC.Gun_Base's matrix), the same
---           measure the bone watch reports; per the bone law (bone = pose -
---           180) it points ANTI-parallel to the visual barrel - at hull
---           pose 0 (front) the pink line must point straight BACK.
+--           measure the bone watch reports. Per the mesh law (build 50):
+--           bone = pose - 180 and barrel = pose + 90, so pink sits +90 CCW
+--           of the barrel - at the camera-front sight (pose -90) pink must
+--           point HULL-LEFT while the barrel fronts.
 -- Expect the BARREL graphic to sit between the two lines' agreement: green
 -- along the crosshair, pink exactly backwards. Anything else the tester sees
 -- on the barrel itself while both lines agree IS the remaining delta.
