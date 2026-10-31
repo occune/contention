@@ -454,6 +454,11 @@ hook.Add( "PlayerUse", "contention_apc_hullmount", function( ply, ent )
 	if not IsValid( stub ) then return end
 	if not ply:Alive() or ply:InVehicle() then return end
 	if ply:GetNWBool( "con_editing", false ) then return end
+	-- honor the exit lock: within half a second of leaving this rig, any
+	-- use on the hull is refused - the tail of the very press that ejected
+	-- a driver must not find the seat empty and re-mount it (live "i
+	-- can't leave only the drivers seat")
+	if ply.conExitLock and CurTime() < ply.conExitLock then return false end
 
 	local driver = ent:GetDriver()
 	if not IsValid( driver ) then
@@ -487,6 +492,17 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 	if not IsValid( body ) or body:GetClass() ~= "contention_veh_apc" then return end
 
 	if button == KEY_E then
+		-- pods exit natively; the engine driver seat's E goes through the
+		-- engine's own handling, which can wedge instead of exiting (live
+		-- report "confirmed, i can't leave only the drivers seat") - the
+		-- exit lock set on leave turns this press into a no-reseat path
+		ply:ExitVehicle()
+		return
+	end
+	if button == KEY_F then
+		-- deterministic leave for the whole rig: F is a key the engine
+		-- vehicle handling never looks at, so it cannot be wedged. The
+		-- flashlight's own F binding may toggle beside it - harmless.
 		ply:ExitVehicle()
 		return
 	end
@@ -529,6 +545,14 @@ hook.Add( "PlayerLeaveVehicle", "contention_apc_exit", function( ply, vehicle )
 	local body = vehicle.GetNWEntity and vehicle:GetNWEntity( "CombineVehicleParent" ) or nil
 	if not IsValid( body ) or body:GetClass() ~= "contention_veh_apc" then return end
 
+	-- exit lock (0.5 s), engine seat only: the E press that ejects the
+	-- driver keeps travelling and can re-dispatch a mount on the
+	-- now-empty hull in the same tick - the lock is what the hull-mount
+	-- hook honors to refuse it. Pod leaves stay instant to re-use.
+	if vehicle == body.engine then
+		ply.conExitLock = CurTime() + 0.5
+	end
+
 	local seatIdx = math.floor( vehicle:GetNWFloat( "con_seatnum", 1 ) )
 	local exitSpot = body.ExitOffsets and body.ExitOffsets[ seatIdx ] or body.ExitOffsets[ 1 ]
 	if not exitSpot then return end
@@ -546,6 +570,17 @@ hook.Add( "PlayerLeaveVehicle", "contention_apc_exit", function( ply, vehicle )
 		if not IsValid( ply ) or ply:InVehicle() then return end
 		ply:SetPos( pos )
 	end )
+end )
+
+-- Mount note: E exit on the engine driver seat can wedge engine-side (the
+-- live reports), so F is the deterministic leave key for the whole rig -
+-- teach it exactly when it matters, when a driver takes the engine seat.
+hook.Add( "PlayerEnteredVehicle", "contention_apc_exitnote", function( ply, vehicle )
+	if not IsValid( vehicle ) then return end
+	local stub = vehicle.contentionStub
+	if IsValid( stub ) and vehicle == stub.engine then
+		ply:ChatPrint( "Press F to leave the APC." )
+	end
 end )
 
 end -- SERVER
