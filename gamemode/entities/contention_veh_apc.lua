@@ -1,47 +1,62 @@
 AddCSLuaFile()
 
 -- ============================================================================
--- Combine APC (5 seats: Driver/Gunner + 4 Passengers) - standalone SENT.
+-- Combine APC (Driver + 4 Passenger pods) - standalone SENT, engine-body rig
+-- (build 26: the custom-driven hull was swapped for GMod's own
+-- prop_vehicle_apc, same live decision the jeep rides on).
 --
--- Architecture (per spec):
---   * anim base_gmodentity, spawnable, "Combine Vehicles" category
---   * one base physics prop (models/combine_apc.mdl) with parented
---     prop_vehicle_prisoner_pod seats via ENT:CreateSeat -> self.Pods
---     (seat 1 = driver/gunner, seats 2-5 = passengers)
---   * grounded drive authored in ENTITY:Think (straight SetVelocity/SetAngles
---     kinematics - the live-proven pattern these two shipped with; build 18's
---     motion-controller detour did not command the hull, live report "can't
---     drive"): floor-probe suspension, throttled forward force, steering from
---     IN_MOVELEFT/MOVERIGHT and strong lateral velocity damping.
---     combine_apc.mdl has its wheels baked into the collision mesh, so
---     gmod_ice friction + authored velocities replace a real vehicle script
---     (the spec's hover/suspension option).
---   * driver weapons in ENTITY:Think: top pulse turret (IN_ATTACK) and a dumb
---     rpg_missile (IN_ATTACK2) on cooldown
---   * combine_apc.mdl is authored 90 degrees off the usual +X forward: the
---     mesh nose lies along local +Y (MDL collision extents X 148 / Y 245;
---     the helicopter is the usual +X). The seat/exit/muzzle LOCAL tables
---     below are written in that real frame, so W drives nose-forward and
---     every pod faces the nose (live reports: "when i press W i drive
---     right", "it floats" - the old axes/ride height were authored on the
---     +X assumption)
+-- Architecture:
+--   * THIS class is an invisible CONTROLLER STUB: no model draw, no solid.
+--     It carries the vehicle-system identity keyed to contention_veh_apc -
+--     sv_vehicles' LIVE health/explode registry, the con_vehtype spawn def,
+--     the ownership NWs - plus the legacy seat API (self.seats,
+--     GetSeat/GetFreeSeat/GetOccupant).
+--   * Initialize spawns the REAL drivable body as a prop_vehicle_apc using
+--     GMod's own calibration scripts/vehicles/apc_gmod.txt (verified inside
+--     garrysmod_dir.vpk: four-wheel car spec with rubber tires, gears,
+--     boost, powerslide, dust, and the full apc engine sound states). The
+--     stub co-locates on the body (parented child, identity transform) so
+--     LocalToWorld, exits, seat spots and the camera pivot keep using the
+--     hull frame, and the body reports its damage and seat back to the stub
+--     through con_vehicle / CombineVehicleParent NWs.
+--   * DRIVER seat = the ENGINE body itself (seat 1 in the legacy numbering).
+--     First E on the hull seats the driver via ply:EnterVehicle - the same
+--     call the shared router uses for the jeep body; once the driver seat is
+--     taken, further Es fill the passenger pods and suppress the engine's
+--     own Use handling. Exiting stays engine-side (E when seated), and our
+--     outside-hull repositioning still runs for BOTH the engine seat and the
+--     pods through the parent NWs.
+--   * PASSENGERS ride prop_vehicle_prisoner_pod pods at legacy indexes 2-5
+--     (Pods[1] stays empty: seat 1 is the engine driver seat). con_role /
+--     con_seatnum / con_vehicle / CombineVehicleParent NWs unchanged.
+--   * Weapons fire against the CLIENT crosshair uplink - "con_aim" parked on
+--     the SEAT, now the engine body for the driver: top pulse turret
+--     (IN_ATTACK) and a dumb rpg_missile (IN_ATTACK2) on cooldown. Muzzles
+--     prefer the model's own attachments ("muzzle" for the turret, 
+--     "cannon_muzzle" for the roof tube - verified in combine_apc.mdl) and
+--     fall back to the local offsets if attachments ever fail to resolve.
+--   * Engine audio, wheel and chassis animation come from the engine vehicle
+--     controller itself (apc_gmod.txt vehicle_sounds + pose params) - the
+--     former Lua sound state machine and Think-authored kinematics are gone.
 --   * third-person orbit camera for ALL occupants (client), seat switching on
---     number keys 1-5 (PlayerButtonDown), outside-hull exits
---     (PlayerLeaveVehicle); seated player models are NOT drawn
+--     number keys (number keys swap among the passenger pods; the driver
+--     stays in the engine seat until he exits), outside-hull exits, all
+--     keyed through the parent NWs so the pods and the engine driver seat
+--     share one code path.
 --
 -- Content provenance verified against this install's VPKs:
---   * models/combine_apc.mdl ships in garrysmod_dir.vpk AND hl2_misc_dir.vpk;
---     the model carries the looping "idle" sequence (string-scanned), so
---     ResetSequence( "idle" ) cannot fail here ("spin" also exists - wheel
---     spin - and is deliberately not used, the deck animation stays subtle).
---   * seat script scripts/vehicles/prisoner_pod.txt + model
---     models/vehicles/prisoner_pod_inner.mdl ship in garrysmod_dir.vpk.
---   * the raw engine loops vehicles/apc/apc_idle1.wav and
---     vehicles/apc/apc_cruise_loop3.wav are disk-verified files and play
---     without any sound script; "Weapon_RPG.Single" and "Missile.Ignite" are
---     verified sound script names.
+--   * scripts/vehicles/apc_gmod.txt ships in garrysmod_dir.vpk; the sandbox
+--     "Combine APC" menu entry (lua/autorun/base_vehicles.lua) spawns the
+--     exact same class/script pair this rig rides.
+--   * combine_apc.mdl (hl2_misc_dir.vpk) carries the attachments muzzle,
+--     cannon_muzzle, gun_base and the vehicle_weapon yaw/pitch pose params.
+--   * the apc engine + weapon sound SCRIPT names (apc_engine_start/idle/stop,
+--     PropAPC.FireCannon/FireRocket) live in scripts/sounds/
+--     hl2_game_sounds_vehicles.txt; the raw engine loops
+--     (vehicles/apc/apc_start_loop3|apc_idle1|apc_cruise_loop3|
+--     apc_firstgear_loop1|apc_shutdown.wav) ship in hl2_sound_misc_dir.vpk.
 --
--- Edit the offset tables below to re-place seats, exits and the camera.
+-- Edit the offset tables below to re-place passenger seats, exits, camera.
 -- ============================================================================
 
 ENT.Type = "anim"
@@ -57,16 +72,16 @@ ENT.Category = "Combine Vehicles"
 ENT.Spawnable = true
 ENT.AdminOnly = false
 
+-- Icon/spawn convenience only: the stub itself never renders (NoDraw) -
+-- the visible hull is the spawned prop_vehicle_apc body.
 ENT.Model = "models/combine_apc.mdl"
 
--- keeps the looping "idle" deck animation advancing (Think holds the loop)
-ENT.AutomaticFrameAdvance = true
-
 -- Seat placement, LOCAL to the hull in the mesh's real frame: the nose is
--- +Y (see header), so +X is starboard. Every pod faces the nose (yaw +90).
--- Pods[1] is the driver/gunner, Pods[2]..Pods[5] are the passenger bay.
+-- +Y (verified MDL extent basis: X 148 / Y 245), so +X is starboard. Slot 1
+-- is the engine driver seat (no pod is built); slots 2-5 are the passenger
+-- pods. Every pod faces the nose (yaw +90).
 ENT.SeatOffsets = {
-	{ pos = Vector( 24, 55, 45 ),	ang = Angle( 0, 90, 0 ) },	-- 1: driver
+	{ pos = Vector( 24, 55, 45 ),	ang = Angle( 0, 90, 0 ) },	-- 1: ENGINE driver seat
 	{ pos = Vector( -26, 8, 48 ),	ang = Angle( 0, 90, 0 ) },	-- 2: passenger
 	{ pos = Vector( 26, 8, 48 ),	ang = Angle( 0, 90, 0 ) },	-- 3: passenger
 	{ pos = Vector( -26, -52, 48 ),	ang = Angle( 0, 90, 0 ) },	-- 4: passenger
@@ -74,9 +89,11 @@ ENT.SeatOffsets = {
 }
 
 -- Exit points, LOCAL to the hull, OUTSIDE the hull volume so riders never
--- rematerialize inside the physics mesh (index follows the seat).
+-- rematerialize inside the physics mesh. Index 1 serves the ENGINE driver's
+-- exit (the client's PlayerLeaveVehicle reads con_seatnum, which defaults
+-- to 1 for the engine seat), 2-5 the passenger pods.
 ENT.ExitOffsets = {
-	{ pos = Vector( 95, 95, 18 ) },		-- 1: driver, starboard-front
+	{ pos = Vector( 95, 95, 18 ) },		-- 1: driver (engine seat), starboard-front
 	{ pos = Vector( -95, 20, 18 ) },	-- 2: port
 	{ pos = Vector( 95, 20, 18 ) },		-- 3: starboard
 	{ pos = Vector( -95, -85, 18 ) },	-- 4: port-rear
@@ -87,42 +104,21 @@ ENT.ExitOffsets = {
 ENT.CamDistance = 250
 ENT.CamHeight = 62
 
--- Drive tuning. maxSpeed/reverseMax/accel carry the +25% speed bump from
--- build 22 (live request: "increase the APC driving speed for 25%"); the
--- ride behaviour itself is suspension + wheels-style damping)
-local DRIVE = {
-	maxSpeed = 300,		-- u/s forward (build 22: was 240)
-	reverseMax = 150,	-- u/s backward (build 22: was 120, same +25% scale)
-	accel = 250,		-- u/s^2 throttle response (build 22: was 200, scaled so the higher cap still comes up in useful time)
-	decel = 260,		-- u/s^2 when the throttle is released (rolling brake)
-	latDamp = 320,		-- u/s sideways bleed per second: wheels, not ice
-	steerRate = 70,		-- deg/s at full lock
-	pivotScale = 0.30,	-- steering authority while (almost) stationary
-	rideHeight = 2,		-- target origin-to-ground gap: the APC mesh origin sits
-						-- ON the ground-contact plane (MDL hull_min.z = 0),
-						-- anything larger floats the hull ("it floats")
-	suspension = 5.5,	-- spring gain on ride-height error (1/s)
-	suspSnap = 10,		-- vertical convergence toward the spring term
-	fallAccel = 640,	-- off-ledge drop acceleration (u/s^2)
-}
-
-local SND_IDLE = "vehicles/apc/apc_idle1.wav"
-local SND_CRUISE = "vehicles/apc/apc_cruise_loop3.wav"
 local CANNON_WAVS = { "weapons/airboat/airboat_gun_energy1.wav", "weapons/airboat/airboat_gun_energy2.wav" }
 local ROCKET_WAV = "Weapon_RPG.Single"	-- verified sound script name
 local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 
--- Turret muzzle, LOCAL to the hull in the mesh's real frame (top turret near
--- the nose, lifted clear of the deck line so a backward shot can never
--- re-enter our own collision mesh).
+-- Turret muzzle FALLBACK, LOCAL to the hull in the mesh's real frame. The
+-- primary muzzle is the model's own "muzzle" attachment (barrel tip of the
+-- turret MG - the engine may even move it with the turret); this local spot
+-- only serves if attachment lookup ever fails.
 local MUZZLE = Vector( 0, 28, 100 )
 
--- Rocket muzzle, separate: the turret src works for FireBullets (bullets
+-- Rocket muzzle FALLBACK: the turret src works for FireBullets (bullets
 -- self-exclude the shooter) but sits INSIDE the hull AABB (MDL extents end
--- at z 136.8, and x 0 / y 28 is mid-hull) - a physical rpg_missile born
--- there detonates on its own hull, exactly the failure the heli's clung
--- mines proved. z 175 parks the muzzle ~38 units above the roof; steep-down
--- launches can still graze the roof (a roof tube is not a bombing sight).
+-- at z 136.8) - a physical rpg_missile born there detonates on its own hull
+-- (the heli's clung-mines failure class). The primary launch point is the
+-- model's "cannon_muzzle" attachment; z 175 stays the known-safe fallback.
 local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 
 if SERVER then
@@ -174,105 +170,100 @@ local function isEnemyOf( victim, shooter, body )
 	return true
 end
 
--- Trace filter that also excludes the hull's own (parented) seat pods, which
--- would otherwise shadow the floor probe.
-local function podFilter( body )
-	local filter = { body }
-	for i = 1, #body.Pods do
-		local pod = body.Pods[ i ]
-		if IsValid( pod ) then filter[ #filter + 1 ] = pod end
+-- Muzzle resolver: prefer the model's own attachment (the engine - and its
+-- moving turret - owns the real barrel tip inside), fall back to the local
+-- offsets the legacy hull drove with.
+local function bodyMuzzle( body, attachmentName, fallbackLocal )
+	if IsValid( body ) and body.LookupAttachment then
+		local id = body:LookupAttachment( attachmentName )
+		if id and id > 0 then
+			local at = body:GetAttachment( id )
+			if at and at.Pos then return at.Pos end
+		end
 	end
-	return filter
-end
-
-function ENT:InternalPhysicsInit()
-	local ok = self:PhysicsInit( SOLID_VPHYSICS )
-	if not ok then
-		-- sensible fallback hull sized for combine_apc.mdl
-		self:PhysicsInitBox( Vector( -110, -60, -12 ), Vector( 110, 60, 95 ) )
-	end
-	self:SetSolid( SOLID_VPHYSICS )
-	self:SetMoveType( MOVETYPE_VPHYSICS )
-	self:SetUseType( SIMPLE_USE )
-
-	local phys = self:GetPhysicsObject()
-	if IsValid( phys ) then
-		phys:SetMass( 4200 )
-		-- The collision mesh carries static "wheels": engine friction would
-		-- fight the authored surface velocity every tick, so mute it and let
-		-- ENT:Think own rolling resistance (DRIVE.decel).
-		phys:SetMaterial( "gmod_ice" )
-		phys:EnableDrag( false )
-		-- Gravity stays OFF: ENT:Think authors motion directly, its suspension
-		-- spring and authored fall acceleration stand in for the engine.
-		phys:EnableGravity( false )
-		phys:Wake()
-	end
+	return body:LocalToWorld( fallbackLocal )
 end
 
 function ENT:Initialize()
-	local model = self.Model
-	-- self.Model (not the global ENT): the loader nils ENT after registration,
-	-- so methods can only reach class fields through the instance itself.
-	if not util.IsValidModel( model ) then
-		self:SetModel( "models/hunter/plates/plate2x3.mdl" )
-	else
-		self:SetModel( model )
-	end
-
-	self:InternalPhysicsInit()
-
 	self.Pods = {}
 	self.seats = self.Pods -- legacy alias: sv_vehicles' mount router reads .seats
-	self.aimYaw = self:GetAngles().yaw
-	self.sndState = nil
 	self.nextShot = 0
 	self.nextRocket = 0
 	self.cannonSwap = false
+	self.engine = nil
 
-	-- Engine loops bind to THIS hull; raw files, no sound scripts involved.
-	self.sndIdle = CreateSound( self, SND_IDLE )
-	self.sndCruise = CreateSound( self, SND_CRUISE )
+	-- The stub never renders and never collides: the engine body is the
+	-- only solid, visible object of this rig.
+	self:SetNoDraw( true )
+	self:SetSolid( SOLID_NONE )
+	self:SetNotSolid( true )
 
-	-- Seats land next tick (spawn physics must settle once first).
+	-- The real, engine-driven body: GMod ships this class with its own
+	-- calibration script and it drives like a four-wheel truck (wheel
+	-- physics, engine/gear audio states, dust, powerslide). Mirror the
+	-- jeep spawn path in sv_vehicles keyvalue-for-keyvalue.
+	local eng = ents.Create( "prop_vehicle_apc" )
+	if not IsValid( eng ) then
+		-- engine class missing on this install: the swap cannot run
+		print( "[Contention] Combine APC: prop_vehicle_apc unavailable - engine-body swap aborted." )
+		return
+	end
+	eng:SetKeyValue( "vehiclescript", "scripts/vehicles/apc_gmod.txt" )
+	eng:SetKeyValue( "VehicleLocked", "0" )
+	eng:SetModel( "models/combine_apc.mdl" )
+	eng:SetPos( self:GetPos() )
+	eng:SetAngles( self:GetAngles() )
+	eng:Spawn()
+	eng:Activate()
+	-- Lua-spawned engine vehicles can come up LOCKED on this engine even
+	-- with the VehicleLocked keyvalue at 0 (jeep precedent in sv_vehicles).
+	eng:Fire( "Unlock", "", 0 )
+
+	-- rig wiring: the stub rides the body (identity transform), and the
+	-- body channels its SYSTEM identity (health, lives, mounts, exits,
+	-- cameras) back to the stub through the same NWs the pods always used.
+	self:SetPos( eng:GetPos() )
+	self:SetAngles( eng:GetAngles() )
+	self:SetParent( eng )
+	self.engine = eng
+	eng.contentionStub = self
+	eng:SetNWEntity( "con_vehicle", self )
+	eng:SetNWEntity( "CombineVehicleParent", self )
+	self:DeleteOnRemove( eng )
+	print( "[Contention] Combine APC: engine body spawned (prop_vehicle_apc, GMod's apc_gmod.txt calibration)." )
+
+	-- Passenger pods land next tick (the parent transform must settle once).
 	timer.Simple( 0.1, function()
 		if not IsValid( self ) then return end
 		self:CreateSeats()
-		-- Deck animation: combine_apc.mdl carries the looping "idle" sequence;
-		-- ResetSequence does not accept a name right after SetModel, hence
-		-- this delayed tick.
-		local seq = self:LookupSequence( "idle" )
-		if seq ~= -1 then
-			self:ResetSequence( "idle" )
-			self:SetPlaybackRate( 1 )
-		end
 	end )
 end
 
 -- Spec: helper that spawns ONE seat pod. All editing is done by the tables
 -- above; this function is generic on purpose (drop-in copy for other hulls).
+-- Pods parent to the ENGINE BODY (the moving object), not the stub - the
+-- stub is a parented child of the same body either way.
 function ENT:CreateSeat( offsetPos, offsetAng, index, role )
 	local pod = ents.Create( "prop_vehicle_prisoner_pod" )
 	if not IsValid( pod ) then return nil end
 
 	pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
 	pod:SetKeyValue( "limitview", "0" )
-	-- Freelook: the driver's own mouse owns the eye angles. Build 21 briefly
-	-- removed this keyvalue and the pod's engine vehicle view took over, so
-	-- the driver's thirdperson would not turn (live report: "i cant turn my
-	-- thirdperson camera properly while driving the APC"). Safe to restore
-	-- here: the APC is steered by keyboard (steerRate) and nothing follows
-	-- eye angles, so there is no feedback loop to fear.
 	pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
 	pod:SetPos( self:LocalToWorld( offsetPos ) )
 	pod:SetAngles( self:LocalToWorldAngles( offsetAng ) )
 	pod:Spawn()
 	pod:Fire( "Unlock", "", 0 ) -- Lua-spawned vehicles can come up locked
-	pod:SetParent( self )
+	if IsValid( self.engine ) then
+		pod:SetParent( self.engine )
+	else
+		pod:SetParent( self )
+	end
 	pod:SetNoDraw( true ) -- the hull's own interior is the visual seat
 	pod:SetCollisionGroup( COLLISION_GROUP_IN_VEHICLE )
 	-- camera + seat-switch routing lands here; con_vehicle stays for the
-	-- gamemode's vehicle-health/HUD wiring
+	-- gamemode's vehicle-health/HUD wiring (and points at THIS stub, which
+	-- is the LIVE registry entity)
 	pod:SetNWEntity( "CombineVehicleParent", self )
 	pod:SetNWEntity( "con_vehicle", self )
 	pod:SetNWString( "con_role", role )
@@ -284,204 +275,124 @@ function ENT:CreateSeat( offsetPos, offsetAng, index, role )
 	return pod
 end
 
-local SEAT_ROLES = { "driver", "passenger", "passenger", "passenger", "passenger" }
+local SEAT_ROLES = { "engine", "passenger", "passenger", "passenger", "passenger" }
 
 function ENT:CreateSeats()
 	for i, spot in ipairs( self.SeatOffsets ) do
-		self:CreateSeat( spot.pos, spot.ang, i, SEAT_ROLES[ i ] or "passenger" )
+		local role = SEAT_ROLES[ i ] or "passenger"
+		-- slot 1 is the engine driver seat: no pod is built for it
+		if role ~= "engine" then
+			self:CreateSeat( spot.pos, spot.ang, i, role )
+		end
 	end
 end
 
 -- Seat lookup by role (legacy name used by the gamemode's mount router).
+-- Iterate by INDEX, not ipairs: Pods[1] is intentionally nil (engine seat)
+-- and ipairs stops on the first hole.
 function ENT:GetSeat( role )
-	for _, pod in ipairs( self.Pods ) do
+	for i = 1, #self.SeatOffsets do
+		local pod = self.Pods[ i ]
 		if IsValid( pod ) and pod:GetNWString( "con_role" ) == role then return pod end
 	end
 	return nil
 end
 
--- First free pod in definition order (also exposed for the mount router).
+-- First free pod in definition order (also exposed for the shared mount
+-- router). Skips the engine slot by construction.
 function ENT:GetFreeSeat()
-	for _, pod in ipairs( self.Pods ) do
+	for i = 1, #self.SeatOffsets do
+		local pod = self.Pods[ i ]
 		if IsValid( pod ) and not IsValid( pod:GetDriver() ) then return pod end
 	end
 	return nil
 end
 
+-- Legacy occupant lookup: seat 1 is now the ENGINE vehicle's driver seat.
 function ENT:GetOccupant( index )
+	if index == 1 then
+		if IsValid( self.engine ) then return self.engine:GetDriver() end
+		return nil
+	end
 	local pod = self.Pods[ index ]
 	if IsValid( pod ) then return pod:GetDriver() end
 	return nil
 end
 
--- E on the hull: first free seat in order (driver, then the passenger bay).
-function ENT:Use( activator, caller )
-	if not IsValid( activator ) or not activator:IsPlayer() then return end
-	if not activator:Alive() or activator:InVehicle() then return end
-	if not self.Pods or next( self.Pods ) == nil then
-		activator:ChatPrint( "Seats still building - try again in a second." )
-		return
-	end
-	local pod = self:GetFreeSeat()
-	if pod then
-		activator:EnterVehicle( pod )
-		return
-	end
-	activator:ChatPrint( "Vehicle full - every seat is taken." )
-end
-
--- Per-frame logic: MOVEMENT first (Think-authored kinematics - the pattern
--- this hull shipped with; build 18's motion-controller detour left it deaf
--- to input because returned motion data only applies with a SIM flag above
--- SIM_NOTHING, and manual velocity/angle sets inside PhysicsSimulate never
--- commanded the hull), then engine audio with speed-based loop switching,
--- driver turret (IN_ATTACK) and the rocket launcher (IN_ATTACK2).
+-- Per-frame logic on the stub: the engine body drives itself (wheel physics,
+-- gear audio, dust - all engine-side now), so the stub only has to poll the
+-- driver seat for the weapons: top pulse turret (IN_ATTACK) and the dumb
+-- rpg_missile (IN_ATTACK2).
 function ENT:Think()
-	self.AutomaticFrameAdvance = true
-
 	self:NextThink( CurTime() )
 	local dt = FrameTime()
 	if dt <= 0 then return true end
 
-	local driver = self:GetOccupant( 1 )
-	local phys = self:GetPhysicsObject()
+	local body = self.engine
+	if not IsValid( body ) then return true end
 
-	if IsValid( phys ) then
-		-- Floor probe: the suspension reference. World brushes only, so
-		-- debris, ragdolls and riders can never become the floor.
-		local pos = self:GetPos()
-		local floor = util.TraceLine( {
-			start = pos,
-			endpos = pos - Vector( 0, 0, DRIVE.rideHeight + 180 ),
-			filter = podFilter( self ),
-			mask = MASK_SOLID_BRUSHONLY,
-		} )
-		local floorDist = floor.Hit and ( pos.z - floor.HitPos.z ) or nil
+	-- con_vhp mirror: the repair welder (and any other hull-trace consumer)
+	-- reads the values off the entity the trace hits - the VISIBLE engine
+	-- body - so the stub's registry numbers are mirrored onto it. Unchanged
+	-- NW values do not produce replication traffic; lastMirroredHp guards
+	-- the compare.
+	local hp = self:GetNWFloat( "con_vhp", -1 )
+	if hp ~= self.lastMirroredHp then
+		self.lastMirroredHp = hp
+		body:SetNWFloat( "con_vhp", hp )
+		body:SetNWFloat( "con_vhpmax", self:GetNWFloat( "con_vhpmax", 1500 ) )
+	end
 
-		-- driver inputs
-		local steer = 0
-		local drive = 0
-		if IsValid( driver ) then
-			steer = ( driver:KeyDown( IN_MOVELEFT ) and 1 or 0 ) - ( driver:KeyDown( IN_MOVERIGHT ) and 1 or 0 )
-			drive = ( driver:KeyDown( IN_FORWARD ) and 1 or 0 ) - ( driver:KeyDown( IN_BACK ) and 1 or 0 )
+	local driver = body:GetDriver()
+	if not IsValid( driver ) then return true end
+
+	-- TEMP swap-triage probe (one line per ~0.6 s while driven; remove when
+	-- the swap settles): engine-regime facts in one line - the engine
+	-- seat's replicated eye against the uplinked camera and the hull yaw
+	-- (is the engine eye hull-composed like the pods were, rows said?),
+	-- whether the engine itself animates the turret gun pose params, and
+	-- the drive speed proof (is the engine driving at all).
+	if not self.probeNext or CurTime() >= self.probeNext then
+		self.probeNext = CurTime() + 0.6
+		local eye = driver:GetAimVector():Angle()
+		local seat = driver:GetVehicle()
+		local cam = ( IsValid( seat ) and seat.con_aim ) or Angle( 0, 0, 0 )
+		if body.conPoseYaw == nil then
+			body.conPoseYaw = body:FindPoseParameter( "vehicle_weapon_yaw" )
 		end
-
-		-- Drive axes in the MESH's real frame: the nose is local +Y (see the
-		-- header; the helicopter's +X convention does not apply here), the
-		-- lateral axis is local +X. Measured and rebuilt on the same basis
-		-- vectors, so forward/lateral reconstruction stays exact.
-		local fwd = -self:GetRight()	-- mesh nose (local +Y)
-		local right = self:GetForward()	-- mesh starboard (local +X)
-		local vel = phys:GetVelocity()
-		local fwdSpeed = vel:Dot( fwd )
-		local latSpeed = vel:Dot( right )
-
-		-- throttle / rolling resistance
-		local targetSpeed = 0
-		if drive > 0 then targetSpeed = DRIVE.maxSpeed elseif drive < 0 then targetSpeed = -DRIVE.reverseMax end
-		local rate = DRIVE.accel
-		if drive == 0 then rate = DRIVE.decel end
-		fwdSpeed = math.Approach( fwdSpeed, targetSpeed, rate * dt )
-
-		-- lateral damping: this is what turns gmod_ice into "wheels"
-		latSpeed = math.Approach( latSpeed, 0, DRIVE.latDamp * dt )
-		if math.abs( latSpeed ) < 8 then latSpeed = 0 end
-
-		-- steering: rate input, authority grows with speed; reversing flips
-		-- the turn direction like a real car
-		local speedFrac = math.min( math.abs( fwdSpeed ) / DRIVE.maxSpeed, 1 )
-		local turnRate = DRIVE.steerRate * ( DRIVE.pivotScale + ( 1 - DRIVE.pivotScale ) * speedFrac )
-		if steer ~= 0 then
-			local turnSign = steer
-			if fwdSpeed < -20 then turnSign = -turnSign end
-			self.aimYaw = math.NormalizeAngle( self.aimYaw + turnSign * turnRate * dt )
-		end
-
-		-- vertical: spring the hull to the ride height over floor, free fall
-		-- (authored gravity) when airborne
-		local upSpeed
-		if floorDist then
-			local err = DRIVE.rideHeight - floorDist -- positive = settle lower
-			upSpeed = math.Approach( vel.z, math.Clamp( err * DRIVE.suspension, -220, 260 ), DRIVE.suspSnap * dt )
+		local idY = body.conPoseYaw
+		local poseStr
+		if idY and idY >= 0 then
+			poseStr = string.format( "gun pose yaw( %.2f )", body:GetPoseParameter( idY ) )
 		else
-			upSpeed = vel.z - DRIVE.fallAccel * dt
+			poseStr = "gun pose( none )"
 		end
-
-		local newVel = fwd * fwdSpeed + right * latSpeed
-		newVel.z = upSpeed
-		phys:SetVelocity( newVel )
-
-		-- pitch and roll stay parked flat, so the 4200-unit hull can never
-		-- torque over or snag an edge
-		phys:SetAngles( Angle( 0, self.aimYaw, 0 ) )
-
-		phys:Wake()
+		print( string.format(
+			"[Contention] APC+engine probe: eye py( %.1f %.1f )  cam py( %.1f %.1f )  hull y( %.1f )  %s  vel( %.0f )",
+			eye.p, eye.y, cam.p, cam.y, body:GetAngles().y, poseStr, body:GetVelocity():Length() ) )
 	end
 
-	-- Engine loop: starts when Pods[1] is occupied, stops when empty. Idle
-	-- and cruise swap on speed with hysteresis so the border never flickers.
-	if not self.sndIdle then self.sndIdle = CreateSound( self, SND_IDLE ) end
-	if not self.sndCruise then self.sndCruise = CreateSound( self, SND_CRUISE ) end
-
-	if IsValid( driver ) then
-		local speed = math.abs( self:GetVelocity():Dot( -self:GetRight() ) ) -- speed along the mesh nose
-		if not self.sndState then
-			self.sndState = "idle"
-			self.sndIdle:Play()
-		elseif self.sndState == "idle" and speed > 150 then
-			self.sndState = "cruise"
-			self.sndIdle:Stop()
-			self.sndCruise:Play()
-		elseif self.sndState == "cruise" and speed < 115 then
-			self.sndState = "idle"
-			self.sndCruise:Stop()
-			self.sndIdle:Play()
-		end
-	elseif self.sndState then
-		self.sndIdle:Stop()
-		self.sndCruise:Stop()
-		self.sndState = nil
+	-- driver weapons; the hull is the Inflictor-standing STUB (tiny, not
+	-- solid), so FireBullets/rockets self-exclude exactly as before
+	local now = CurTime()
+	if driver:KeyDown( IN_ATTACK ) and now >= self.nextShot then
+		self.nextShot = now + 0.14
+		self:FireTurret( driver )
 	end
-
-	if IsValid( driver ) then
-		local now = CurTime()
-		if driver:KeyDown( IN_ATTACK ) and now >= self.nextShot then
-			self.nextShot = now + 0.14
-			self:FireTurret( driver )
-		end
-		if driver:KeyDown( IN_ATTACK2 ) and now >= self.nextRocket then
-			self.nextRocket = now + 4.5
-			self:LaunchRocket( driver )
-		end
+	if driver:KeyDown( IN_ATTACK2 ) and now >= self.nextRocket then
+		self.nextRocket = now + 4.5
+		self:LaunchRocket( driver )
 	end
 
 	return true
 end
 
 function ENT:FireTurret( shooter )
+	local body = IsValid( self.engine ) and self.engine or self
 	local dir = crosshairDir( shooter )
 	if dir:Length() < 0.05 then return end
 
-	-- TEMP triage for the live "turret axis" report (one line per ~0.6 s
-	-- while firing; remove when the report closes): logs the replicated
-	-- eye, the uploaded CAMERA angle (cam) and the hull yaw. Build 24
-	-- proved two things at once: the uploaded NW channel read as 0.0
-	-- (clientside NW writes do not reach the server), and the replicated
-	-- eye is the hull-composed pointer (eye tracked the hull turn with the
-	-- mouse provably static). This paste decides whether the net uplink
-	-- works and whether the shots track the crosshair.
-	if not self.probeNext or CurTime() >= self.probeNext then
-		self.probeNext = CurTime() + 0.6
-		local a = dir:Angle()
-		local la = self:WorldToLocalAngles( a )
-		local seat = shooter:GetVehicle()
-		local cam = seat.con_aim or Angle( 0, 0, 0 )
-		local cla = self:WorldToLocalAngles( cam )
-		print( string.format(
-			"[Contention] APC turret probe: eye py( %.1f %.1f )  cam py( %.1f %.1f )  hull y( %.1f )  aim-in-hull y( %.1f )  cam-in-hull y( %.1f )",
-			a.p, a.y, cam.p, cam.y, self:GetAngles().y, la.y, cla.y ) )
-	end
-	local src = self:LocalToWorld( MUZZLE )
+	local src = bodyMuzzle( body, "muzzle", MUZZLE )
 	self.cannonSwap = not self.cannonSwap
 	-- raw file playback (no sound-script dependency on this install)
 	self:EmitSound( CANNON_WAVS[ self.cannonSwap and 2 or 1 ], 100, math.random( 94, 108 ) )
@@ -504,7 +415,8 @@ function ENT:FireTurret( shooter )
 end
 
 function ENT:LaunchRocket( shooter )
-	local src = self:LocalToWorld( ROCKET_MUZZLE )
+	local body = IsValid( self.engine ) and self.engine or self
+	local src = bodyMuzzle( body, "cannon_muzzle", ROCKET_MUZZLE )
 	local dir = crosshairDir( shooter )
 	dir:Normalize()
 
@@ -524,9 +436,42 @@ function ENT:LaunchRocket( shooter )
 	self:EmitSound( ROCKET_WAV, 100, math.random( 92, 100 ) )
 end
 
--- Seat switching: number keys 1-5 while seated swap to an EMPTY seat without
--- leaving the vehicle (exit + re-enter in the same tick; the orbit camera is
--- anchored to the hull, so the swap is visually seamless).
+-- Hull mounting for the engine body: the driver enters the ENGINE seat via
+-- EnterVehicle - the same call the shared router makes for the jeep body -
+-- and later pressers fill the passenger pods. The engine's own Use is
+-- suppressed in both paths so exactly one of the two outcomes can happen
+-- (the shared router adds its own idempotence guards the same way).
+hook.Add( "PlayerUse", "contention_apc_hullmount", function( ply, ent )
+	if not IsValid( ent ) or ent:GetClass() ~= "prop_vehicle_apc" then return end
+	local stub = ent.contentionStub
+	if not IsValid( stub ) then return end
+	if not ply:Alive() or ply:InVehicle() then return end
+	if ply:GetNWBool( "con_editing", false ) then return end
+
+	local driver = ent:GetDriver()
+	if not IsValid( driver ) then
+		-- drive: the engine seat accepts (the Unlock input ran at spawn)
+		ply:EnterVehicle( ent )
+		print( string.format( "[Contention] %s mounted %s (driver).", ply:Nick(), ent:GetClass() ) )
+		return false
+	end
+
+	-- driver seat taken: fill the passenger bay instead
+	local pod = stub.GetFreeSeat and stub:GetFreeSeat() or nil
+	if IsValid( pod ) then
+		ply:EnterVehicle( pod )
+		print( string.format( "[Contention] %s mounted %s (passenger).", ply:Nick(), pod:GetClass() ) )
+		return false
+	end
+	ply:ChatPrint( "Vehicle full - every seat is taken." )
+	return false
+end )
+
+-- Seat switching: number keys 2-5 while seated swap to an EMPTY passenger
+-- pod without leaving the vehicle (exit + re-enter in the same tick; the
+-- orbit camera is anchored to the hull stub, so the swap is visually
+-- seamless). Key 1 is a no-op from the driver's engine seat (Pods[1] stays
+-- nil) and from pods alike.
 hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 	local idx = SEAT_KEYS[ button ]
 	if not idx then return end
@@ -547,7 +492,10 @@ end )
 
 -- Exit repositioning: drop exiting players OUTSIDE the hull so they never
 -- rematerialize inside the physics mesh. Delayed one tick; skips when the
--- player re-seated within the same frame (seat switching above).
+-- player re-seated within the same frame (seat switching above). Runs for
+-- BOTH the engine driver seat and the pods: the engine body carries the
+-- CombineVehicleParent stub on purpose, and con_seatnum defaults to 1 (the
+-- driver's exit slot) for it.
 hook.Add( "PlayerLeaveVehicle", "contention_apc_exit", function( ply, vehicle )
 	if not IsValid( vehicle ) then return end
 	local body = vehicle.GetNWEntity and vehicle:GetNWEntity( "CombineVehicleParent" ) or nil
@@ -559,8 +507,11 @@ hook.Add( "PlayerLeaveVehicle", "contention_apc_exit", function( ply, vehicle )
 
 	local seatPos = vehicle:GetPos()
 	local desired = body:LocalToWorld( exitSpot.pos )
-	-- trace so walls and other hull geometry never block the exit
-	local tr = util.TraceLine( { start = seatPos, endpos = desired, filter = { body, vehicle }, mask = MASK_SOLID } )
+	-- trace so walls and other hull geometry never block the exit; the
+	-- engine body must be in the filter too or the exiting driver wedges
+	-- against the hull's own collision (the stub is not solid)
+	local eng = body.engine
+	local tr = util.TraceLine( { start = seatPos, endpos = desired, filter = { body, vehicle, eng }, mask = MASK_SOLID } )
 	local pos = tr.Hit and ( tr.HitPos - tr.Normal * 18 ) or desired
 
 	timer.Simple( 0, function()
@@ -569,31 +520,25 @@ hook.Add( "PlayerLeaveVehicle", "contention_apc_exit", function( ply, vehicle )
 	end )
 end )
 
-function ENT:OnRemove()
-	if self.sndIdle then
-		self.sndIdle:Stop()
-		self.sndIdle = nil
-	end
-	if self.sndCruise then
-		self.sndCruise:Stop()
-		self.sndCruise = nil
-	end
-end
-
 end -- SERVER
 
 if CLIENT then
 
 -- Explicit draw: the engine's default draw lives in the base class, and our
 -- classes cannot rely on a base at registration time (see the header note).
+-- The controller stub is NoDraw - only the engine body renders - so bail
+-- before DrawModel just in case.
 function ENT:Draw()
+	if self:GetNoDraw() then return end
 	self:DrawModel()
 end
 
--- Third-person orbit for EVERY occupant (driver + passengers): the camera
--- sits behind the player's mouse-aim angles, anchored to the hull center,
--- with an anti-clip trace; mouse look spins the seat's eye angles and this
--- view follows.
+-- Third-person orbit for EVERY occupant (engine driver + passengers): the
+-- camera sits behind the player's mouse-aim angles, anchored to the hull
+-- stub (parented to, and co-located with, the engine body), with an
+-- anti-clip trace; mouse look spins the seat's eye angles and this view
+-- follows. The seat's con_aim uplink below is what the SERVER aims hull
+-- weapons with - see the note in the SERVER block.
 local camSmooth = {}
 
 hook.Add( "CalcView", "contention_apc_3rdperson", function( ply, pos, ang, fov )
