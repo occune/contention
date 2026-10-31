@@ -398,6 +398,26 @@ function ENT:Think()
 		body:SetNWFloat( "con_vhpmax", self:GetNWFloat( "con_vhpmax", 1500 ) )
 	end
 
+	-- TEMP srv gun-fact probe (~every 2 s per body; removed with the
+	-- idle-state report): the engine body's own pose params, the
+	-- driver's SERVER eye angles, and the uplinked crosshair parked
+	-- here - the three candidate follow-targets for whatever vanilla
+	-- machinery aims the visible turret. pcall'd per the house rule.
+	if not self.conSrvGunProbe or CurTime() >= self.conSrvGunProbe then
+		self.conSrvGunProbe = CurTime() + 2
+		local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
+		local okP, spitch = pcall( body.GetPoseParameter, body, "vehicle_weapon_pitch" )
+		local drv = body:GetDriver()
+		local seat = ( IsValid( drv ) and drv:GetVehicle() ) or nil
+		local aim = ( IsValid( seat ) and seat.con_aim ) or angle_zero
+		print( string.format( "[Contention] APC srv gun: pose y p( %s %s )  eye y p( %.1f %.1f )  aim y p( %.1f %.1f ).",
+			okY and string.format( "%.2f", syaw ) or "n/a",
+			okP and string.format( "%.2f", spitch ) or "n/a",
+			IsValid( drv ) and drv:EyeAngles().y or 0,
+			IsValid( drv ) and drv:EyeAngles().p or 0,
+			aim.y, aim.p ) )
+	end
+
 	local driver = body:GetDriver()
 	if not IsValid( driver ) then return true end
 
@@ -704,9 +724,15 @@ local function apcDriveGun( body, dt )
 
 	local driver = body:GetDriver()
 	local aim = body:GetNWAngle( "con_gunaim" )
+	-- TEMP pose-yoke hold: while set (the contention_apcpose command
+	-- stamps it), the sweep stands down - no chase, no writes - so a
+	-- yoked pose value can live in the params; the heartbeat keeps
+	-- printing so the readback shows how fast - and to what - another
+	-- mechanism puts the params back.
+	local hold = body.conGunHold and CurTime() < body.conGunHold
 	local yawRate, pitchRate = GUN_YAW_RATE, GUN_PITCH_RATE
 	local desYaw, desPitch = GUN_YAW_BASE, 0
-	if IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
+	if not hold and IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
 		-- Normalize AFTER the base shift: the shift lives in angle
 		-- space, and clamping the raw shift pinned the whole "more than
 		-- 90 deg right of the nose" aim branch onto pose -180 (build
@@ -735,7 +761,11 @@ local function apcDriveGun( body, dt )
 	-- the draw - the idle-state smoking gun. NOTE: all pairs here print
 	-- in (yaw, pitch) order, labels included.
 	local mode = "relax"
-	if IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then mode = "drive" end
+	if hold then
+		mode = "hold"
+	elseif IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
+		mode = "drive"
+	end
 	if not body.conGunHeart or CurTime() >= body.conGunHeart then
 		body.conGunHeart = CurTime() + 0.6
 		local ryaw, rpitch = body:GetPoseParameter( "vehicle_weapon_yaw" ), body:GetPoseParameter( "vehicle_weapon_pitch" )
@@ -744,6 +774,7 @@ local function apcDriveGun( body, dt )
 			mode, aim.y, aim.p, desYaw, desPitch, body.conGunYaw, body.conGunPitch,
 			rng.yMin + ryaw * ( rng.yMax - rng.yMin ), rng.pMin + rpitch * ( rng.pMax - rng.pMin ) ) )
 	end
+	if hold then return end
 
 	body.conGunYaw = approachPose( body.conGunYaw or 0, desYaw, yawRate * dt )
 	body.conGunPitch = approachPose( body.conGunPitch or 0, desPitch, pitchRate * dt )
@@ -757,6 +788,39 @@ end
 -- is the last word on the values before the bones are drawn. Build 33's
 -- Think-time sweep lost that race - by render time the controller's
 -- parked zeros had won again (the live "the barrel doesn't move").
+-- TEMP pose yoke (remove with the idle-state report; WRAPS the CLIENT
+-- block on purpose so the tester's console command can never be routed
+-- to a server-side duplicate): snaps every gated APC's gun-rig pose
+-- params to explicit angles through the SAME call the sweep uses, prints
+-- the IMMEDIATE readback (raw 0-1 plus remapped degrees), and stamps a
+-- 4 s hold so the sweep's chase doesn't eat the yoked value. Whatever
+-- the idle mystery is, this interrogates the render path directly: a
+-- barrel that obeys the yoke at all = the render follows pose params;
+-- a barrel that ignores it (especially while driving) = another channel
+-- owns the visuals and the whole pose-param campaign was camo.
+if CLIENT then
+	concommand.Add( "contention_apcpose", function( _, _, args )
+		local yaw, pitch = tonumber( args[ 1 ] ) or 0, tonumber( args[ 2 ] ) or 0
+		for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
+			if IsValid( body ) and IsValid( body:GetNWEntity( "con_vehicle" ) ) then
+				body.conGunHold = CurTime() + 4
+				body:SetPoseParameter( "vehicle_weapon_yaw", yaw )
+				body:SetPoseParameter( "vehicle_weapon_pitch", pitch )
+				if body.InvalidateBoneCache then body:InvalidateBoneCache() end
+				local ryaw, rpitch = body:GetPoseParameter( "vehicle_weapon_yaw" ), body:GetPoseParameter( "vehicle_weapon_pitch" )
+				local crng = body.conGunRanges
+				local decY, decP = "?", "?"
+				if crng then
+					decY = string.format( "%g", crng.yMin + ryaw * ( crng.yMax - crng.yMin ) )
+					decP = string.format( "%g", crng.pMin + rpitch * ( crng.pMax - crng.pMin ) )
+				end
+				print( string.format( "[Contention] APC pose yoke y p ->( %g %g )  instant readback raw( %.3f %.3f )  deg( %s %s ). sweep resumes in 4 s.",
+					yaw, pitch, ryaw, rpitch, decY, decP ) )
+			end
+		end
+	end )
+end
+
 hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
 	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
 		if IsValid( body ) then
