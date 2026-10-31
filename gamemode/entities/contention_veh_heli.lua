@@ -11,10 +11,12 @@ AddCSLuaFile()
 --   * movement authored in ENTITY:Think (straight SetVelocity/SetAngles
 --     kinematics on the physics object - the live-proven pattern these two
 --     shipped with; build 18's motion-controller detour did not command the
---     hull, live report "can't drive / can't fly"); hull yaw follows the
---     pilot's mouse DELTAS - an absolute-aim chase never converges once the
---     rider's eye angles ride the parented seat (live report: entering the
---     pilot seat spun the heli)
+--     hull, live report "can't drive / can't fly"); hull yaw AND pitch
+--     rate-cap toward the pilot's UPLOADED camera heading (seat.con_aim,
+--     parked by the APC-owned "contention_setvehaim" receiver) - NEVER the
+--     replicated eye: the server's eye is the hull-composed pointer, so
+--     chasing it feeds the hull's own rotation back into itself (live
+--     report: entering the pilot seat spun the heli)
 --   * weapons and think services in ENTITY:Think, third-person orbit camera
 --     for ALL occupants (client); seated player models are NOT drawn (live
 --     report: "you dont have to render the playmodels when inside of a
@@ -132,17 +134,14 @@ if SERVER then
 local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] = 5 }
 
 -- Shared camera uplink: the shooter's CLIENT renders the crosshair its own
--- orbit camera follows, so the server must learn the true aim from it. The
--- earlier NW attempt failed outright - networked vars written CLIENTSIDE
--- do not reach the server (build 24 probe read 0.0 0.0 back) - hence this
--- net channel. THE RECEIVER IS OWNED BY contention_veh_apc; this file
--- only parks the AddNetworkString behind the gate. Duplicate net.Receive
--- registrations are last-wins in GMod, and the heli loads later - the
--- build 33 gun hand-off died exactly that way: the APC's receiver (which
--- publishes the gun aim NWAngle) was silently replaced by this file's
--- identical-but-narrower one (live heartbeats read "aim p y( 0.0 0.0 )"
--- forever). One receiver, one owner. The APC's version parks seat.con_aim
--- for BOTH vehicles; the heli flight chase reads it below, unchanged.
+-- orbit camera follows, so the server must learn the true aim from it.
+-- Networked vars written CLIENTSIDE do not reach the server (the build 24
+-- probe read 0.0 0.0 back), hence this net channel. THE RECEIVER IS OWNED
+-- BY contention_veh_apc - net.Receive is last-wins and the heli loads
+-- later, so a duplicate here would silently replace the APC's one (which
+-- parks seat.con_aim for BOTH vehicles and publishes the gun-rig aim).
+-- One receiver, one owner; this file only parks the AddNetworkString
+-- behind the gate, and the flight chase below reads seat.con_aim.
 if not CONTENTION_VEH_AIM_REGISTERED then
 	CONTENTION_VEH_AIM_REGISTERED = true
 	util.AddNetworkString( "contention_setvehaim" )
@@ -402,9 +401,8 @@ function ENT:Think()
 		end
 		phys:SetVelocity( velNew )
 
-		-- roll stays cosmetic; the pilot's look now drives BOTH the yaw and
-		-- the actual hull pitch (visPitch was a decaying cosmetic trim until
-		-- the look-pitch follow replaced it)
+		-- roll is purely cosmetic; the chase above drives BOTH the yaw
+		-- and the actual hull pitch
 		self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
 		phys:SetAngles( Angle( self.aimPitch, self.aimYaw, self.visRoll ) )
 
@@ -482,16 +480,14 @@ end
 function ENT:FireRocket( shooter )
 	local dir = crosshairDir( shooter )
 	dir:Normalize()
-	-- Gate FIRST, before any side effects: a fixed nose tube cannot serve
-	-- the rear arc (the missile would cross the fuselage and pop on it).
+	-- Gate FIRST, before any side effects: rear-arc attempts cost no
+	-- cooldown (the ROCKET_GATE note holds the geometry).
 	if dir:Dot( self:GetForward() ) < ROCKET_GATE then return end
 
 	local src = self:LocalToWorld( ROCKET_MUZZLE )
 
-	-- Dumb-fire HL2 rocket: spawn, aim, launch (same launcher the APC runs;
-	-- the muzzle sits ahead of the nose so the missile is born clear of the
-	-- hull's collision mesh - the dropped mines proved projectiles spawned
-	-- inside it cling to the hull).
+	-- Dumb-fire HL2 rocket: spawn, aim, launch (same launcher the APC
+	-- runs; muzzle clearance per the ROCKET_MUZZLE note).
 	local rocket = ents.Create( "rpg_missile" )
 	if not IsValid( rocket ) then
 		print( "[Contention] Hunter-chopper: rpg_missile unavailable, shot skipped." )
@@ -595,9 +591,8 @@ end -- SERVER
 if CLIENT then
 
 -- Explicit draw: the engine's default draw lives in the base class, and our
--- classes cannot rely on a base at registration time (see the header note).
--- Build 19 rendered only because this function existed; dropping it in
--- build 20 made both hulls vanish again.
+-- classes cannot rely on a base at registration time (see the header note)
+-- - without this override the hull does not render at all.
 function ENT:Draw()
 	self:DrawModel()
 end
@@ -623,10 +618,10 @@ hook.Add( "CalcView", "contention_heli_3rdperson", function( ply, pos, ang, fov 
 	camSmooth[ id ] = sm
 
 	-- Upload the angle this seat's client actually renders: the SERVER's
-	-- weapons/flight aim with it (crosshairDir / the flight chase). GMod
-	-- networked vars written clientside do NOT reach the server (build 24
-	-- probe proved it), so this travels over net. Sends only when the
-	-- smoothed view changed - an idle mouse sends nothing.
+	-- weapons/flight aim with it (crosshairDir / the flight chase). This
+	-- travels over net because vars written clientside don't reach the
+	-- server. Sends only when the smoothed view changed - an idle mouse
+	-- sends nothing.
 	if not seat.conAimSent
 		or math.abs( sm.p - seat.conAimSent.p ) > 0.3
 		or math.abs( math.NormalizeAngle( sm.y - seat.conAimSent.y ) ) > 0.3 then
