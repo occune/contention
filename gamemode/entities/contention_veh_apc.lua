@@ -1,68 +1,41 @@
 AddCSLuaFile()
 
 -- ============================================================================
--- Combine APC (Driver + 4 Passenger pods) - standalone SENT, engine-body rig
--- (build 26: the custom-driven hull was swapped for GMod's own
--- prop_vehicle_apc, same live decision the jeep rides on).
+-- Combine APC: driver + 4 passenger pods - standalone engine-body SENT.
+-- The custom-driven hull was swapped for GMod's prop_vehicle_apc (the jeep
+-- precedent), so the driving, audio and animation are the engine's own.
 --
 -- Architecture:
---   * THIS class is an invisible CONTROLLER STUB: no model draw, no solid.
---     It carries the vehicle-system identity keyed to contention_veh_apc -
---     sv_vehicles' LIVE health/explode registry, the con_vehtype spawn def,
---     the ownership NWs - plus the legacy seat API (self.seats,
+--   * This class is an invisible controller stub (no draw, no solid). It
+--     carries the vehicle-system identity keyed to contention_veh_apc -
+--     sv_vehicles' health/explode registry, the con_vehtype spawn def, the
+--     ownership NWs - plus the legacy seat API (self.seats,
 --     GetSeat/GetFreeSeat/GetOccupant).
---   * Initialize spawns the REAL drivable body as a prop_vehicle_apc using
---     GMod's own calibration scripts/vehicles/apc_gmod.txt (verified inside
---     garrysmod_dir.vpk: four-wheel car spec with rubber tires, gears,
---     boost, powerslide, dust, and the full apc engine sound states). The
---     stub co-locates on the body (parented child, identity transform) so
---     LocalToWorld, exits, seat spots and the camera pivot keep using the
---     hull frame, and the body reports its damage and seat back to the stub
---     through con_vehicle / CombineVehicleParent NWs.
---   * DRIVER seat = the ENGINE body itself (seat 1 in the legacy numbering).
---     First E on the hull seats the driver via ply:EnterVehicle - the same
---     call the shared router uses for the jeep body; once the driver seat is
---     taken, further Es fill the passenger pods and suppress the engine's
---     own Use handling. Exiting stays engine-side (E when seated), and our
---     outside-hull repositioning still runs for BOTH the engine seat and the
---     pods through the parent NWs.
---   * PASSENGERS ride prop_vehicle_prisoner_pod pods at legacy indexes 2-5
---     (Pods[1] stays empty: seat 1 is the engine driver seat). con_role /
---     con_seatnum / con_vehicle / CombineVehicleParent NWs unchanged.
---   * Weapons fire against the CLIENT crosshair uplink - "con_aim" parked on
---     the SEAT, now the engine body for the driver: top pulse turret
---     (IN_ATTACK) and a dumb rpg_missile (IN_ATTACK2) on cooldown. Muzzles
---     prefer the model's own attachments ("muzzle" for the turret,
---     "cannon_muzzle" for the roof tube - verified in combine_apc.mdl) and
---     fall back to the local offsets if attachments ever fail to resolve.
---   * The visible BARRELS follow the same aim: the CLIENT renderer chases
---     the body's con_gunaim NWAngle per render frame into the model's
---     vehicle_weapon_yaw/pitch pose params, last word before the bones -
---     the pose PARAM netvars are contested by engine C++, so the render
---     never sources from them (the server sweep still streams + heals
---     the params for diagnostics; see the tunables note and the CLIENT
---     block).
---   * Engine audio, wheel and chassis animation come from the engine vehicle
---     controller itself (apc_gmod.txt vehicle_sounds + pose params) - the
---     former Lua sound state machine and Think-authored kinematics are gone.
---   * third-person orbit camera for ALL occupants (client), seat switching on
---     number keys (number keys swap among the passenger pods; the driver
---     stays in the engine seat until he exits), outside-hull exits, all
---     keyed through the parent NWs so the pods and the engine driver seat
---     share one code path.
+--   * Initialize spawns the real drivable body (prop_vehicle_apc on GMod's
+--     scripts/vehicles/apc_gmod.txt, verified in garrysmod_dir.vpk; the
+--     sandbox menu APC is the same class+script pair). The stub co-locates
+--     on the body (parented child, identity transform); the body channels
+--     its system identity back through con_vehicle / CombineVehicleParent.
+--   * Seat 1 IS the engine body; pods 2-5 are prop_vehicle_prisoner_pods
+--     (Pods[1] stays empty). E enters, number keys swap pods, E/F leave;
+--     everything keys through the parent NWs so both seat kinds share one
+--     mount/exit path.
+--   * Weapons aim at the CLIENT crosshair: the orbit camera (CLIENT, below)
+--     net-uplinks the angle it renders ("contention_setvehaim"), the
+--     receiver parks it on the seat (con_aim, server weapons read that)
+--     and replicates it as the body's con_gunaim for the turret renderer.
+--   * Muzzles are HULL-FIXED local offsets resolved with body:LocalToWorld.
+--     Engine attachment data is undependable on this rig (the live "shots
+--     from 0, 0, 0" report), so the attachment preference stays OFF.
+--   * The drawn turret is rendered by the CLIENT chase from con_gunaim,
+--     written last-word before the bones - the pose PARAM netvars are
+--     contested by engine C++, so nothing sources from them (tunables
+--     note + the CLIENT renderer).
 --
--- Content provenance verified against this install's VPKs:
---   * scripts/vehicles/apc_gmod.txt ships in garrysmod_dir.vpk; the sandbox
---     "Combine APC" menu entry (lua/autorun/base_vehicles.lua) spawns the
---     exact same class/script pair this rig rides.
---   * combine_apc.mdl (hl2_misc_dir.vpk) carries the attachments muzzle,
---     cannon_muzzle, gun_base and the vehicle_weapon yaw/pitch pose params.
---   * the apc engine + weapon sound SCRIPT names (apc_engine_start/idle/stop,
---     PropAPC.FireCannon/FireRocket) live in scripts/sounds/
---     hl2_game_sounds_vehicles.txt; the raw engine loops
---     (vehicles/apc/apc_start_loop3|apc_idle1|apc_cruise_loop3|
---     apc_firstgear_loop1|apc_shutdown.wav) ship in hl2_sound_misc_dir.vpk.
---
+-- Provenance verified against this install's VPKs: scripts/vehicles/
+-- apc_gmod.txt + base_vehicles.lua in garrysmod_dir.vpk, combine_apc.mdl
+-- (pose params, hull extents) in hl2_misc_dir.vpk, vehicle sound scripts
+-- in hl2_game_sounds_vehicles.txt.
 -- Edit the offset tables below to re-place passenger seats, exits, camera.
 -- ============================================================================
 
@@ -117,82 +90,54 @@ local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 
 -- Muzzles, LOCAL to the hull in the mesh's real frame - resolved with
 -- body:LocalToWorld, the same proven sync realm as the seat spots and
--- exit points (the live report "shots are being shot from the 0, 0, 0"
--- says the engine-side attachment data is not dependable on this rig,
--- the attachment preference is OFF entirely). MUZZLE sits at the turret
--- top bar; ROCKET_MUZZLE sits above the roof tube - z 175 clears the
--- hull AABB (extents end at z 136.8): a rocket born INSIDE the hull
--- detonates on its own hull (the heli's clung-mines failure class).
+-- exit points (the live "shots are being shot from the 0, 0, 0" report:
+-- engine-side attachment data is not dependable on this rig, so the
+-- attachment preference is OFF entirely). MUZZLE sits at the turret top
+-- bar.
+--
+-- Cannon birth law (build 53): the bullet is born at LocalToWorld(
+-- MUZZLE ) + dir * GUN_MUZZLE_ARM - a SHORT, FIXED arm along the beam
+-- that hugs the turret roof and rides pitch/yaw with the aim, so the
+-- tracer reads as leaving the drawn barrel at every angle. Births past
+-- the far hull-OBB face instead (build 52's hull-slot law) sat up to
+-- tens of units off the rig on steep aims - "tracers flying in the
+-- air". Never-stick was never about the birth point: FireBullets'
+-- IgnoreEntity = body is what self-excludes the hull.
 local MUZZLE = Vector( 0, 28, 100 )
+local GUN_MUZZLE_ARM = 24
+-- above the roof tube: z 175 clears the hull AABB (extents end at z
+-- 136.8) - a rocket born INSIDE the hull detonates on its own hull
+-- (the heli's clung-mines failure class).
 local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 
--- Turret traverse: the CLIENT renders from the CLEAN channel. The pose
--- PARAM netvars are CONTESTED by engine C++ (mid-drive the writers wrap
--- the intent every tick, ON TOP of the spawn/exit park "init -> 90" -
--- proven by the build 43-45 instrument chain), so a smoother chained to
--- that value piped the writer's parks straight into the render. The
--- renderer below instead chases the body's con_gunaim NWAngle -
--- co-writer immune - per RENDER frame, angle-space, written as the last
--- word before the bones: the exact pre-43 chase architecture that
--- testers confirmed tracking across builds 35-38 and through the
--- per-state rosetta of builds 50-51, now fed the same uplink
--- (per-state bases: the driver branch carries the occupancy +90
--- compensation).
+-- Turret traverse: the CLIENT renders from the CLEAN channel - the
+-- body's con_gunaim NWAngle, chased per render frame, angle-space,
+-- written as the LAST word before the bones. The pose PARAM netvars are
+-- CONTESTED by engine C++ (the spawn/exit park "init -> 90" plus
+-- per-tick writes mid-drive, proven by the build 43-45 instrument
+-- chain), so nothing chains to them: a smoother wired to the netvar
+-- piped the writer's parks straight into the render, and the
+-- server-side param streaming is retired entirely (Think streams
+-- nothing - the chase rewrites the params every frame, so the engine
+-- writer's parks live for one network tick at most).
 --
--- SERVER side: retired. The Think streams nothing into the pose params
--- any more - the client chase is the only render source, and the engine
--- C++ writer is harmless wherever it parks (its values are overwritten
--- every frame before the bones).
+-- The drawn gun skin is STATE-GATED (build 51 law): the ENGINE draws it
+-- at pose + 90 while the driver seat is OCCUPIED and at pose + 0 while
+-- EMPTY (identity: 0 front / +90 left / -90 right / 180 back). The yaw
+-- setpoints split per state - the DRIVER branch shifts -90 so the drawn
+-- barrel = the camera crosshair, the EMPTY branch keeps the identity
+-- nose rest at 0.
 --
--- Named enemy, defanged: the engine's own C++ (park +90 at spawn/exit,
--- per-tick writes mid-drive) still owns the params it touches, but the
--- chase is the last word before the bones, so its parks live for one
--- network tick at most. Rates: GUN_YAW_RATE 120 is the traverse pace
--- testers validated across the chase era.
---
--- Named enemy (build 51, TRULY CLOSED): the skin skew is STATE-GATED,
--- not a constant bake. The build-50 retune put the DRIVE half on screen
--- ("barrel faces in the direction the camera is facing" while mounted,
--- with des = alpha - 90) but the tester's spawn/exit read stayed RIGHT -
--- and both facts coexist only if the ENGINE draws the gun skin shifted
--- +90 while the driver seat is OCCUPIED, and by 0 while it is EMPTY.
--- The full stack now says so in one voice: settled rows in BOTH states
--- fit bone = pose - 180 exactly (the bones never lie); the barrel skin
--- then sits pose + 90 off that bone when occupied (ghost + real skews
--- the same - builds 49-50) and pose + 0 when empty (the build-42
--- UNmanned rosetta's identity map, pose 0 = nose, was RIGHT all along
--- for the empty state). Every historical story resolves under this:
---   * "camera front -> left / back -> right" = the occupancy +90 leak:
---     any des = alpha chain drew barrels at alpha + 90 whenever a
---     driver was seated;
---   * the spawn/exit "fronts" reports = the EMPTY law (identity);
---   * build 50's idle regression (the -90 base under the EMPTY law drew
---     the nose park at hull-right) = "barrel faces right at spawn/exit".
--- The fix is the per-state base: the DRIVER branch sends pose = aim - 90
--- (drawn barrel = the camera), the EMPTY branch keeps the identity map
--- with the nose rest at 0: an occupied camera-front sight draws the
--- barrel ON the crosshair at pose -90; an empty hull fronts the barrel
--- at pose 0.
---
--- Rosetta: EMPTY seat = identity (0 front, +90 left, -90 right, 180
--- back - the build-42 map), OCCUPIED seat = +90-shifted skin, which the
--- -90 driver base compensates.
---
--- Second rig fact (build 36, still in force): the desired pose must be
--- normalized INTO the rig's arc AFTER the base shift, and the pursuit
--- travels the SHORTEST signed distance (approachPose in the client
--- chase) - clamping the raw shift pinned a whole 90-deg aim branch onto
--- pose -180, and a wrap-blind pursuit then ground visibly backward
--- across the seam ("turns back").
+-- Rig facts in force (build 36): normalize the desired pose AFTER the
+-- base shift and pursue the SHORTEST signed distance (approachPose) -
+-- clamping the raw shift pinned a 90-deg aim branch onto pose -180,
+-- and a wrap-blind pursuit ground visibly backward across the seam
+-- ("turns back"). Rates 120/70 are the tester-validated chase pace;
+-- empty/idle runs both at half.
 local GUN_YAW_RATE = 120
 local GUN_PITCH_RATE = 70
--- The state-gated skin law (build 51): the engine draws the barrel skin
--- at pose + 90 while the driver seat is OCCUPIED and at pose + 0 while
--- EMPTY, so the des chains split per state - the DRIVER branch shifts
--- -90 (drawn barrel = the camera), the EMPTY branch keeps the identity
--- map with the nose rest at 0.
-local GUN_YAW_BASE_DRIVER = -90
-local GUN_YAW_BASE_EMPTY = 0
+local GUN_YAW_BASE_DRIVER = -90	-- under the occupied skin's pose + 90
+local GUN_YAW_BASE_EMPTY = 0	-- identity map: the drawn nose fronts
 local GUN_PITCH_SIGN = 1
 
 if SERVER then
@@ -435,8 +380,9 @@ function ENT:Think()
 	local driver = body:GetDriver()
 	if not IsValid( driver ) then return true end
 
-	-- driver weapons; the hull is the Inflictor-standing STUB (tiny, not
-	-- solid), so FireBullets/rockets self-exclude exactly as before
+	-- driver weapons: the Inflictor is THIS stub (tiny, not solid) -
+	-- the cannon self-excludes via FireBullets IgnoreEntity = body, the
+	-- rocket is born above the hull AABB (see the muzzle cluster)
 	local now = CurTime()
 	if driver:KeyDown( IN_ATTACK ) and now >= self.nextShot then
 		self.nextShot = now + 0.14
@@ -450,47 +396,27 @@ function ENT:Think()
 	return true
 end
 
--- Fire-origin law (build 53, supersedes build 52's hull slot): the
--- stuck bug is already dead on IgnoreEntity alone, so the birth point
--- only has to LOOK like the gun. Build 52 re-birthed shots past the far
--- face of the hull's collision OBB whenever the beam crossed the box -
--- correct for never-sticking, but the box faces ride far from the
--- visible rig on steep aims (box top ~137 vs turret ~100, box bottom
--- ~0), so up/down tracers started tens of units above/below the drawn
--- turret: the live report "i see tracers flying in the air". Now: birth
--- at the verified turret dome spot and step a SHORT, FIXED arm along
--- the beam - the origin hugs the turret roof and rides pitch/yaw with
--- the aim, reading as the drawn barrel's muzzle at every angle.
-local GUN_MUZZLE_ARM = 24
-
 function ENT:FireTurret( shooter )
 	local body = IsValid( self.engine ) and self.engine or self
 	local dir = crosshairDir( shooter )
 	if dir:Length() < 0.05 then return end
 
-	-- the verified local turret spot via LocalToWorld (attachments are
-	-- not dependable server-side on this rig - the "shots from 0, 0, 0"
-	-- live report), advanced a short arm along the beam so the tracer
-	-- reads as leaving the drawn turret; IgnoreEntity = body keeps any
-	-- birth inside the hull's silhouette from self-impacting
+	-- birth law: verified turret spot + the fixed arm along the beam
+	-- (muzzle-cluster note); IgnoreEntity = body keeps any birth
+	-- inside the hull's silhouette from self-impacting
 	local src = body:LocalToWorld( MUZZLE ) + dir * GUN_MUZZLE_ARM
 
 	self.cannonSwap = not self.cannonSwap
 	-- raw file playback (no sound-script dependency on this install)
 	self:EmitSound( CANNON_WAVS[ self.cannonSwap and 2 or 1 ], 100, math.random( 94, 108 ) )
 
-	-- Manual tracer (the live "lmb shoots from 0"): the wiki's
-	-- Entity:FireBullets states "Due to how FireBullets is set up
-	-- internally, bullet tracers will always originate from the first
-	-- attachment/index 1. This can be avoided by supplying your own
-	-- tracer effect." This stub has NO attachment 1 at all, so the
-	-- engine tracer births the beam at the world origin regardless of
-	-- the (probe-proven, non-zero) Src. Fix per the doc: suppress the
-	-- engine-side tracer (Bullet.Tracer = "show tracer for every x
-	-- bullets", 0 = never; TrueFreq 0 disables - the standard Source
-	-- tracerFreq guard) and draw OUR tracer from src to the bullet's
-	-- real hitpos in the callback below. Round-two lever if 0 ever
-	-- fails to suppress (also documented): the callback can return
+	-- Manual tracer (the live "lmb shoots from 0"): per the wiki,
+	-- FireBullets tracers always originate from attachment/index 1 -
+	-- and this stub has none - so the engine beam births at the world
+	-- origin regardless of a (probe-proven, non-zero) Src. Fix per the
+	-- doc: Tracer = 0 suppresses the engine tracer, and the callback
+	-- draws OUR tracer from src to the bullet's real hitpos. Round-two
+	-- lever if 0 ever fails to suppress: the callback can return
 	-- { effects = false } - kills every default effect, impact FX
 	-- included - plus a manual Impact effect in its place.
 	self:FireBullets( {
@@ -507,11 +433,10 @@ function ENT:FireTurret( shooter )
 		Tracer = 0,
 		TracerName = "AR2Tracer",
 		Callback = function( _, tr )
-			-- our tracer, from the muzzle this time: Start = muzzle
-			-- world pos, Origin = where the bullet actually ended up
-			-- (the trace the engine just did), Normal = the fire dir.
-			-- The 4th bool ignores the prediction filter - util.Effect's
-			-- own note recommends it when dispatching from the server.
+			-- our tracer: Start = muzzle world pos, Origin = the
+			-- bullet's real hitpos, Normal = the fire dir; the 4th
+			-- bool skips the prediction filter (util.Effect's
+			-- own note recommends it when dispatching from the server)
 			local fx = EffectData()
 			fx:SetStart( src )
 			fx:SetOrigin( tr.HitPos )
@@ -716,17 +641,13 @@ function ENT:Draw()
 	self:DrawModel()
 end
 
--- CLIENT-side gun-rig renderer (build 45; the ramp into it - see the
--- tunables note). The pose PARAM netvars are contested by engine C++, so
--- the render chases the AIM UPLINK (con_gunaim) instead: per render
--- frame, angle-space, written last-word before the bones (build 33's
--- lesson). The 35-38 tester-tracked era did exactly this. Pose READ-BACK
--- client-side is normalized 0-1 (converted through the model's ranges);
--- the never-coherent read-modify-write is avoided by keeping the chase
--- state in Lua (conGunYaw/Pitch). Everything is guarded per the
--- pose-param house rule: an unexpected pose name (the build 26 crash)
--- or a realm-missing method (the build 32 InvalidateBoneCache error)
--- can only degrade this renderer, never kill a frame or a weapon.
+-- CLIENT gun-rig renderer: chases the body's con_gunaim NWAngle per
+-- render frame, angle-space, written last-word before the bones - see
+-- the tunables note (the pose PARAM netvars are contested by engine
+-- C++, and pose READ-BACK is normalized 0-1, so the chase state lives
+-- in Lua: conGunYaw/Pitch). Everything below is guarded per the
+-- pose-param house rule: an unexpected pose name or a realm-missing
+-- method can only degrade this renderer, never kill a frame or a weapon.
 local function apcGunRanges( body )
 	local cached = body.conGunRanges
 	if cached ~= nil then return cached or nil end
@@ -740,29 +661,18 @@ local function apcGunRanges( body )
 	return body.conGunRanges or nil
 end
 
--- Angle-space pursuit: travel the SHORTEST signed distance between two
--- poses, step-capped, staying in canonical pose space. math.Approach
--- has no wrap awareness - a barrel at pose +179 chasing -179 (the same
--- physical direction across the rig's seam) would grind 358 deg the
--- long way, the visible "turns back" artifact of build 36 rows.
+-- Angle-space pursuit: the SHORTEST signed distance between two poses,
+-- step-capped. math.Approach has no wrap awareness - a barrel at pose
+-- +179 chasing -179 (the same physical direction across the rig's
+-- seam) would grind 358 deg the long way (the "turns back" artifact).
 local function approachPose( cur, des, maxStep )
 	local diff = math.NormalizeAngle( des - cur )
 	if math.abs( diff ) <= maxStep then return des end
 	return math.NormalizeAngle( cur + ( diff < 0 and -maxStep or maxStep ) )
 end
 
--- The render-frame gun renderer (build 45 architecture, kept after the
--- build-51 closure): the pose PARAM netvars are CONTESTED by engine C++
--- (per-tick writes on top of the spawn/exit park "init -> 90"), so a
--- smoother chained to the netvar piped the writer's values straight into
--- the render. This renderer renders from OUR channel instead - the
--- body's con_gunaim NWAngle - chased per RENDER frame in angle-space
--- and written as the LAST word before the bones: the pre-43 chase
--- architecture (build 33's lesson), fed by the same uplink the testers
--- validated across builds 35-38 and again through the per-state
--- rosetta of builds 50-51. The chase state lives in Lua (conGunYaw/
--- Pitch); the engine writer's parks can no longer reach the render, and
--- its per-tick stomps are overwritten every frame before the bones.
+-- Renders from the clean channel, never the pose netvars (tunables
+-- note);  the engine C++ writer's parks are overwritten before the bones.
 local function apcRenderGun( body, dt )
 	local rng = apcGunRanges( body )
 	if not rng then return end
@@ -781,9 +691,8 @@ local function apcRenderGun( body, dt )
 		desYaw = math.Clamp( math.NormalizeAngle( math.NormalizeAngle( aim.y - body:GetAngles().y ) + GUN_YAW_BASE_DRIVER ), rng.yMin, rng.yMax )
 		desPitch = math.Clamp( GUN_PITCH_SIGN * aim.p, rng.pMin, rng.pMax )
 	end
-	-- else: empty seat or the aim has not arrived yet - the nose POSE
-	-- (EMPTY-law identity: GUN_YAW_BASE_EMPTY = 0 = the drawn barrel
-	-- fronts), at half rate.
+	-- else: empty seat or the aim has not arrived yet - the identity
+	-- nose pose (GUN_YAW_BASE_EMPTY), at half rate.
 
 	-- angle-space chase in our own Lua state, written last before draw;
 	-- the first-ever frame adopts the target directly (no sweep-in).
