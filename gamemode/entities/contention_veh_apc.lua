@@ -35,13 +35,13 @@ AddCSLuaFile()
 --     prefer the model's own attachments ("muzzle" for the turret,
 --     "cannon_muzzle" for the roof tube - verified in combine_apc.mdl) and
 --     fall back to the local offsets if attachments ever fail to resolve.
---   * The visible BARRELS follow the same aim: the stub Think streams
---     vehicle_weapon_yaw/pitch SERVER-side from the seat's con_aim (the
---     pose params replicate; server sets are the only values that stick,
---     builds 38-44), and a client render-frame smoother re-applies the
---     arrived values so the 15 Hz steps read smoothly (see the tunables
---     note and the CLIENT block). The body's con_gunaim NWAngle remains
---     the receiver's published summary for any future consumer.
+--   * The visible BARRELS follow the same aim: the CLIENT renderer chases
+--     the body's con_gunaim NWAngle per render frame into the model's
+--     vehicle_weapon_yaw/pitch pose params, last word before the bones -
+--     the pose PARAM netvars are contested by engine C++, so the render
+--     never sources from them (the server sweep still streams + heals
+--     the params for diagnostics; see the tunables note and the CLIENT
+--     block).
 --   * Engine audio, wheel and chassis animation come from the engine vehicle
 --     controller itself (apc_gmod.txt vehicle_sounds + pose params) - the
 --     former Lua sound state machine and Think-authored kinematics are gone.
@@ -126,31 +126,30 @@ local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 local MUZZLE = Vector( 0, 28, 100 )
 local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 
--- Turret traverse (build 44): a two-channel pipeline. The SERVER streams
--- the intent: the stub Think chases the hull-relative aim bearing through
--- SetPoseParameter each tick, replicating to every client. The CLIENT
--- applies it smoothly: the pose params arrive as netvars in 15 Hz steps
--- (the engine has no pose-param interpolation) and render raw-stepped -
--- the live "inside - stuttery, jittery, doesn't follow the camera
--- movement" of build 43 - so a render-frame smoother re-applies the
--- arrived value in angle-space chase before the draw, exactly the slot
--- that made the pre-43 client sweep render (build 33 lost that race from
--- Think; PreDrawOpaqueRenderables is the last word before the bones).
--- Server sets stick (build 41's rosetta scan proved replication under
--- them; client-only writes die at the next arrival) but WITHOUT the
--- per-frame smoothing they are visibly steppy while moving.
+-- Turret traverse (build 45): the CLIENT renders from the CLEAN channel.
+-- Build 44's two-channel idea died on the live report: the pose PARAM
+-- netvars are CONTESTED by engine C++ (mid-drive the srv keepalive read
+-- param 0 0 while our intent was 170 - it writes every tick after our
+-- Lua write, ON TOP of the spawn/exit park "init -> 90"), so a smoother
+-- chained to that value piped the writer's parks straight into the
+-- render ("i face front and the barrel faces left", +90 = LEFT per the
+-- rosetta). The renderer below instead chases the body's con_gunaim
+-- NWAngle - co-writer immune - per RENDER frame, angle-space, written as
+-- the last word before the bones: the exact pre-43 chase architecture
+-- that testers confirmed tracking across builds 35-38, now fed the same
+-- uplink and the rosetta-verified GUN_YAW_BASE 0.
 --
--- Named enemy (build 44): the engine's own C++ parks the rig at +90-ish
--- at spawn/exit - the build-43 change-log caught it only at those
--- moments (init -> 90), the park read +90 = physically LEFT per the
--- rosetta, matching the idle "faces left" while the deadzone suppressed
--- our re-write. The server heal below corrects any drift > 1 deg between
--- the live param and the maintained intent, spawn-park included.
+-- SERVER side (build 43-44, kept): the stub Think still streams the
+-- intent into the pose params (with the >1 deg writer-heal) - the
+-- netvar is no longer a render source, but heal + probes keep it honest
+-- for diagnostics and external consumers, and the manual rosetta
+-- commands run through it.
 --
--- Rates: GUN_YAW_RATE 120 is the traverse pace the pre-43 client chase
--- validated for years, kept. GUN_SMOOTH_RATE is the client smoother's
--- per-frame pace catching the 66 ms arrivals (needs to outrun 8 deg per
--- server tick with headroom).
+-- Named enemy (still): the engine's own C++ (park +90 at spawn/exit,
+-- per-tick zero writes mid-drive). The client "APC gun smoke" line
+-- reports its stomps (one line/s max); the srv heartbeats document the
+-- heal war from the other side. Rates: GUN_YAW_RATE 120 is the traverse
+-- pace testers validated across the chase era.
 --
 -- Live rosetta (build 42, hull-anchored): contention_apcbase steps gave
 -- the rig's axis from one standing spot - pose 0 renders the hull NOSE,
@@ -174,8 +173,6 @@ local GUN_YAW_RATE = 120
 local GUN_PITCH_RATE = 70
 local GUN_YAW_BASE = 0
 local GUN_PITCH_SIGN = 1
--- client smoother (render-frame chase of the replicated param), deg/s
-local GUN_SMOOTH_RATE = 240
 
 if SERVER then
 
@@ -927,23 +924,17 @@ function ENT:Draw()
 	self:DrawModel()
 end
 
--- CLIENT-side gun-rig smoother (build 44; replaces the pre-43 client
--- chase - see the tunables note). The server streams the pose intent as
--- netvars in 15 Hz steps with NO engine-side pose interpolation, so the
--- rendered raw arrivals are visibly steppy ("stuttery, jittery"). This
--- smoother runs in the render hook, reads the arrived param value
--- client-side (raw 0-1 -> range units per the wiki's client GET
--- semantics), chases it in angle-space per RENDER frame (60 fps) and
--- writes back - the write slot that already proved visible pre-43
--- (build 33 lost the race from Think, PreDrawOpaqueRenderables is the
--- last word before the bones). The old anomaly holds exactly here: a
--- client write lasts until the NEXT netvar arrival (<= one tick), which
--- is why the 38-41 readbacks pinned the engine's parks while the WRITE
--- still rendered - the two facts were never contradictory. Everything
--- is guarded per the pose-param house rule: an unexpected pose name
--- (the build 26 crash) or a realm-missing method (the build 32
--- InvalidateBoneCache error) can only degrade this smoother, never kill
--- a frame or a weapon.
+-- CLIENT-side gun-rig renderer (build 45; the ramp into it - see the
+-- tunables note). The pose PARAM netvars are contested by engine C++, so
+-- the render chases the AIM UPLINK (con_gunaim) instead: per render
+-- frame, angle-space, written last-word before the bones (build 33's
+-- lesson). The 35-38 tester-tracked era did exactly this. Pose READ-BACK
+-- client-side is normalized 0-1 (converted through the model's ranges);
+-- the never-coherent read-modify-write is avoided by keeping the chase
+-- state in Lua (conGunYaw/Pitch). Everything is guarded per the
+-- pose-param house rule: an unexpected pose name (the build 26 crash)
+-- or a realm-missing method (the build 32 InvalidateBoneCache error)
+-- can only degrade this renderer, never kill a frame or a weapon.
 local function apcGunRanges( body )
 	local cached = body.conGunRanges
 	if cached ~= nil then return cached or nil end
@@ -971,27 +962,31 @@ local function approachPose( cur, des, maxStep )
 	return math.NormalizeAngle( cur + ( diff < 0 and -maxStep or maxStep ) )
 end
 
--- The smoother: read the replicated pose, chase it per frame, write back.
--- Silent by design - the srv heartbeat (server) and the smoke line below
--- (writer stomps) are the report; double heartbeats were the build 42
--- noise. con_svhold (the rosetta commands stamp it) stands this down so
--- an explicit yoked pose is SEEN, not smoothed away.
-local function apcSmoothGun( body, dt )
+-- The render-frame gun renderer (build 45; replaces build 44's smoother).
+-- ROOT CAUSE FOUND this round: the pose PARAM netvars are CONTESTED -
+-- engine C++ writes them too (per-tick zeroing seen in the srv keepalive
+-- "pose y p( 0 0 )" while the intent was 170, on top of the spawn/exit
+-- park "init -> 90"), so a smoother chained to the netvar piped the
+-- writer's values straight into the render (the live "i face front and
+-- the barrel faces left" = +90 rendering exactly per the rosetta). This
+-- renderer renders from OUR channel instead - the body's con_gunaim
+-- NWAngle - chased per RENDER frame in angle-space and written as the
+-- LAST word before the bones: the pre-43 chase architecture (build 33's
+-- lesson), now fed by the same uplink the server sweep uses. The pose
+-- param war continues server-side and can no longer reach this render;
+-- the smoke watch below stays to report the writer's stomps (with no
+-- Lua writes touching the params client-side anymore, any inter-frame
+-- param jump is the writer's, one line/s max).
+local function apcRenderGun( body, dt )
 	local rng = apcGunRanges( body )
 	if not rng then return end
-	if body:GetNWBool( "con_svhold", false ) then return end
 
+	-- TEMP smoke watch (remove with the idle-state report): reads the
+	-- contested param netvar and flags inter-frame movement far larger
+	-- than our per-tick server step (<= ~8 deg at GUN_YAW_RATE 120).
 	local rawY = body:GetPoseParameter( "vehicle_weapon_yaw" )
 	local rawP = body:GetPoseParameter( "vehicle_weapon_pitch" )
 	local nowY = rng.yMin + rawY * ( rng.yMax - rng.yMin )
-	local nowP = rng.pMin + rawP * ( rng.pMax - rng.pMin )
-
-	-- TEMP second-writer watch (remove with the idle-state report): the
-	-- server stream's own steps move the arrival <= 8 deg per tick at
-	-- GUN_YAW_RATE 120; anything far larger between frames is the
-	-- engine's C++ park writing itself between our writes. The writer
-	-- was caught by the change-log only at spawn/exit - this line says
-	-- whether it stomps DURING play too, one line/s max per body.
 	if body.conSmokeLast ~= nil
 		and math.abs( math.NormalizeAngle( nowY - body.conSmokeLast ) ) > 45
 		and CurTime() >= ( body.conSmokeAt or 0 ) then
@@ -1002,16 +997,33 @@ local function apcSmoothGun( body, dt )
 	end
 	body.conSmokeLast = nowY
 
-	local smY = body.conGunSmYaw ~= nil and body.conGunSmYaw or nowY
-	local smP = body.conGunSmPitch ~= nil and body.conGunSmPitch or nowP
-	smY = approachPose( smY, nowY, GUN_SMOOTH_RATE * dt )
-	smP = approachPose( smP, nowP, GUN_SMOOTH_RATE * dt )
-	body.conGunSmYaw, body.conGunSmPitch = smY, smP
-	-- settled: no write, save the green frames
-	if math.abs( math.NormalizeAngle( smY - nowY ) ) < 0.2
-		and math.abs( smP - nowP ) < 0.2 then return end
-	body:SetPoseParameter( "vehicle_weapon_yaw", smY )
-	body:SetPoseParameter( "vehicle_weapon_pitch", smP )
+	-- TEMP stand-down: the server rosetta commands stamp con_svhold so
+	-- their explicit posed/stepped states render as-is, unchased.
+	if body:GetNWBool( "con_svhold", false ) then return end
+
+	local driver = body:GetDriver()
+	local aim = body:GetNWAngle( "con_gunaim" )
+	local desYaw, desPitch = GUN_YAW_BASE, 0
+	local yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
+	if IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
+		yawRate, pitchRate = GUN_YAW_RATE, GUN_PITCH_RATE
+		-- Normalize AFTER the base shift: the shift lives in angle
+		-- space, and clamping the raw shift pinned a full 90-deg aim
+		-- branch onto pose -180 (the build 36 branch bug, see the
+		-- tunables note). The clamp stays belt-and-braces; on this
+		-- full-circle rig it never binds.
+		desYaw = math.Clamp( math.NormalizeAngle( math.NormalizeAngle( aim.y - body:GetAngles().y ) + GUN_YAW_BASE ), rng.yMin, rng.yMax )
+		desPitch = math.Clamp( GUN_PITCH_SIGN * aim.p, rng.pMin, rng.pMax )
+	end
+	-- else: empty seat or the aim has not arrived yet - the nose POSE
+	-- (base 0 = hull front per the rosetta), at half rate.
+
+	-- angle-space chase in our own Lua state, written last before draw;
+	-- the first-ever frame adopts the target directly (no sweep-in).
+	body.conGunYaw = approachPose( body.conGunYaw or desYaw, desYaw, yawRate * dt )
+	body.conGunPitch = approachPose( body.conGunPitch or desPitch, desPitch, pitchRate * dt )
+	body:SetPoseParameter( "vehicle_weapon_yaw", body.conGunYaw )
+	body:SetPoseParameter( "vehicle_weapon_pitch", body.conGunPitch )
 	if body.InvalidateBoneCache then body:InvalidateBoneCache() end
 end
 
@@ -1044,7 +1056,7 @@ hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
 							rawP, grng.pMin + rawP * ( grng.pMax - grng.pMin ) ) )
 					end
 				end
-				local ok, err = pcall( apcSmoothGun, body, FrameTime() )
+				local ok, err = pcall( apcRenderGun, body, FrameTime() )
 				if not ok and not body.conGunErrShown then
 					body.conGunErrShown = true
 					print( "[Contention] APC gun rig client error: " .. tostring( err ) )
