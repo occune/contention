@@ -1215,6 +1215,8 @@ end )
 -- on the barrel itself while both lines agree IS the remaining delta.
 local apcLaserOn = CreateClientConVar( "contention_apc_lasers", "1", true, false,
 	"DRAW the APC turret aim lasers (TEMP): fire axis green, gun-rig bone forward pink" )
+local apcGhostOn = CreateClientConVar( "contention_apc_ghost", "1", true, false,
+	"SHOW the clean client-side APC ghost pose rig (TEMP)" )
 
 hook.Add( "PostDrawOpaqueRenderables", "contention_apc_gunlasers", function()
 	if not apcLaserOn:GetBool() then return end
@@ -1249,6 +1251,53 @@ hook.Add( "PostDrawOpaqueRenderables", "contention_apc_gunlasers", function()
 						local bonePos = m:GetTranslation()
 						render.DrawLine( bonePos, bonePos + m:GetForward() * 220, Color( 255, 60, 255 ), true )
 					end
+				end
+
+				-- TEMP ghost rig (contention_apc_ghost; remove with the
+				-- whole APC TEMP kit): the settled drive rows broke the
+				-- bone law by 33-73 deg in the live paste while other
+				-- settled rows fit to 0.03 deg - something between the
+				-- pose value and the drawn bones is STATEFUL, not a
+				-- constant. This is a CLIENT-only second combine APC
+				-- floating 150 units above the real hull, driven ONLY by
+				-- our chase's own pose intent (conDesYaw/Pitch): no
+				-- engine vehicle controller, no server stream, no writer
+				-- war. The tester reads one glance - the ghost's barrel
+				-- shows the pose->skin law on OUR intent while the real
+				-- vehicle shows whatever its drive-context path actually
+				-- produces. Ghost follows the aim, real does not = the
+				-- vehicle path is the wrong layer; constant offset
+				-- between them = a baked mesh skew, readable on screen.
+				if apcGhostOn:GetBool() and body.conDesYaw ~= nil then
+					local ghost = body.conAPCGhost
+					if not IsValid( ghost ) and body.conAPCGhost ~= nil then
+						body.conAPCGhost = nil
+					end
+					if not IsValid( ghost ) then
+						ghost = ClientsideModel( "models/combine_apc.mdl", RENDERGROUP_TRANSLUCENT )
+						if IsValid( ghost ) then
+							ghost:SetRenderMode( kRenderTransAlpha or 2 )
+							ghost:SetColor( Color( 255, 255, 255, 100 ) )
+							body.conAPCGhost = ghost
+						end
+					end
+					if IsValid( ghost ) then
+						local grng = apcGunRanges( body )
+						ghost:SetPos( body:GetPos() + Vector( 0, 0, 150 ) )
+						ghost:SetAngles( body:GetAngles() )
+						local gy = body.conDesYaw or 0
+						local gp = body.conDesPitch or 0
+						if grng then
+							gy = math.Clamp( gy, grng.yMin, grng.yMax )
+							gp = math.Clamp( gp, grng.pMin, grng.pMax )
+						end
+						ghost:SetPoseParameter( "vehicle_weapon_yaw", gy )
+						ghost:SetPoseParameter( "vehicle_weapon_pitch", gp )
+						if ghost.InvalidateBoneCache then ghost:InvalidateBoneCache() end
+					end
+				elseif body.conAPCGhost ~= nil then
+					if IsValid( body.conAPCGhost ) then body.conAPCGhost:Remove() end
+					body.conAPCGhost = nil
 				end
 			end
 		end
