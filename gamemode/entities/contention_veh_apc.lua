@@ -349,23 +349,23 @@ function ENT:Think()
 	-- TEMP swap-triage probe (one line per ~0.6 s while driven; remove when
 	-- the swap settles): engine-regime facts in one line - the engine
 	-- seat's replicated eye against the uplinked camera and the hull yaw
-	-- (is the engine eye hull-composed like the pods were, rows said?),
-	-- whether the engine itself animates the turret gun pose params, and
-	-- the drive speed proof (is the engine driving at all).
+	-- (is the engine eye hull-composed like the pods were?), whether the
+	-- engine itself animates the turret gun pose param, and the drive speed
+	-- proof (is the engine driving at all). GetPoseParameter takes the
+	-- parameter NAME directly (wiki-verified; FindPoseParameter is not a
+	-- GMod method - the build 26 crash) and is pcall'd so an unexpected
+	-- name can never kill the weapons Think again.
 	if not self.probeNext or CurTime() >= self.probeNext then
 		self.probeNext = CurTime() + 0.6
 		local eye = driver:GetAimVector():Angle()
 		local seat = driver:GetVehicle()
 		local cam = ( IsValid( seat ) and seat.con_aim ) or Angle( 0, 0, 0 )
-		if body.conPoseYaw == nil then
-			body.conPoseYaw = body:FindPoseParameter( "vehicle_weapon_yaw" )
-		end
-		local idY = body.conPoseYaw
+		local ok, pose = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
 		local poseStr
-		if idY and idY >= 0 then
-			poseStr = string.format( "gun pose yaw( %.2f )", body:GetPoseParameter( idY ) )
+		if ok then
+			poseStr = string.format( "gun pose yaw( %+.2f )", pose )
 		else
-			poseStr = "gun pose( none )"
+			poseStr = "gun pose( " .. tostring( pose ) .. " )"
 		end
 		print( string.format(
 			"[Contention] APC+engine probe: eye py( %.1f %.1f )  cam py( %.1f %.1f )  hull y( %.1f )  %s  vel( %.0f )",
@@ -467,11 +467,11 @@ hook.Add( "PlayerUse", "contention_apc_hullmount", function( ply, ent )
 	return false
 end )
 
--- Seat switching: number keys 2-5 while seated swap to an EMPTY passenger
--- pod without leaving the vehicle (exit + re-enter in the same tick; the
--- orbit camera is anchored to the hull stub, so the swap is visually
--- seamless). Key 1 is a no-op from the driver's engine seat (Pods[1] stays
--- nil) and from pods alike.
+-- Seat switching: number keys swap to an EMPTY seat without leaving the
+-- vehicle (exit + re-enter in the same tick; the orbit camera is anchored
+-- to the hull stub, so the swap is visually seamless). Seat 1 is the
+-- ENGINE driver seat - no pod was built for it - so key 1 swaps the
+-- seated player back into the engine vehicle.
 hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 	local idx = SEAT_KEYS[ button ]
 	if not idx then return end
@@ -480,7 +480,13 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 	local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
 	if not IsValid( body ) or body:GetClass() ~= "contention_veh_apc" then return end
 
-	local target = body.Pods and body.Pods[ idx ] or nil
+	local target
+	if idx == 1 then
+		-- engine driver seat: the engine vehicle itself
+		target = body.engine
+	else
+		target = body.Pods and body.Pods[ idx ] or nil
+	end
 	if not IsValid( target ) or target == seat then return end
 	if IsValid( target:GetDriver() ) then
 		ply:ChatPrint( "Seat " .. idx .. " is taken." )
