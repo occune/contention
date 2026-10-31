@@ -7,8 +7,12 @@ AddCSLuaFile()
 --   * anim base_gmodentity, spawnable, "Combine Vehicles" category
 --   * one base physics prop (models/combine_helicopter.mdl) parented
 --     prop_vehicle_prisoner_pod seats via ENT:CreateSeat -> self.Pods
---   * movement in ENTITY:PhysicsSimulate (motion-controlled), weapons in
---     ENTITY:Think, third-person orbit camera for ALL occupants (client)
+--   * movement authored in ENTITY:Think (straight SetVelocity/SetAngles
+--     kinematics on the physics object - the live-proven pattern these two
+--     shipped with; build 18's motion-controller detour did not command the
+--     hull, live report "can't drive / can't fly"), weapons and think
+--     services in ENTITY:Think, third-person orbit camera for ALL occupants
+--     (client)
 --   * seat switching with number keys 1-2 via GM:PlayerButtonDown
 --   * exiting players are repositioned outside the hull (PlayerLeaveVehicle)
 --
@@ -125,10 +129,9 @@ function ENT:InternalPhysicsInit()
 	if IsValid( phys ) then
 		phys:SetMass( 2400 )
 		phys:EnableDrag( false )
-		-- The motion controller owns ALL motion (see PhysicsSimulate): pitch,
-		-- roll and hover are authored here, so the engine's gravity is off -
-		-- "counteract gravity while occupied" is honored by the controller's
-		-- hover term, and the empty hull settles via the emulated descent.
+		-- Gravity stays OFF: ENT:Think authors motion directly (SetVelocity/
+		-- SetAngles kinematics), while the empty hull settles via its own
+		-- gentle descent target (FLIGHT.descendCap).
 		phys:EnableGravity( false )
 		phys:Wake()
 	end
@@ -149,11 +152,20 @@ function ENT:Initialize()
 	self.nextBomb = 0
 	self.cannonSwap = false
 
-	-- PhysicsSimulate is only invoked by the engine once the motion
-	-- controller has been started.
-	self:StartMotionController()
-
 	-- Seats land next tick (spawn physics must settle once first).
+	--
+	-- render triage: one delayed log of what actually exists at rest - to be
+	-- removed together with the client Draw() probe once the invisible-hull
+	-- live report closes
+	timer.Simple( 1, function()
+		if not IsValid( self ) then return end
+		local mn, mx = self:GetModelRenderBounds()
+		local p = self:GetPos()
+		print( string.format(
+			"[Contention] %s up: model=%s bounds(%.0f %.0f %.0f)..(%.0f %.0f %.0f) pos(%.0f %.0f %.0f)",
+			self:GetClass(), tostring( self:GetModel() ),
+			mn.x, mn.y, mn.z, mx.x, mx.y, mx.z, p.x, p.y, p.z ) )
+	end )
 	timer.Simple( 0.1, function()
 		if not IsValid( self ) then return end
 		self:CreateSeats()
@@ -244,8 +256,12 @@ function ENT:Use( activator, caller )
 	activator:ChatPrint( "Vehicle full - every seat is taken." )
 end
 
--- Per-frame logic: engine audio, gunner cannon (IN_ATTACK) and belly bombs
--- (IN_ATTACK2, gunner first, pilot fallback when seat 2 is empty).
+-- Per-frame logic: MOVEMENT first (Think-authored kinematics - the pattern
+-- this hull shipped with; build 18's motion-controller detour left it deaf
+-- to input because returned motion data only applies with a SIM flag above
+-- SIM_NOTHING, and manual velocity/angle sets inside PhysicsSimulate never
+-- commanded the hull), then engine audio, gunner cannon (IN_ATTACK) and belly
+-- bombs (IN_ATTACK2, gunner first, pilot fallback when seat 2 is empty).
 function ENT:Think()
 	-- spec: AutomaticFrameAdvance enabled on the entity so the rotor "idle"
 	-- sequence and pose parameters keep advancing on their own
@@ -257,11 +273,58 @@ function ENT:Think()
 
 	local pilot = self:GetOccupant( 1 )
 	local gunner = self:GetOccupant( 2 )
+	local phys = self:GetPhysicsObject()
 
-	-- keep the motion sim awake while crewed (a parked hull may have slept)
-	if IsValid( pilot ) then
-		local phys = self:GetPhysicsObject()
-		if IsValid( phys ) then phys:Wake() end
+	if IsValid( phys ) then
+		local targetVel
+
+		if not IsValid( pilot ) then
+			-- empty hull: brake, ease down, then rest once the floor is close
+			-- (fresh Vector: never write components onto the shared
+			-- vector_origin global)
+			targetVel = Vector( 0, 0, 0 )
+			local pos = self:GetPos()
+			local floor = util.TraceLine( {
+				start = pos,
+				endpos = pos - Vector( 0, 0, 140 ),
+				filter = podFilter( self ),
+				mask = MASK_SOLID_BRUSHONLY,
+			} )
+			if not floor.Hit or ( pos.z - floor.HitPos.z ) > 66 then
+				targetVel.z = FLIGHT.descendCap
+			end
+		else
+			-- yaw slews toward the pilot's look; WASD drives, jump/duck climbs
+			local yawAim = pilot:GetAimVector():Angle().yaw
+			self.aimYaw = math.ApproachAngle( self.aimYaw, yawAim, dt * FLIGHT.yawRate )
+
+			local fwdIn = ( pilot:KeyDown( IN_FORWARD ) and 1 or 0 ) + ( pilot:KeyDown( IN_BACK ) and -0.52 or 0 )
+			local strafeIn = ( pilot:KeyDown( IN_MOVERIGHT ) and 0.55 or 0 ) + ( pilot:KeyDown( IN_MOVELEFT ) and -0.55 or 0 )
+			local liftIn = ( pilot:KeyDown( IN_JUMP ) and 1 or 0 ) + ( pilot:KeyDown( IN_DUCK ) and -1 or 0 )
+
+			local dir = Angle( 0, self.aimYaw, 0 )
+			targetVel = dir:Forward() * fwdIn * FLIGHT.maxSpeed
+			targetVel = targetVel + dir:Right() * strafeIn * FLIGHT.strafe
+			targetVel.z = liftIn * FLIGHT.climb
+		end
+
+		local vel = phys:GetVelocity()
+		local velNew = LerpVector( math.min( dt * FLIGHT.velGain, 1 ), vel, targetVel )
+		if IsValid( pilot )
+			and math.abs( targetVel.z ) < 20
+			and math.abs( vel.z ) < FLIGHT.antiGravity * dt * 8 then
+			-- hover hold: gravity is disabled on the phys object, this only
+			-- cancels residual sink so a parked hull stops creeping down
+			velNew.z = math.Clamp( velNew.z, -FLIGHT.antiGravity * dt * 6, FLIGHT.antiGravity * dt * 6 )
+		end
+		phys:SetVelocity( velNew )
+
+		-- pitch and roll stay authored (cannot flip); yaw slews to the pilot aim
+		self.visPitch = math.Approach( self.visPitch, 0, dt * 18 )
+		self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
+		phys:SetAngles( Angle( self.visPitch, self.aimYaw, self.visRoll ) )
+
+		phys:Wake()
 	end
 
 	-- Engine/rotor loop: starts when Pods[1] is occupied, stops when empty.
@@ -339,75 +402,6 @@ function ENT:DropBomb( shooter )
 	self:EmitSound( BOMB_LAUNCH, 95, math.random( 85, 100 ) )
 end
 
--- Movement - motion controller, called every physics step.
--- Control style: the flight is authored with immediate velocity/angle sets
--- (the arc that shipped and was live-tested; force-feedback torques around
--- mixed deg/rad APIs were judged too flame-prone). The triple return below
--- satisfies the documented contract (angular, linear, SIM flag); SIM_NOTHING
--- tells the controller "no further motion data" - whatever the engine does
--- with our manual sets, both interpretations stay valid.
-function ENT:PhysicsSimulate( phys, delta )
-	phys:Wake()
-	local dt = math.max( delta, 0.0001 )
-	local pilot = self:GetOccupant( 1 )
-	local pos = self:GetPos()
-
-	local targetVel
-	local targetYaw
-
-	if not IsValid( pilot ) then
-		-- empty hull: brake, ease down, then rest once the floor is close
-		targetVel = vector_origin
-		local floor = util.TraceLine( {
-			start = pos,
-			endpos = pos - Vector( 0, 0, 140 ),
-			filter = podFilter( self ),
-			mask = MASK_SOLID_BRUSHONLY,
-		} )
-		if not floor.Hit or ( pos.z - floor.HitPos.z ) > 66 then
-			targetVel.z = FLIGHT.descendCap
-		end
-		targetYaw = self.aimYaw
-	else
-		local yawAim = pilot:GetAimVector():Angle().yaw
-		targetYaw = self.aimYaw
-		self.aimYaw = math.ApproachAngle( self.aimYaw, yawAim, dt * FLIGHT.yawRate )
-
-		local fwdIn = ( pilot:KeyDown( IN_FORWARD ) and 1 or 0 ) + ( pilot:KeyDown( IN_BACK ) and -0.52 or 0 )
-		local strafeIn = ( pilot:KeyDown( IN_MOVERIGHT ) and 0.55 or 0 ) + ( pilot:KeyDown( IN_MOVELEFT ) and -0.55 or 0 )
-		local liftIn = ( pilot:KeyDown( IN_JUMP ) and 1 or 0 ) + ( pilot:KeyDown( IN_DUCK ) and -1 or 0 )
-
-		local dir = Angle( 0, self.aimYaw, 0 )
-		targetVel = dir:Forward() * fwdIn * FLIGHT.maxSpeed
-		targetVel = targetVel + dir:Right() * strafeIn * FLIGHT.strafe
-		targetVel.z = liftIn * FLIGHT.climb
-	end
-
-	-- anti-gravity while occupied: the hover term keeps the hull aloft; empty
-	-- hulls get a midfield descent target instead ("counteract gravity")
-	local occupied = IsValid( pilot )
-	local vel = phys:GetVelocity()
-	local velNew = LerpVector( math.min( dt * FLIGHT.velGain, 1 ), vel, targetVel )
-	if occupied then
-		-- feed the hover force into the vertical convergence: gravity is
-		-- disabled on the phys object, the controller IS the anti-gravity
-		if math.abs( targetVel.z ) < 20 and math.abs( vel.z ) < FLIGHT.antiGravity * dt * 8 then
-			-- hover hold: cancel residual sink slice by slice
-			velNew.z = math.Clamp( velNew.z, -FLIGHT.antiGravity * dt * 6, FLIGHT.antiGravity * dt * 6 )
-		end
-	end
-
-	phys:SetVelocity( velNew )
-
-	-- pitch and roll stay authored (cannot flip); yaw slews to the pilots aim
-	self.visPitch = math.Approach( self.visPitch, 0, dt * 18 )
-	self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
-	phys:SetAngles( Angle( self.visPitch, self.aimYaw, self.visRoll ) )
-
-	local zero = vector_origin
-	return zero, zero, SIM_NOTHING
-end
-
 -- Seat switching: number keys 1-5 while seated swap to an EMPTY seat without
 -- leaving the vehicle (exit + re-enter in the same tick; the orbit camera is
 -- anchored to the hull, so the swap is visually seamless).
@@ -463,6 +457,17 @@ end
 end -- SERVER
 
 if CLIENT then
+
+-- Render triage (temporary): one-shot proof that the hull's client draw
+-- callback actually fires; remove together with the server's spawn-sanity
+-- print once the invisible-hull live report closes.
+function ENT:Draw()
+	if not self.toldClientDraw then
+		self.toldClientDraw = true
+		print( "[Contention] contention_veh_heli client Draw() fired" )
+	end
+	self:DrawModel()
+end
 
 -- Third-person orbit for EVERY occupant (pilot and gunner): the camera sits
 -- behind the player's mouse-aim angles, anchored to the hull center, with an
