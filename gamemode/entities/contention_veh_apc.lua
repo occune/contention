@@ -210,6 +210,13 @@ function ENT:Initialize()
 	end
 	eng:SetKeyValue( "vehiclescript", "scripts/vehicles/apc_gmod.txt" )
 	eng:SetKeyValue( "VehicleLocked", "0" )
+	-- Engine-seat freelook attempt: the pods prove limitview 0 hands the eye
+	-- angles to the mouse; the sandbox APC menu entry does NOT set it, so the
+	-- default engine view is hull-locked (the build 27 probe baseline:
+	-- cam y == hull y with the mouse static). If this vehicle class honors
+	-- the keyvalue the driver gets the same free orbit the pods have; if not,
+	-- the class ignores it and nothing changes.
+	eng:SetKeyValue( "limitview", "0" )
 	eng:SetModel( "models/combine_apc.mdl" )
 	eng:SetPos( self:GetPos() )
 	eng:SetAngles( self:GetAngles() )
@@ -467,18 +474,25 @@ hook.Add( "PlayerUse", "contention_apc_hullmount", function( ply, ent )
 	return false
 end )
 
--- Seat switching: number keys swap to an EMPTY seat without leaving the
--- vehicle (exit + re-enter in the same tick; the orbit camera is anchored
--- to the hull stub, so the swap is visually seamless). Seat 1 is the
--- ENGINE driver seat - no pod was built for it - so key 1 swaps the
--- seated player back into the engine vehicle.
+-- Seated interactions on THIS rig, deterministic by key: E exits (both seat
+-- kinds - engine-side exit handling has wedged after the driver<->pod swaps,
+-- live report "now i cant leave the APC after switching seats forth and
+-- back"; the engine's own path still runs when it can, double exit is a
+-- no-op), and 1-5 swap seats (seat 1 = the engine driver seat).
 hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
-	local idx = SEAT_KEYS[ button ]
-	if not idx then return end
+	if not ply:Alive() or not ply:InVehicle() then return end
 	local seat = ply:GetVehicle()
 	if not IsValid( seat ) then return end
 	local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
 	if not IsValid( body ) or body:GetClass() ~= "contention_veh_apc" then return end
+
+	if button == KEY_E then
+		ply:ExitVehicle()
+		return
+	end
+
+	local idx = SEAT_KEYS[ button ]
+	if not idx then return end
 
 	local target
 	if idx == 1 then
@@ -493,7 +507,15 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 		return
 	end
 	ply:ExitVehicle()
-	ply:EnterVehicle( target )
+	-- the re-enter takes one tick: same-tick ExitVehicle+EnterVehicle on
+	-- engine vehicles has wedged the driver-input state enough to stop
+	-- exits for the rest of the session (the same live report); the exit
+	-- repositioning on the leave side skips because its delayed SetPos
+	-- checks InVehicle after the re-seat has landed
+	timer.Simple( 0, function()
+		if not IsValid( ply ) or ply:InVehicle() then return end
+		ply:EnterVehicle( target )
+	end )
 end )
 
 -- Exit repositioning: drop exiting players OUTSIDE the hull so they never
