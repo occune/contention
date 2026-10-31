@@ -156,11 +156,19 @@ local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] 
 -- Upload path: the client CalcView net-sends the angle it renders through
 -- "contention_setvehaim" (clientside networked vars do NOT reach the
 -- server - the build 24 probe read 0.0 0.0 back), and the receiver parks
--- it on the seat. This channel is shared with the heli file.
+-- it on the seat. The channel is shared with the heli file; the net.Receive
+-- itself is owned HERE (single registration - see the note at the receiver).
 if not CONTENTION_VEH_AIM_REGISTERED then
 	CONTENTION_VEH_AIM_REGISTERED = true
 	util.AddNetworkString( "contention_setvehaim" )
 end
+-- THE shared aim receiver lives HERE and only here: GMod's net.Receive is
+-- last-wins, and this file loads BEFORE the heli, so any duplicate
+-- registration elsewhere would silently replace this one - the build 33
+-- gun hand-off died exactly that way (heli's narrower copy came last; the
+-- publish below never ran; heartbeats read "aim p y( 0.0 0.0 )" forever).
+-- This one parks seat.con_aim for both vehicles and publishes the gun
+-- hand-off for APC engine seats only.
 net.Receive( "contention_setvehaim", function( _, ply )
 	if not IsValid( ply ) or not ply:IsPlayer() then return end
 	local seat = ply:GetVehicle()

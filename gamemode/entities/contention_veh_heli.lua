@@ -135,18 +135,18 @@ local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] 
 -- orbit camera follows, so the server must learn the true aim from it. The
 -- earlier NW attempt failed outright - networked vars written CLIENTSIDE
 -- do not reach the server (build 24 probe read 0.0 0.0 back) - hence this
--- net channel. Both hull files register it; the duplicate registration is
--- identical code, so last-wins is harmless.
+-- net channel. THE RECEIVER IS OWNED BY contention_veh_apc; this file
+-- only parks the AddNetworkString behind the gate. Duplicate net.Receive
+-- registrations are last-wins in GMod, and the heli loads later - the
+-- build 33 gun hand-off died exactly that way: the APC's receiver (which
+-- publishes the gun aim NWAngle) was silently replaced by this file's
+-- identical-but-narrower one (live heartbeats read "aim p y( 0.0 0.0 )"
+-- forever). One receiver, one owner. The APC's version parks seat.con_aim
+-- for BOTH vehicles; the heli flight chase reads it below, unchanged.
 if not CONTENTION_VEH_AIM_REGISTERED then
 	CONTENTION_VEH_AIM_REGISTERED = true
 	util.AddNetworkString( "contention_setvehaim" )
 end
-net.Receive( "contention_setvehaim", function( _, ply )
-	if not IsValid( ply ) or not ply:IsPlayer() then return end
-	local seat = ply:GetVehicle()
-	if not IsValid( seat ) then return end
-	seat.con_aim = net.ReadAngle()
-end )
 
 -- Weapons aim through the uploaded CLIENT camera angle. Fallback: the
 -- replicated eye angle - the server's own view of the shooter is the
