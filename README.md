@@ -111,6 +111,10 @@ The `con_deploy` console command opens the same menu if you've rebound F4.
 | Combat Helicopter  | both       | 2 (pilot / gunner) | pilot: forward/back thrust, A/D strafe, jump/duck for altitude; gunner minigun |
 
 Vehicle spawns are placed in the editor; destroyed vehicles respawn after a delay.
+**Ownership**: the marker's team panel is the vehicle's owner. A marker placed
+with **no team** raises a *neutral* vehicle (white beam overhead): any team may
+climb in, and bots, turrets and gunships leave it alone. Team-picked markers
+raise that team's vehicle, and bots will legitimately hunt enemy vehicles.
 **Entering**: press E while standing at the vehicle. Mounts are Lua-routed by
 the server: E on the jeep seats you as driver; E on an APC/helicopter body
 routes to a free seat (driver preferred, gunner fallback; their seats sit

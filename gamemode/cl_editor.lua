@@ -305,7 +305,7 @@ function CON.EditorClient.Build()
 	note:Dock( TOP )
 	note:SetTextColor( Color( 40, 40, 40 ) )
 	note:SizeToContents()
-	note:SetText( "Controls:\nWASD fly, SHIFT fast, SPACE/CTRL up-down\nMouse freelook, LMB uses the active tool\nLALT release mouse (this panel)\ncon_edit again to leave\nGreen highlight = crosshair selection (streamed markers).\nNeutral spawns bind to the nearest capture point.\nBase spawns always belong to their team." )
+	note:SetText( "Controls:\nWASD fly, SHIFT fast, SPACE/CTRL up-down\nMouse freelook, LMB uses the active tool\nLALT release mouse (this panel)\ncon_edit again to leave\nGreen highlight = crosshair selection (streamed markers).\nNeutral spawns bind to the nearest capture point.\nBase spawns always belong to their team.\nVehicle marker team = ownership; unclaimed = neutral vehicle." )
 end
 
 net.Receive( "con_editor_perm_res", function()

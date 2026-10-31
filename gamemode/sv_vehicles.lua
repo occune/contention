@@ -144,7 +144,12 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 	if IsValid( spawner ) and spawner.GetNWInt then
 		team = spawner:GetNWInt( "con_team", 0 )
 	end
-	if team == 0 then team = def.team or 0 end
+	-- an UNCLAIMED marker raises a genuinely NEUTRAL vehicle (owner 0): the
+	-- old silent def-team promotion read "unteammed marker" as "Resistance
+	-- jeep" / "Combine APC" with nothing on screen to tell ownership apart,
+	-- which read to the tester as "the neutral jeep" - while the bots were
+	-- legitimately hunting an enemy-owned body (live report). Neutral owns
+	-- to nobody: both teams may take it, nothing deliberately shoots it.
 
 	ent:SetNWString( "con_vehtype", vehKey )
 	ent:SetNWInt( "con_owner", team )

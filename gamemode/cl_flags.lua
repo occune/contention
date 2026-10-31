@@ -52,6 +52,23 @@ hook.Add( "PostDrawTranslucentRenderables", "contention_flags", function( bDepth
 		end
 	end
 
+	-- vehicle ownership beam: these bodies can be someone's, or nobody's.
+	-- An UNCLAIMED vehicle marker raises a genuinely neutral vehicle (owner
+	-- 0) - the old silent def-team promotion read "unteammed marker" as
+	-- "Resistance jeep" / "Combine APC" with no way to tell from outside,
+	-- so a tester watching bots hunt it called it "the neutral jeep" when
+	-- it had actually been enemy-owned all along. White beam = neutral.
+	for _, cls in ipairs( { "prop_vehicle_jeep", "contention_veh_apc", "contention_veh_heli" } ) do
+		for _, veh in ipairs( ents.FindByClass( cls ) ) do
+			if IsValid( veh ) then
+				local pos = veh:GetPos() + Vector( 0, 0, 10 )
+				local col = ownerColor( veh:GetNWInt( "con_owner", 0 ), 170 )
+				render.SetMaterial( beamMat )
+				render.DrawBeam( pos, pos + Vector( 0, 0, 130 ), 6, 0, 1, col )
+			end
+		end
+	end
+
 	-- editor markers: MUST stay visible at all times while Zeus is open -
 	-- through walls, at any distance, from ANY angle. Drawn from the
 	-- SERVER-STREAMED marker list (CON.EditorClient.markers): point-typed
