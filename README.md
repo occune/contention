@@ -107,8 +107,8 @@ The `con_deploy` console command opens the same menu if you've rebound F4.
 | Vehicle            | Team       | Seats       | Notes |
 |--------------------|------------|-------------|-------|
 | Jeep (Tau Cannon)  | Resistance | 1 + driver  | press `R` in the driver seat to toggle the **Tau Cannon**; hold right-click to charge, release to fire |
-| Combine APC        | Combine    | 2 (driver / gunner) | arcaded hover-tank movement, driver WASD, gunner free-aim`
-| Combat Helicopter  | both       | 2 (pilot / gunner) | pilot: forward/back thrust, A/D strafe, jump/duck for altitude; gunner minigun |
+| Combine APC        | Combine    | 5 (driver+gunner, 4 passengers) | forward/reverse drive with steering + suspension; driver fires the top pulse turret and dumb-fire rockets; `1`–`5` swap seats |
+| Combat Helicopter  | both       | 2 (pilot / gunner) | pilot: WASD thrust, jump/duck for altitude; free-aim pulse cannon (+ belly bombs if the gunner seat is empty) |
 
 Vehicle spawns are placed in the editor; destroyed vehicles respawn after a delay.
 **Ownership**: the marker's team panel is the vehicle's owner. A marker placed
@@ -122,10 +122,15 @@ On installs with no Half-Life 2, GMod does not carry the canonical
 enter).
 **Entering**: press E while standing at the vehicle. Mounts are Lua-routed by
 the server: E on the jeep seats you as driver; E on an APC/helicopter body
-routes to a free seat (driver preferred, gunner fallback; their seats sit
-buried inside the hull, so the body itself is the target); a full vehicle
-says so in chat. The server console logs each vehicle press and confirms the
-mount with a `mounted` line — copy those lines in a bug report.
+routes to the first free seat in order (their seats sit buried inside the
+hull, so the body itself is the target); a full vehicle says so in chat. The
+server console logs each vehicle press and confirms the mount with a
+`mounted` line — copy those lines in a bug report.
+
+**Seated**: every occupant gets a third-person orbit camera around the hull
+with free mouse look. Press `1`–`5` to hop to any seat that is not taken
+without exiting; E exits and the server repositions you outside the hull so
+you never rematerialize inside the physics mesh.
 Markers only raise a vehicle on *real* ground — a solid floor close below AND a
 navmesh area within reach. The out-of-world line (marker placement refusals and
 the vehicle scrap sweep) is derived from the lowest navmesh area rather than a
@@ -176,5 +181,6 @@ gamemode/entities/    capture/spawn/vehicle points, ammo crate, beacon, APC, hel
 gamemode/weapons/     contention_base + 4 class guns + 7 gadgets
 ```
 
-Known WIP: bots do not currently board vehicles; helicopter/APC movement is arcade-style;
+Known WIP: bots do not currently board vehicles; helicopter/APC movement is arcade-style
+(both are standalone multi-seat SENTs — pod seats, `1`–`5` seat swaps, outside-hull exits);
 balance numbers live in `gamemode/sh_config.lua`.
