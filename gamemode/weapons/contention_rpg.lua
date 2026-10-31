@@ -2,8 +2,9 @@ AddCSLuaFile()
 
 -- Resistance Support: rocket launcher. Single-shot tube, splash damage.
 -- Fires the engine's rpg_missile, so blast physics and kill credit stay
--- engine-handled; team damage is still gated by GM:PlayerShouldTakeDamage
--- and vehicles/turrets route through the scripted-health hooks.
+-- engine-handled; team damage is gated by GM:PlayerShouldTakeDamage and
+-- vehicles route through the vehicle-system health hook (sv_vehicles'
+-- EntityTakeDamage -> con_vhp, not engine HP).
 
 SWEP.PrintName = "RPG"
 SWEP.Author = "contention"
@@ -42,8 +43,8 @@ function SWEP:Deploy()
 	return true
 end
 
--- Dry-fire handling shared with the other guns: auto-reload with reserve
--- rockets left, click otherwise.
+-- Dry-fire handling: auto-reload while reserve rockets remain, click
+-- otherwise (the same shape the base guns' CanFireNow uses).
 function SWEP:CanFire()
 	if self:Clip1() > 0 then return true end
 	local ply = self:GetOwner()

@@ -26,4 +26,3 @@ SWEP.Primary = {
 	Recoil = 3.2,
 }
 SWEP.ContentionReserve = 48
-SWEP.HoldReloadAnimStill = true

@@ -3,8 +3,6 @@ AddCSLuaFile()
 -- Spawn point marker. Fixed team spawns act as bases; neutral spawns belong to
 -- whoever owns their nearest capture point. Invisible; drawn clientside.
 
-AddCSLuaFile()
-
 ENT.Type = "point"
 ENT.PrintName = "Spawn Point"
 ENT.Spawnable = false
