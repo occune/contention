@@ -18,7 +18,7 @@ CON.TeamNames = {
 	[CON.TEAM_RESISTANCE] = "Resistance",
 }
 
-CON.BUILD = 31 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
+CON.BUILD = 32 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
 
 CON.Config = {
 	-- Round / tickets
