@@ -399,23 +399,39 @@ function ENT:Think()
 	end
 
 	-- TEMP srv gun-fact probe (~every 2 s per body; removed with the
-	-- idle-state report): the engine body's own pose params, the
-	-- driver's SERVER eye angles, and the uplinked crosshair parked
-	-- here - the three candidate follow-targets for whatever vanilla
-	-- machinery aims the visible turret. pcall'd per the house rule.
+	-- idle-state report): pose params, driver's SERVER eye angles, and
+	-- the uplinked crosshair parked here. Prints on CHANGE plus a ~10 s
+	-- keepalive: whether the vanilla machinery STREAM-follows the gun
+	-- pose or only parks it once is the distinction every fix depends
+	-- on. pcall'd per the house rule.
 	if not self.conSrvGunProbe or CurTime() >= self.conSrvGunProbe then
 		self.conSrvGunProbe = CurTime() + 2
 		local okY, syaw = pcall( body.GetPoseParameter, body, "vehicle_weapon_yaw" )
 		local okP, spitch = pcall( body.GetPoseParameter, body, "vehicle_weapon_pitch" )
-		local drv = body:GetDriver()
-		local seat = ( IsValid( drv ) and drv:GetVehicle() ) or nil
-		local aim = ( IsValid( seat ) and seat.con_aim ) or angle_zero
-		print( string.format( "[Contention] APC srv gun: pose y p( %s %s )  eye y p( %.1f %.1f )  aim y p( %.1f %.1f ).",
-			okY and string.format( "%.2f", syaw ) or "n/a",
-			okP and string.format( "%.2f", spitch ) or "n/a",
-			IsValid( drv ) and drv:EyeAngles().y or 0,
-			IsValid( drv ) and drv:EyeAngles().p or 0,
-			aim.y, aim.p ) )
+		if okY and okP then
+			local moved = self.conLastSrvYaw == nil
+				or math.abs( syaw - self.conLastSrvYaw ) > 0.05
+				or math.abs( spitch - ( self.conLastSrvPitch or 0 ) ) > 0.05
+			if moved then
+				print( string.format( "[Contention] APC srv gun: pose yaw %s -> %g  pitch %s -> %g.",
+					self.conLastSrvYaw and string.format( "%g", self.conLastSrvYaw ) or "init",
+					syaw,
+					self.conLastSrvPitch and string.format( "%g", self.conLastSrvPitch ) or "init",
+					spitch ) )
+			end
+			self.conLastSrvYaw, self.conLastSrvPitch = syaw, spitch
+			self.conSrvGunTicks = ( self.conSrvGunTicks or 0 ) + 1
+			if self.conSrvGunTicks % 5 == 0 then
+				local drv = body:GetDriver()
+				local seat = ( IsValid( drv ) and drv:GetVehicle() ) or nil
+				local aim = ( IsValid( seat ) and seat.con_aim ) or angle_zero
+				print( string.format( "[Contention] APC srv gun keepalive: pose y p( %g %g )  eye y p( %.1f %.1f )  aim y p( %.1f %.1f ).",
+					syaw, spitch,
+					IsValid( drv ) and drv:EyeAngles().y or 0,
+					IsValid( drv ) and drv:EyeAngles().p or 0,
+					aim.y, aim.p ) )
+			end
+		end
 	end
 
 	local driver = body:GetDriver()
@@ -816,6 +832,36 @@ if CLIENT then
 				end
 				print( string.format( "[Contention] APC pose yoke y p ->( %g %g )  instant readback raw( %.3f %.3f )  deg( %s %s ). sweep resumes in 4 s.",
 					yaw, pitch, ryaw, rpitch, decY, decP ) )
+			end
+		end
+	end )
+end
+
+-- TEMP anchored rig scan (same lifecycle as the yoke; remove with the
+-- idle-state report; CLIENT block on purpose): slews the yaw pose
+-- through the full modeled arc in 45-deg steps with holds, printing one
+-- marker per step for the tester to note the barrel's world direction
+-- at. Notes taken FROM ONE FIXED STANDING SPOT pin left/right/back to
+-- the hull once and for all, and map every pose value to a visual - the
+-- rig's rosetta, whatever mechanism fights the writes. Also probes the
+-- +/-180 seam (pose +180 vs -180 are the same machine direction).
+if CLIENT then
+	concommand.Add( "contention_apcscan", function()
+		local steps = { -180, -135, -90, -45, 0, 45, 90, 135, 180 }
+		for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
+			if IsValid( body ) and IsValid( body:GetNWEntity( "con_vehicle" ) ) then
+				body.conGunHold = CurTime() + 21
+				for i, v in ipairs( steps ) do
+					timer.Simple( ( i - 1 ) * 2.2, function()
+						if not IsValid( body ) then return end
+						body:SetPoseParameter( "vehicle_weapon_yaw", v )
+						body:SetPoseParameter( "vehicle_weapon_pitch", 0 )
+						if body.InvalidateBoneCache then body:InvalidateBoneCache() end
+						print( string.format(
+							"[Contention] APC scan step %d/%d: yaw %g - LOOK AND NOTE the barrel direction.",
+							i, #steps, v ) )
+					end )
+				end
 			end
 		end
 	end )
