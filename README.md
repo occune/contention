@@ -115,6 +115,11 @@ Vehicle spawns are placed in the editor; destroyed vehicles respawn after a dela
 with **no team** raises a *neutral* vehicle (white beam overhead): any team may
 climb in, and bots, turrets and gunships leave it alone. Team-picked markers
 raise that team's vehicle, and bots will legitimately hunt enemy vehicles.
+On installs with no Half-Life 2, GMod does not carry the canonical
+`scripts/vehicles/jeep.txt` — the mode auto-falls back to GMod's own
+`jeep_test.txt` buggy calibration and prints which one it picked at load
+(an unfound script would spawn a seat-less jeep the engine refuses to
+enter).
 **Entering**: press E while standing at the vehicle. Mounts are Lua-routed by
 the server: E on the jeep seats you as driver; E on an APC/helicopter body
 routes to a free seat (driver preferred, gunner fallback; their seats sit

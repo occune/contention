@@ -1,7 +1,9 @@
 -- Vehicle system: defs, spawning, scripted health, explosions, jeep Tau cannon.
 --
 -- The Tau-cannon carrier is the HL2 JEEP (buggy), not the EP2 jalopy
--- (live-tester correction): prop_vehicle_jeep + scripts/vehicles/jeep.txt.
+-- (live-tester correction): prop_vehicle_jeep + a Jeep vehicle script
+-- (canonical jeep.txt where Half-Life 2's content is mounted, GMod's own
+-- jeep_test.txt calibration otherwise - see the resolver below).
 -- The def key stays backwards-compatible with old saved markers via the
 -- jalopy alias line below.
 
@@ -40,6 +42,24 @@ CON.Vehicles.Tau = {}   -- jeep ent -> tau cannon state
 local DEF_LOOKUP = CON.Vehicles.Defs
 -- v-me-saved markers from before the jeep rename still say "jalopy"
 DEF_LOOKUP.jalopy = DEF_LOOKUP.jeep
+
+-- Calibration resolution. GMod does NOT ship HL2's scripts/vehicles/jeep.txt:
+-- installs without a Half-Life 2 mount (this one, live report "Vehicle ()
+-- unable to properly initialize due to script error in
+-- (scripts/vehicles/jeep.txt)!") spawn a seat-less husk - the buggy model
+-- exists in GMod's own hl2_misc_dir.vpk, but the script never did anywhere
+-- reachable, which is what the whole "vehicles spawn but i can't enter them"
+-- thread actually was. garrysmod's own content ships the buggy calibration
+-- as scripts/vehicles/jeep_test.txt (extracted and verified: full
+-- body/engine/steering/axle sections for the jeeptire buggy), so fall back
+-- to it when the canonical file is absent. Resolved once at load; the
+-- jalopy alias shares this table entry and inherits the same calibration.
+if file.Exists( "scripts/vehicles/jeep.txt", "GAME" ) then
+	print( "[Contention] Jeep calibration: canonical scripts/vehicles/jeep.txt." )
+else
+	CON.Vehicles.Defs.jeep.script = "scripts/vehicles/jeep_test.txt"
+	print( "[Contention] Jeep calibration: scripts/vehicles/jeep.txt is absent on this install (no Half-Life 2 mount) - using GMod's shipped jeep_test.txt." )
+end
 local LIVE = CON.Vehicles.Live
 local TAU = CON.Vehicles.Tau
 
