@@ -124,7 +124,7 @@ local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 local MUZZLE = Vector( 0, 28, 100 )
 local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 
--- Turret traverse (build 33): the model's own gun rig - the pose params
+-- Turret traverse (build 36): the model's own gun rig - the pose params
 -- vehicle_weapon_yaw / vehicle_weapon_pitch, verified in combine_apc.mdl -
 -- follows the DRIVER's uplinked crosshair angle. The engine itself leaves
 -- the gun parked at 0 (the build 27-28 probe rows), so without this the
@@ -136,12 +136,19 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- InvalidateBoneCache crash: that method is client-only, nil in the
 -- server realm). The server hand-off is the body's con_gunaim NWAngle;
 -- every client sweeps the pose locally from it. Rates are degrees/s of
--- turret traverse. Tunables: GUN_YAW_BASE is a constant hull-frame
--- correction if the rig's rest pose ever disagrees with the nose
--- heading; flip GUN_PITCH_SIGN to -1 if the barrel dips when aiming up.
+-- turret traverse.
+--
+-- Live tuning fact (build 35): aim/des/pose chain live and consistent,
+-- the sweep tracks the mouse - only the zero point is off. Aiming along
+-- the hull's nose parks the barrel 90 deg to the LEFT of the nose ("when
+-- i look front, the barrel turns to the left"): the rig's authored rest
+-- axis is +90 left of hull +X, so GUN_YAW_BASE compensates -90 (world
+-- gun yaw = hull heading + 90 rest - 90 base). If a future misread ever
+-- shows the barrel mirrored (parked RIGHT of the nose when aiming
+-- forward), flip this constant to +90.
 local GUN_YAW_RATE = 120
 local GUN_PITCH_RATE = 70
-local GUN_YAW_BASE = 0
+local GUN_YAW_BASE = -90
 local GUN_PITCH_SIGN = 1
 
 if SERVER then
@@ -408,6 +415,17 @@ function ENT:FireTurret( shooter )
 	-- not dependable server-side on this rig (the "shots from 0, 0, 0"
 	-- live report)
 	local src = body:LocalToWorld( MUZZLE )
+
+	-- TEMP muzzle probe (~0.6 s cadence; removed when the origin-births
+	-- report closes): prints the src actually handed to FireBullets.
+	-- Non-zero rows + still origin-born visuals = the fault is upstream
+	-- (the tracer FX start), not this math; zero rows = satisfy both.
+	if not shooter.conMuzzleProbeLMB or CurTime() >= shooter.conMuzzleProbeLMB then
+		shooter.conMuzzleProbeLMB = CurTime() + 0.6
+		print( string.format( "[Contention] APC muzzle probe: LMB src world( %.0f %.0f %.0f ).",
+			src.x, src.y, src.z ) )
+	end
+
 	self.cannonSwap = not self.cannonSwap
 	-- raw file playback (no sound-script dependency on this install)
 	self:EmitSound( CANNON_WAVS[ self.cannonSwap and 2 or 1 ], 100, math.random( 94, 108 ) )
@@ -434,6 +452,15 @@ function ENT:LaunchRocket( shooter )
 	-- above the hull's roof tube, LocalToWorld on the verified local spot
 	-- (attachments are not dependable server-side on this rig)
 	local src = body:LocalToWorld( ROCKET_MUZZLE )
+
+	-- TEMP muzzle probe, RMB analog (~0.6 s cadence; same closure as the
+	-- LMB probe above).
+	if not shooter.conMuzzleProbeRMB or CurTime() >= shooter.conMuzzleProbeRMB then
+		shooter.conMuzzleProbeRMB = CurTime() + 0.6
+		print( string.format( "[Contention] APC muzzle probe: RMB src world( %.0f %.0f %.0f ).",
+			src.x, src.y, src.z ) )
+	end
+
 	local dir = crosshairDir( shooter )
 	dir:Normalize()
 
