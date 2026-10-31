@@ -18,8 +18,16 @@ AddCSLuaFile()
 --     (the spec's hover/suspension option).
 --   * driver weapons in ENTITY:Think: top pulse turret (IN_ATTACK) and a dumb
 --     rpg_missile (IN_ATTACK2) on cooldown
+--   * combine_apc.mdl is authored 90 degrees off the usual +X forward: the
+--     mesh nose lies along local +Y (MDL collision extents X 148 / Y 245;
+--     the helicopter is the usual +X). The seat/exit/muzzle LOCAL tables
+--     below are written in that real frame, so W drives nose-forward and
+--     every pod faces the nose (live reports: "when i press W i drive
+--     right", "it floats" - the old axes/ride height were authored on the
+--     +X assumption)
 --   * third-person orbit camera for ALL occupants (client), seat switching on
---     number keys 1-5 (PlayerButtonDown), outside-hull exits (PlayerLeaveVehicle)
+--     number keys 1-5 (PlayerButtonDown), outside-hull exits
+--     (PlayerLeaveVehicle); seated player models are NOT drawn
 --
 -- Content provenance verified against this install's VPKs:
 --   * models/combine_apc.mdl ships in garrysmod_dir.vpk AND hl2_misc_dir.vpk;
@@ -49,25 +57,25 @@ ENT.Model = "models/combine_apc.mdl"
 -- keeps the looping "idle" deck animation advancing (Think holds the loop)
 ENT.AutomaticFrameAdvance = true
 
--- Seat placement, LOCAL to the hull (+X = forward; in Source's space +Y is
--- the PORT side and -Y is starboard). Pods[1] is the driver/gunner,
--- Pods[2]..Pods[5] are the passenger bay.
+-- Seat placement, LOCAL to the hull in the mesh's real frame: the nose is
+-- +Y (see header), so +X is starboard. Every pod faces the nose (yaw +90).
+-- Pods[1] is the driver/gunner, Pods[2]..Pods[5] are the passenger bay.
 ENT.SeatOffsets = {
-	{ pos = Vector( 55, -24, 45 ),	ang = Angle( 0, 0, 0 ) },	-- 1: driver
-	{ pos = Vector( 8, 26, 48 ),	ang = Angle( 0, 0, 0 ) },	-- 2: passenger
-	{ pos = Vector( 8, -26, 48 ),	ang = Angle( 0, 0, 0 ) },	-- 3: passenger
-	{ pos = Vector( -52, 26, 48 ),	ang = Angle( 0, 0, 0 ) },	-- 4: passenger
-	{ pos = Vector( -52, -26, 48 ),	ang = Angle( 0, 0, 0 ) },	-- 5: passenger
+	{ pos = Vector( 24, 55, 45 ),	ang = Angle( 0, 90, 0 ) },	-- 1: driver
+	{ pos = Vector( -26, 8, 48 ),	ang = Angle( 0, 90, 0 ) },	-- 2: passenger
+	{ pos = Vector( 26, 8, 48 ),	ang = Angle( 0, 90, 0 ) },	-- 3: passenger
+	{ pos = Vector( -26, -52, 48 ),	ang = Angle( 0, 90, 0 ) },	-- 4: passenger
+	{ pos = Vector( 26, -52, 48 ),	ang = Angle( 0, 90, 0 ) },	-- 5: passenger
 }
 
 -- Exit points, LOCAL to the hull, OUTSIDE the hull volume so riders never
 -- rematerialize inside the physics mesh (index follows the seat).
 ENT.ExitOffsets = {
-	{ pos = Vector( 95, -95, 18 ) },	-- 1: driver, starboard-front
-	{ pos = Vector( 20, 95, 18 ) },		-- 2: port
-	{ pos = Vector( 20, -95, 18 ) },	-- 3: starboard
-	{ pos = Vector( -85, 95, 18 ) },	-- 4: port-rear
-	{ pos = Vector( -85, -95, 18 ) },	-- 5: starboard-rear
+	{ pos = Vector( 95, 95, 18 ) },		-- 1: driver, starboard-front
+	{ pos = Vector( -95, 20, 18 ) },	-- 2: port
+	{ pos = Vector( 95, 20, 18 ) },		-- 3: starboard
+	{ pos = Vector( -95, -85, 18 ) },	-- 4: port-rear
+	{ pos = Vector( 95, -85, 18 ) },	-- 5: starboard-rear
 }
 
 -- Third-person camera (client), distance/height above the hull center.
@@ -84,7 +92,9 @@ local DRIVE = {
 	latDamp = 320,		-- u/s sideways bleed per second: wheels, not ice
 	steerRate = 70,		-- deg/s at full lock
 	pivotScale = 0.30,	-- steering authority while (almost) stationary
-	rideHeight = 46,	-- suspension gap over the floor probe
+	rideHeight = 2,		-- target origin-to-ground gap: the APC mesh origin sits
+						-- ON the ground-contact plane (MDL hull_min.z = 0),
+						-- anything larger floats the hull ("it floats")
 	suspension = 5.5,	-- spring gain on ride-height error (1/s)
 	suspSnap = 10,		-- vertical convergence toward the spring term
 	fallAccel = 640,	-- off-ledge drop acceleration (u/s^2)
@@ -96,9 +106,10 @@ local CANNON_WAVS = { "weapons/airboat/airboat_gun_energy1.wav", "weapons/airboa
 local ROCKET_WAV = "Weapon_RPG.Single"	-- verified sound script name
 local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 
--- Turret muzzle, LOCAL to the hull: top turret, lifted clear of the deck line
--- so a backward shot can never re-enter our own collision mesh.
-local MUZZLE = Vector( 28, 0, 100 )
+-- Turret muzzle, LOCAL to the hull in the mesh's real frame (top turret near
+-- the nose, lifted clear of the deck line so a backward shot can never
+-- re-enter our own collision mesh).
+local MUZZLE = Vector( 0, 28, 100 )
 
 if SERVER then
 
@@ -183,19 +194,6 @@ function ENT:Initialize()
 	self.sndCruise = CreateSound( self, SND_CRUISE )
 
 	-- Seats land next tick (spawn physics must settle once first).
-	--
-	-- render triage: one delayed log of what actually exists at rest - to be
-	-- removed together with the client Draw() probe once the invisible-hull
-	-- live report closes
-	timer.Simple( 1, function()
-		if not IsValid( self ) then return end
-		local mn, mx = self:GetModelRenderBounds()
-		local p = self:GetPos()
-		print( string.format(
-			"[Contention] %s up: model=%s bounds(%.0f %.0f %.0f)..(%.0f %.0f %.0f) pos(%.0f %.0f %.0f)",
-			self:GetClass(), tostring( self:GetModel() ),
-			mn.x, mn.y, mn.z, mx.x, mx.y, mx.z, p.x, p.y, p.z ) )
-	end )
 	timer.Simple( 0.1, function()
 		if not IsValid( self ) then return end
 		self:CreateSeats()
@@ -217,7 +215,9 @@ function ENT:CreateSeat( offsetPos, offsetAng, index, role )
 	if not IsValid( pod ) then return nil end
 
 	pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
-	pod:SetKeyValue( "limitview", "0" ) -- free look: eye angles are mouse-owned
+	-- NO limitview keyvalue: the pre-rewrite pods shipped without one and
+	-- never reported a spin; the driver's eye angles must not be welded to
+	-- the hull's rotation (see the flight yaw note in the heli file).
 	pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
 	pod:SetPos( self:LocalToWorld( offsetPos ) )
 	pod:SetAngles( self:LocalToWorldAngles( offsetAng ) )
@@ -321,8 +321,12 @@ function ENT:Think()
 			drive = ( driver:KeyDown( IN_FORWARD ) and 1 or 0 ) - ( driver:KeyDown( IN_BACK ) and 1 or 0 )
 		end
 
-		local fwd = self:GetForward()
-		local right = self:GetRight()
+		-- Drive axes in the MESH's real frame: the nose is local +Y (see the
+		-- header; the helicopter's +X convention does not apply here), the
+		-- lateral axis is local +X. Measured and rebuilt on the same basis
+		-- vectors, so forward/lateral reconstruction stays exact.
+		local fwd = -self:GetRight()	-- mesh nose (local +Y)
+		local right = self:GetForward()	-- mesh starboard (local +X)
 		local vel = phys:GetVelocity()
 		local fwdSpeed = vel:Dot( fwd )
 		local latSpeed = vel:Dot( right )
@@ -375,7 +379,7 @@ function ENT:Think()
 	if not self.sndCruise then self.sndCruise = CreateSound( self, SND_CRUISE ) end
 
 	if IsValid( driver ) then
-		local speed = math.abs( self:GetVelocity():Dot( self:GetForward() ) )
+		local speed = math.abs( self:GetVelocity():Dot( -self:GetRight() ) ) -- speed along the mesh nose
 		if not self.sndState then
 			self.sndState = "idle"
 			self.sndIdle:Play()
@@ -515,21 +519,10 @@ end -- SERVER
 
 if CLIENT then
 
--- Render triage (temporary): one-shot proof that the hull's client draw
--- callback actually fires; remove together with the server's spawn-sanity
--- print once the invisible-hull live report closes.
-function ENT:Draw()
-	if not self.toldClientDraw then
-		self.toldClientDraw = true
-		print( "[Contention] contention_veh_apc client Draw() fired" )
-	end
-	self:DrawModel()
-end
-
 -- Third-person orbit for EVERY occupant (driver + passengers): the camera
 -- sits behind the player's mouse-aim angles, anchored to the hull center,
--- with an anti-clip trace. Since pods read limitview 0, mouse look rotates
--- the seat EyeAngles and this view follows.
+-- with an anti-clip trace; mouse look spins the seat's eye angles and this
+-- view follows.
 local camSmooth = {}
 
 hook.Add( "CalcView", "contention_apc_3rdperson", function( ply, pos, ang, fov )
@@ -556,15 +549,6 @@ hook.Add( "CalcView", "contention_apc_3rdperson", function( ply, pos, ang, fov )
 	end
 
 	return { origin = desired, angles = sm, fov = fov }
-end )
-
--- the player model draws while we orbit around the hull
-hook.Add( "ShouldDrawLocalPlayer", "contention_apc_draw", function( ply )
-	local seat = ply:GetVehicle()
-	if not IsValid( seat ) then return end
-	local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
-	if not IsValid( body ) or body:GetClass() ~= "contention_veh_apc" then return end
-	return true
 end )
 
 -- camera cache cleanup when a hull is removed
