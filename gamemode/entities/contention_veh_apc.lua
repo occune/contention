@@ -726,15 +726,23 @@ local function apcDriveGun( body, dt )
 	end
 
 	-- TEMP sweep heartbeat (one line per ~0.6 s per rig while visible;
-	-- remove when the gun-rig report closes): the decisive facts in one
-	-- line - the replicated aim as this client sees it, the desired pose
-	-- after clamps, the rig's resolved ranges, and the pose values the
-	-- sweep is maintaining.
+	-- remove when the gun-rig report closes): the replicated aim as this
+	-- client sees it, the branch (drive vs idle relax), the desired pose,
+	-- the pose values the sweep is maintaining, AND the live pose-param
+	-- readback remapped 0-1 -> range units (the wiki's client GET
+	-- semantics). A row whose readback disagrees with the maintained
+	-- pose means ANOTHER writer owns the params between our write and
+	-- the draw - the idle-state smoking gun. NOTE: all pairs here print
+	-- in (yaw, pitch) order, labels included.
+	local mode = "relax"
+	if IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then mode = "drive" end
 	if not body.conGunHeart or CurTime() >= body.conGunHeart then
 		body.conGunHeart = CurTime() + 0.6
+		local ryaw, rpitch = body:GetPoseParameter( "vehicle_weapon_yaw" ), body:GetPoseParameter( "vehicle_weapon_pitch" )
 		print( string.format(
-			"[Contention] APC gun sweep: aim p y( %.1f %.1f )  des p y( %.2f %.2f )  rng( yaw %g..%g / pitch %g..%g )  pose( %.2f %.2f )",
-			aim.p, aim.y, desYaw, desPitch, rng.yMin, rng.yMax, rng.pMin, rng.pMax, body.conGunYaw, body.conGunPitch ) )
+			"[Contention] APC gun sweep: %s  aim y p( %.1f %.1f )  des y p( %.2f %.2f )  pose y p( %.2f %.2f )  read y p( %.1f %.1f )",
+			mode, aim.y, aim.p, desYaw, desPitch, body.conGunYaw, body.conGunPitch,
+			rng.yMin + ryaw * ( rng.yMax - rng.yMin ), rng.pMin + rpitch * ( rng.pMax - rng.pMin ) ) )
 	end
 
 	body.conGunYaw = approachPose( body.conGunYaw or 0, desYaw, yawRate * dt )
@@ -751,11 +759,35 @@ end
 -- parked zeros had won again (the live "the barrel doesn't move").
 hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
 	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
-		if IsValid( body ) and IsValid( body:GetNWEntity( "con_vehicle" ) ) then
-			local ok, err = pcall( apcDriveGun, body, FrameTime() )
-			if not ok and not body.conGunErrShown then
-				body.conGunErrShown = true
-				print( "[Contention] APC gun rig client error: " .. tostring( err ) )
+		if IsValid( body ) then
+			if IsValid( body:GetNWEntity( "con_vehicle" ) ) then
+				-- TEMP spawn-state readback (once per body; remove with
+				-- the idle-state report's closure): the pose params as the
+				-- ENGINE left them, read on this client BEFORE our first
+				-- write (raw 0-1 remapped into range units per the wiki's
+				-- client GET semantics). Decides whether the reported
+				-- "spawned with the barrel turned right" state lives in
+				-- the engine's own pose values or appears later.
+				if not body.conSpawnProbeShown then
+					body.conSpawnProbeShown = true
+					local grng = apcGunRanges( body )
+					if grng then
+						local rawY = body:GetPoseParameter( "vehicle_weapon_yaw" )
+						local rawP = body:GetPoseParameter( "vehicle_weapon_pitch" )
+						print( string.format(
+							"[Contention] APC rig spawn readback: raw 0-1 yaw( %.3f => %g deg ) pitch( %.3f => %g deg ).",
+							rawY, grng.yMin + rawY * ( grng.yMax - grng.yMin ),
+							rawP, grng.pMin + rawP * ( grng.pMax - grng.pMin ) ) )
+					end
+				end
+				local ok, err = pcall( apcDriveGun, body, FrameTime() )
+				if not ok and not body.conGunErrShown then
+					body.conGunErrShown = true
+					print( "[Contention] APC gun rig client error: " .. tostring( err ) )
+				end
+			elseif not body.conGateProbeShown then
+				body.conGateProbeShown = true
+				print( "[Contention] APC rig: body visible but its con_vehicle NW is not set on this client yet - sweep idle-gated." )
 			end
 		end
 	end
