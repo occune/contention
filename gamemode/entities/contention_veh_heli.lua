@@ -416,13 +416,30 @@ function ENT:Think()
 				-- vector_origin global)
 				targetVel = Vector( 0, 0, 0 )
 				local pos = self:GetPos()
+				-- landing calibration (quirk 9, build 81 live report "no
+				-- change - spawned and exited helis still bounce"): the hull
+				-- rests on its LANDING GEAR, not its origin - the helicopter
+				-- mesh's origin rides far above the gear plane, so the old
+				-- fixed 66u band was unreachable for a rested hull. The empty
+				-- branch then commanded its -80 descend into the ground
+				-- contact FOREVER (drag is off), waking itself every tick:
+				-- the bounce. Measure the gear depth once off the collision
+				-- mesh (lazy - OBB data is live by first Think), park just a
+				-- hair under the gear plane, and probe well past it
+				if not self.conFloorBand then
+					local gearDepth = math.max( -self:OBBMins().z, 1 )
+					self.conFloorBand = gearDepth + 4
+					self.conProbeDepth = gearDepth + 120
+					print( string.format( "[Contention] Heli landing calibration: gear depth %.0f, park band %.0f, probe %.0f.",
+						gearDepth, self.conFloorBand, self.conProbeDepth ) )
+				end
 				local floor = util.TraceLine( {
 					start = pos,
-					endpos = pos - Vector( 0, 0, 140 ),
+					endpos = pos - Vector( 0, 0, self.conProbeDepth ),
 					filter = podFilter( self ),
 					mask = MASK_SOLID_BRUSHONLY,
 				} )
-				nearFloor = floor.Hit and ( pos.z - floor.HitPos.z ) <= 66
+				nearFloor = floor.Hit and ( pos.z - floor.HitPos.z ) <= self.conFloorBand
 				if not nearFloor then
 					targetVel.z = FLIGHT.descendCap
 				end
