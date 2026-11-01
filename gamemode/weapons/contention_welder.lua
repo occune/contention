@@ -1,9 +1,9 @@
 AddCSLuaFile()
 
 -- Engineer welding tool: HOLD LMB onto a friendly vehicle or turret for a
--- continuous repair stream, usable mid-combat at will. The only gate is a
--- short rest after a weld: a vehicle welded recently cannot be re-welded
--- until the cooldown elapses (the anti-abuse rule).
+-- continuous repair stream, usable mid-combat at will. Only two gates: a
+-- short rest after a weld session ends (the anti-abuse rule), and a
+-- full-health target, which shows a tooltip instead of a dead hold.
 
 SWEP.PrintName = "Welding Tool"
 SWEP.Author = "contention"
@@ -175,12 +175,27 @@ function SWEP:PrimaryAttack()
 end
 
 -- HUD state transitions: con_weldtarget / con_welding / con_weldcool /
--- con_weldcoolend on the engineer tell the client bar what to draw. NW
+-- con_weldcoolend / con_weldfull on the engineer tell the client bar
+-- what to draw. NW
 -- vars only network on change, but the writes are still keyed on
 -- transitions so the debug log reads as state flow, not per-tick noise.
+-- Post-repair cooldown stamps: the rest starts when a weld SESSION ends,
+-- NOT at each repair tick. The per-tick refresh locked the stream out of
+-- its own repair - one welded tick, then the next Think saw "repair
+-- cooldown 6.0s" - so a held weld cycled: countdown reached zero, one
+-- repair tick, countdown back at 6.0. Reported as the cooldown showing
+-- even after the six seconds. Stamping on this transition instead: while
+-- you hold, you weld; the countdown starts once, when the stream stops.
 function SWEP:SetWeldState( ply, state, ent, kind, reason, coolEnd )
 	local key = state .. ":" .. tostring( ent )
 	if self.weldKey == key then return end
+	if state ~= "weld" or self.weldTarget ~= ent then
+		if IsValid( self.weldTarget ) then
+			repairUntil[ self.weldTarget ] = CurTime() + WELD_REPAIR_COOLDOWN
+			dbg( "weld session ended on ", self.weldTarget:GetClass(), " - ", WELD_REPAIR_COOLDOWN, "s rest" )
+		end
+		self.weldTarget = state == "weld" and ent or nil
+	end
 	self.weldKey = key
 	self.sparksAcc = 0
 	self.humAcc = 0
@@ -188,12 +203,15 @@ function SWEP:SetWeldState( ply, state, ent, kind, reason, coolEnd )
 	ply:SetNWEntity( "con_weldtarget", ent or NULL )
 	ply:SetNWBool( "con_welding", state == "weld" )
 	ply:SetNWBool( "con_weldcool", state == "cool" )
+	ply:SetNWBool( "con_weldfull", state == "full" )
 	-- the cooldown line's clock: its end time while cooling, 0 otherwise
 	ply:SetNWFloat( "con_weldcoolend", state == "cool" and ( coolEnd or 0 ) or 0 )
 	if state == "weld" then
 		dbg( "weld started on ", kind or "?", " (", IsValid( ent ) and ent:GetClass() or "?", ")" )
 	elseif state == "cool" then
 		dbg( "weld cooling: ", reason or "?" )
+	elseif state == "full" then
+		dbg( "target at full health (", IsValid( ent ) and ent:GetClass() or "?", ")" )
 	else
 		dbg( "weld stopped" )
 	end
@@ -202,8 +220,9 @@ end
 -- Continuous weld driver (SERVER): while LMB is held the beam target is
 -- re-resolved every tick - walking out of range or onto another hull
 -- moves the stream with you. HP climbs at REPAIR_RATE per second until
--- the hull is full or the target locks the stream under its rolling
--- post-repair cooldown.
+-- the hull is full (the ready tooltip replaces the stream) or you stop -
+-- the post-repair cooldown rests the hull between sessions; it can never
+-- interrupt a held weld.
 --
 -- The build-70 log caught the old think flow chopping a HELD weld into
 -- "stopped/started" cycles every ~0.1-0.2s: the input edge or beam
@@ -233,10 +252,26 @@ function SWEP:Think()
 	end
 	self.lostSince = nil
 
-	-- The only anti-abuse gate is the rolling post-repair cooldown: a
-	-- vehicle welded recently rests before the next weld session (no
-	-- chain-healing loops). There is NO "in combat" rule - a hull that
-	-- was just damaged welds immediately, mid-fire included.
+	-- Full-target feedback BEFORE any machine state: the old flow
+	-- engaged the weld state and THEN bailed on the hp pre-check, every
+	-- tick - a hold on a full hull spamming "weld started"/"weld
+	-- stopped" in the log with nothing on screen. Here a full hull or
+	-- turret just shows its ready state. Handled before the cooldown
+	-- gate so the just-filled hull's rest can never mask the tooltip.
+	if kind == "vehicle" then
+		if ent:GetNWFloat( "con_vhp", 0 ) >= ent:GetNWFloat( "con_vhpmax", 1 ) then
+			self:SetWeldState( ply, "full", ent )
+			return
+		end
+	elseif ( ent:Health() or 0 ) >= ent:GetMaxHealth() then
+		self:SetWeldState( ply, "full", ent )
+		return
+	end
+
+	-- The anti-abuse gate, one rolling rule: a hull whose LAST weld
+	-- session ended recently rests before the next session. There is
+	-- NO "in combat" rule - a hull that was just damaged welds
+	-- immediately, mid-fire included.
 	local cooled = repairUntil[ ent ] or 0
 	if cooled > CurTime() then
 		self:SetWeldState( ply, "cool", ent, nil,
@@ -251,15 +286,13 @@ function SWEP:Think()
 	-- where the game actually hits the hull
 	local origin = ply:GetEyeTrace().HitPos
 
+	-- The stream repairs as before; the cooldown is NOT stamped here -
+	-- the per-tick refresh locked the stream out of its own repair
+	-- (one welded tick, then "weld cooling 6.0s" on the next). The
+	-- hull's stamp happens in SetWeldState when the session ends.
 	if kind == "vehicle" then
-		local hp = ent:GetNWFloat( "con_vhp", 0 )
 		local max = ent:GetNWFloat( "con_vhpmax", 1 )
-		if hp >= max then
-			self:SetWeldState( ply, "idle" )
-			return
-		end
 		CON.Vehicles.Repair( ent, share )
-		repairUntil[ ent ] = CurTime() + WELD_REPAIR_COOLDOWN
 		local now = ent:GetNWFloat( "con_vhp", 0 )
 		if now >= max then
 			CON.Chat( ply, "Vehicle fully repaired!" )
@@ -268,13 +301,8 @@ function SWEP:Think()
 			return
 		end
 	else
-		local hp = ent:Health() or 0
 		local max = ent:GetMaxHealth()
-		if hp >= max then
-			self:SetWeldState( ply, "idle" )
-			return
-		end
-		ent:SetHealth( math.min( max, hp + share ) )
+		ent:SetHealth( math.min( max, ( ent:Health() or 0 ) + share ) )
 		if ( ent:Health() or 0 ) >= max then
 			dbg( "turret restored to full" )
 			self:SetWeldState( ply, "idle" )
