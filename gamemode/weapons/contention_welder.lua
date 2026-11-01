@@ -1,11 +1,11 @@
 AddCSLuaFile()
 
 -- Engineer welding tool: HOLD LMB onto a friendly vehicle or turret for a
--- continuous repair stream, usable mid-combat at will. The gates: a hull
--- rests shortly after a weld session ends (anti chain-abuse), the TOOL
--- rests after 10 seconds of actual welding (the operator's budget - every
--- target waits it out together), and a full-health target shows a
--- tooltip instead of a dead hold.
+-- continuous repair stream, usable mid-combat at will. Both cooldowns are
+-- the TOOL's and only the hull gets repaired - the vehicle is never held
+-- out of repair: a short rest after a weld session ends, and an overheat
+-- after 10 seconds of actual welding (the operator's budget). A
+-- full-health target shows a tooltip instead of a dead hold.
 
 SWEP.PrintName = "Welding Tool"
 SWEP.Author = "contention"
@@ -88,7 +88,7 @@ local REPAIR_RATE = 55 -- hp per second while held
 local WELD_TICK = 0.25 -- seconds between spark puffs while welding
 local WELD_HUM = 0.5
 local WELD_LATCH = 0.25 -- lost-beam / input-edge window a held weld rides out
-local WELD_REPAIR_COOLDOWN = 6 -- seconds after the last repair before it welds again
+local WELD_SESSION_REST = 6 -- tool rest after a weld session ends
 local WELD_USE_BUDGET = 10 -- seconds of actual welding per tool budget
 local WELD_USE_COOLDOWN = 8 -- tool rest once the budget runs dry
 -- the weld arc color (seen by everyone nearby)
@@ -161,19 +161,13 @@ local function findRepairTarget( ply )
 	return nil, nil
 end
 
--- Hull rest: a hull is un-weldable for WELD_REPAIR_COOLDOWN after its
--- LAST weld SESSION ended (stamped in SetWeldState), so a chain abuser
--- can't walk straight back into another weld session. Welding
--- mid-combat itself is always allowed - there is no "in combat" rule.
-local repairUntil = {}
-
--- Tool budget: the TOOL rests for WELD_USE_COOLDOWN after
--- WELD_USE_BUDGET seconds of actual welding (per player, keyed by the
--- player entity so redeployment can't reset it). Only ticks that truly
--- weld accrue - pausing mid-work doesn't spend the budget, and the rest
--- locks every target, not just the one in front.
-local useAcc = {}
-local useCoolUntil = {}
+-- The tool's two rests, both keyed by PLAYER (so redeployment can't
+-- reset a key), and the HULL remembers nothing weld-related: a freshly
+-- damaged hull always welds immediately, and nothing vehicle-side can
+-- ever refuse one.
+local restUntil = {} -- brief rest stamped when a weld session ends
+local useAcc = {} -- seconds of actual welding accrued toward the budget
+local useCoolUntil = {} -- overheat rest end while the budget is spent
 
 function SWEP:PrimaryAttack()
 	-- Welding is a continuous LMB HOLD driven by Think (below). This hook
@@ -191,7 +185,8 @@ end
 -- engineer tell the client bar what to draw. NW
 -- vars only network on change, but the writes are still keyed on
 -- transitions so the debug log reads as state flow, not per-tick noise.
--- Post-repair cooldown stamps: the rest starts when a weld SESSION ends,
+-- Session-close stamps: the TOOL's between-session rest starts when a
+-- weld SESSION ends (per player; the hull is left untouched),
 -- NOT at each repair tick. The per-tick refresh locked the stream out of
 -- its own repair - one welded tick, then the next Think saw "repair
 -- cooldown 6.0s" - so a held weld cycled: countdown reached zero, one
@@ -202,9 +197,11 @@ function SWEP:SetWeldState( ply, state, ent, kind, reason, clockEnd )
 	local key = state .. ":" .. tostring( ent )
 	if self.weldKey == key then return end
 	if state ~= "weld" or self.weldTarget ~= ent then
-		if IsValid( self.weldTarget ) then
-			repairUntil[ self.weldTarget ] = CurTime() + WELD_REPAIR_COOLDOWN
-			dbg( "weld session ended on ", self.weldTarget:GetClass(), " - ", WELD_REPAIR_COOLDOWN, "s rest" )
+		if self.weldTarget then
+			-- the session close stamps THIS TOOL's short rest - keyed to
+			-- the player, the repaired hull keeps no weld state at all
+			restUntil[ ply ] = CurTime() + WELD_SESSION_REST
+			dbg( "weld session ended - tool rests ", WELD_SESSION_REST, "s" )
 		end
 		self.weldTarget = state == "weld" and ent or nil
 	end
@@ -238,8 +235,7 @@ end
 -- re-resolved every tick - walking out of range or onto another hull
 -- moves the stream with you. HP climbs at REPAIR_RATE per second until
 -- the hull is full (the ready tooltip replaces the stream) or you stop -
--- the post-repair cooldown rests the hull between sessions; it can never
--- interrupt a held weld.
+-- the tool's between-session rest never interrupts a held weld.
 --
 -- The build-70 log caught the old think flow chopping a HELD weld into
 -- "stopped/started" cycles every ~0.1-0.2s: the input edge or beam
@@ -273,8 +269,8 @@ function SWEP:Think()
 	-- engaged the weld state and THEN bailed on the hp pre-check, every
 	-- tick - a hold on a full hull spamming "weld started"/"weld
 	-- stopped" in the log with nothing on screen. Here a full hull or
-	-- turret just shows its ready state. Handled before the cooldown
-	-- gate so the just-filled hull's rest can never mask the tooltip.
+	-- turret just shows its ready state. Handled before both tool rests
+	-- so a standing cooldown can never mask the tooltip.
 	if kind == "vehicle" then
 		if ent:GetNWFloat( "con_vhp", 0 ) >= ent:GetNWFloat( "con_vhpmax", 1 ) then
 			self:SetWeldState( ply, "full", ent )
@@ -285,24 +281,21 @@ function SWEP:Think()
 		return
 	end
 
-	-- The tool's own budget gate: an overheated tool welds NOTHING,
-	-- whatever hull it is aimed at - so it sits ahead of the hull gate
-	-- (the hull's own rest is irrelevant until the tool is back).
+	-- The tool's two rests, in severity order - both live on the TOOL,
+	-- the hull is never held out of repair: no "in combat" rule exists
+	-- and no vehicle ever remembers a weld. The overheat (budget spent)
+	-- is the longer, more urgent one, then the brief between-session
+	-- rest stamped when a weld session closed.
 	local rested = useCoolUntil[ ply ] or 0
 	if rested > CurTime() then
 		self:SetWeldState( ply, "hot", ent, nil,
 			string.format( "%.1fs left", rested - CurTime() ), rested )
 		return
 	end
-
-	-- The anti-abuse gate, one rolling rule: a hull whose LAST weld
-	-- session ended recently rests before the next session. There is
-	-- NO "in combat" rule - a hull that was just damaged welds
-	-- immediately, mid-fire included.
-	local cooled = repairUntil[ ent ] or 0
+	local cooled = restUntil[ ply ] or 0
 	if cooled > CurTime() then
 		self:SetWeldState( ply, "cool", ent, nil,
-			string.format( "repair cooldown %.1fs left", cooled - CurTime() ), cooled )
+			string.format( "%.1fs left", cooled - CurTime() ), cooled )
 		return
 	end
 	self:SetWeldState( ply, "weld", ent, kind )
@@ -314,9 +307,9 @@ function SWEP:Think()
 	local origin = ply:GetEyeTrace().HitPos
 
 	-- The budget only burns while a real weld is flowing. Crossing the
-	-- budget mid-hold starts the rest immediately: the hull's session
-	-- is stamped closed by the SetWeldState flip, and HUD+chat say so
-	-- once. The budget then restarts from zero for the next cycle.
+	-- budget mid-hold starts the rest immediately: the SetWeldState
+	-- flip also stamps the between-session tool rest, and HUD+chat say
+	-- so once. The budget then restarts from zero for the next cycle.
 	useAcc[ ply ] = ( useAcc[ ply ] or 0 ) + dt
 	if useAcc[ ply ] >= WELD_USE_BUDGET then
 		useAcc[ ply ] = 0

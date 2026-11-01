@@ -425,8 +425,9 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	end
 end )
 
--- Weld tool HUD: while the engineer welds, waits out a cooled hull, an
--- overheated tool, or holds at a full target, the repair-bar slot shows
+-- Weld tool HUD: while the engineer welds, waits out one of the tool's
+-- two rests (WELD COOLDOWN between sessions, TOOL COOLDOWN after
+-- overheating), or holds at a full target, the repair-bar slot shows
 -- the state - same geometry as the in-vehicle bar, filled in the
 -- TARGET's viewer-relative ownership color.
 hook.Add( "HUDPaint", "contention_welder_hud", function()
@@ -460,16 +461,17 @@ hook.Add( "HUDPaint", "contention_welder_hud", function()
 	surface.DrawRect( w / 2 - 140, h - 108, 280, 20 )
 
 	if cooling then
-		-- honest cooldown readout: the post-repair rest, with its own
+		-- WELD COOLDOWN: the between-session tool rest, with its own
 		-- name and a real countdown (nothing to do with combat - the
-		-- "TARGET IN COMBAT" rule was removed)
+		-- "TARGET IN COMBAT" rule was removed, and no hull carries any
+		-- weld rest anymore)
 		local coolEnd = lp:GetNWFloat( "con_weldcoolend", 0 )
 		local secs = math.max( coolEnd - CurTime(), 0 )
-		draw.SimpleText( string.format( "REPAIR COOLDOWN - %.1fs", secs ), "DermaDefault", w / 2, h - 98,
+		draw.SimpleText( string.format( "WELD COOLDOWN - %.1fs", secs ), "DermaDefault", w / 2, h - 98,
 			Color( 255, 170, 90 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 	elseif hottool then
 		-- the operator's tool rest: TOOL COOLDOWN after 10s of actual
-		-- welding (own name, own clock - distinct from REPAIR COOLDOWN)
+		-- welding (own name, own clock - distinct from WELD COOLDOWN)
 		local hotEnd = lp:GetNWFloat( "con_weldhotend", 0 )
 		local secs = math.max( hotEnd - CurTime(), 0 )
 		draw.SimpleText( string.format( "TOOL COOLDOWN - %.1fs", secs ), "DermaDefault", w / 2, h - 98,
