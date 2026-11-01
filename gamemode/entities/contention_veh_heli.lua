@@ -17,19 +17,21 @@ AddCSLuaFile()
 --     replicated eye: the server's eye is the hull-composed pointer, so
 --     chasing it feeds the hull's own rotation back into itself (live
 --     report: entering the pilot seat spun the heli)
---   * quirk 9, real-life shaped: a heli ON ITS GEAR is a physics object
---     under gravity - the Think authors NOTHING (the engine resolves
---     spawn overlaps, rests the skids, sleeps the hull; blasts and
---     props move it like any physical body = the literal "static, only
---     affected by outside physics sources"). A heli IN THE AIR stays
---     the authored kinematic craft (gravity off): piloted = the flight
---     chase; pilotless = UNPOWERED - it keeps the attitude and speed
---     the pilot left it with, glides and falls, and a hot arrival
---     crash-lands: impact damage through the vehicle funnel, so a fast
---     unmanned hull is destroyed by its own crash, like a real one.
---     Touching the gear band grounds it (below crash speed); leaving
---     it (blast, or takeoff under IN_JUMP power - no rotor thrust, no
---     liftoff) re-enters flight
+--   * quirk 9, real-life shaped (Frostbite model, per the live spec):
+--     a heli ON ITS GEAR is a physics object under gravity - the Think
+--     authors NOTHING (the engine rests the skids, sleeps the hull;
+--     blasts and props move it like any body). Nobody piloting it
+--     mid-air at speed = a REAL rigidbody the engine flies on its own
+--     terms (attitude + momentum kept); slower = the authored craft
+--     with rotor SPOOL-DOWN: lift decays over FLIGHT.spoolDown, glide
+--     on air-drag, slow pendulum nose-over. Impacts are COLLISION MATH
+--     (ENT:PhysicsCollide): contacts ground soft arrivals and damage
+--     hard ones by NORMAL impact speed x orientation (gear-first ~1x,
+--     tilted ~2.5x, flipped ~4x). Takeoff = IN_JUMP under a pilot;
+--     boarding again spools the rotor up before full climb returns.
+--     Exited riders inherit the hull velocity fully with a short
+--     collision grace. A flown hull standing empty FLIGHT.abandonTime
+--     blows up to free its spawner
 --   * weapons and think services in ENTITY:Think, third-person orbit camera
 --     for ALL occupants (client); seated player models are NOT drawn (live
 --     report: "you dont have to render the playmodels when inside of a
@@ -40,7 +42,10 @@ AddCSLuaFile()
 --     (IN_ATTACK2, spawned under the deck with full velocity inheritance so
 --     they cannot cling to the hull); a solo pilot inherits the mines only
 --   * seat switching with number keys 1-2 via GM:PlayerButtonDown
---   * exiting players are repositioned outside the hull (PlayerLeaveVehicle)
+--   * exiting players are repositioned outside the hull (PlayerLeaveVehicle),
+--     inherit the FULL hull velocity at the exit frame and hold a short
+--     hull-collision grace (ShouldCollide, ~0.4s) so the hull cannot bump
+--     its own ejectee midair
 --
 -- Content provenance verified against this install's VPKs:
 --   * models/combine_helicopter.mdl -> GMod's hl2_misc_dir.vpk; the model
@@ -100,21 +105,31 @@ ENT.ExitOffsets = {
 ENT.CamDistance = 280
 ENT.CamHeight = 46
 
--- Flight tuning
+-- Flight tuning (piloted = the authored chase; the unpowered state adds
+-- spool-down/passive hand-back; arrivals are collision math)
 local FLIGHT = {
 	maxSpeed = 640,		-- u/s forward
 	reverse = 330,		-- u/s backward
 	strafe = 340,		-- u/s sideways (IN_MOVELEFT/MOVERIGHT strafe)
 	climb = 330,		-- u/s vertical (IN_JUMP / IN_DUCK)
-	descendCap = -80,	-- unmanned descent cap (u/s); pitch feeds it extra (dive)
-	glideDrag = 0.12,	-- 1/s: unmanned air-drag on glide momentum (was 0.55 - the glide bled out BEFORE the band arrived, so even cruise bails arrived ~120 u/s and could never crash; 0.12 = ~8s e-fold)
-	crashSpeed = 140,	-- u/s: impact speed over which an unmanned arrival is a crash, not a landing (soft descents run ~80; our own blast impulses cap ~150, so 240 was unreachable)
-	crashDmgPerU = 12,	-- hp per u/s beyond crashSpeed (640 cruise -> ~6000 > full 1500 hp = destroyed)
+	descendCap = -80,	-- unmanned gentle sink cap, reached AFTER spool-down
+	glideDrag = 0.12,	-- 1/s: unmanned air-drag on glide momentum (slow state)
+	spoolDown = 3.0,	-- s: rotor lift decay after a bail (Frostbite spool-down)
+	spoolUp = 1.2,		-- s: climb throttle ramp on re-boarding
+	tipRate = 6,		-- deg/s: unmanned slow-fall nose-over (pendulum effect)
+	tipCap = 25,		-- deg: where the nose-over parks
+	passiveSpeed = 110,	-- u/s: ABOVE this an unmanned hull is a REAL rigidbody
+	impactSpeed = 120,	-- u/s: NORMAL impact speed under which contacts are free
+	impactSkidMult = 1,	-- x: gear-first impact (hull up vs world up > 0.7)
+	impactTiltMult = 2.5,	-- x: nose / side / tilted impact (0..0.7)
+	impactFlopMult = 4,	-- x: upside-down impact (<= 0)
+	crashDmgPerU = 12,	-- hp per u/s of NORMAL impact beyond impactSpeed
+	abandonTime = 55,	-- s: an empty flown hull standing here is destroyed
 	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
 	pitchRate = 110,	-- deg/s max rate the pitch follows the pilot's look deltas
 	pitchMax = 55,		-- deg hull pitch clamp (a hover aircraft, not a looping plane)
 	velGain = 2.8,		-- velocity convergence per second
-	antiGravity = 640,	-- hover acceleration (roughly matches source gravity)
+	antiGravity = 640,	-- hover-hold clamp reference (see the airborne authoring)
 	visRollMax = 14,
 }
 
@@ -217,9 +232,10 @@ function ENT:InternalPhysicsInit()
 	if IsValid( phys ) then
 		phys:SetMass( 2400 )
 		phys:EnableDrag( false )
-		-- Gravity starts off only because the first Think's spawn verdict
-		-- has not run yet: grounded = engine physics ON (SetGrounded),
-		-- flight = authored kinematics with gravity OFF. One tick at most.
+		-- Gravity starts off for AT MOST one tick: gravity is owned from
+		-- the first Think on, per state (grounded / passive-unmanned = ON,
+		-- piloted / slow-authored = OFF) - SetGrounded no longer toggles
+		-- it, so there is no state where it is left staring
 		phys:EnableGravity( false )
 		phys:Wake()
 	end
@@ -241,6 +257,10 @@ function ENT:Initialize()
 	self.nextRocket = 0
 	self.cannonSwap = false
 	self.conGrounded = nil -- set at the first Think: grounded spawn verdict
+	self.conHadPilot = false -- last Think's pilot aliveness (bail/board edges read it)
+	self.conBailT = nil -- moment the pilot pod emptied (spool-down clock origin)
+	self.conSpoolUp = nil -- deadline the climb ramp completes at after a board
+	self.conAbandon = nil -- abandonment deadline once armed (nil = not counting)
 
 	-- Seats land next tick (spawn physics must settle once first).
 	timer.Simple( 0.1, function()
@@ -375,9 +395,13 @@ function ENT:SetGrounded( grounded )
 	self.conGrounded = grounded
 	local phys = self:GetPhysicsObject()
 	if not IsValid( phys ) then return end
-	phys:EnableGravity( grounded )
+	-- GRAVITY IS NOT TOGGLED HERE: ownership moved to the per-tick state
+	-- logic in Think (grounded and passive-unmanned = gravity ON; piloted
+	-- and slow-unmanned = gravity OFF). Velocity is NOT zeroed either: a
+	-- grounding that happens ON a real contact already had the impact
+	-- absorbed by the solver, so the engine receives what the ground
+	-- leaves (a settling glide, a slide) instead of a pinned statue
 	if grounded then
-		phys:SetVelocity( Vector( 0, 0, 0 ) )
 		print( "[Contention] Heli grounded - on the gear, engine physics owns it (quirk 9)." )
 	else
 		-- re-seat the chase on the REAL pose, yaw AND pitch: the engine
@@ -387,36 +411,9 @@ function ENT:SetGrounded( grounded )
 		-- the hull physically sits and flies out of it
 		self.aimYaw = self:GetAngles().yaw
 		self.aimPitch = math.Clamp( math.NormalizeAngle( self:GetAngles().pitch ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
-		print( "[Contention] Heli airborne - authored flight, gravity off (quirk 9)." )
+		print( "[Contention] Heli airborne - engine physics or the authored state owns it (quirk 9)." )
 	end
 	phys:Wake()
-end
-
--- CRASH arrival (quirk 9, "crash land to its destruction"): impact damage
--- scales with arrival speed THROUGH the regular vehicle funnel - TakeDamage
--- -> contention_vehiclehealth -> ApplyDamage -> Explode at zero hp - then
--- hands over to the grounded state with a third of the arrival momentum so
--- the engine skids the wreck out under real contact friction instead of
--- freezing it. Callers own the threshold; this is damage + hand-over only,
--- one shot per impact (grounding transitions happen once).
--- Returns true when the hull survived the funnel; false when Explode took
--- it the same call.
-function ENT:CrashArrive( speed, vel )
-	local dmg = ( speed - FLIGHT.crashSpeed ) * FLIGHT.crashDmgPerU
-	print( string.format( "[Contention] Heli crash-landing: impact %.0f u/s, %.0f crash damage.",
-		speed, dmg ) )
-	self:TakeDamage( dmg, self, self )
-	-- the funnel may have Exploded + removed the hull on the spot
-	-- (crash damage reached zero hp): nothing left to hand over
-	if not IsValid( self ) then return false end
-	self:SetGrounded( true )
-	-- the wreck slides on what the ground lets it keep (30% of the
-	-- arrival momentum), gravity owns the rest of the settle
-	local slide = self:GetPhysicsObject()
-	if IsValid( slide ) then
-		slide:SetVelocity( Vector( vel.x, vel.y, 0 ) * 0.3 )
-	end
-	return true
 end
 
 -- Per-frame logic: MOVEMENT first (Think-authored kinematics - the pattern
@@ -434,6 +431,7 @@ function ENT:Think()
 	self:NextThink( CurTime() )
 	local dt = FrameTime()
 	if dt <= 0 then return true end
+	local now = CurTime()
 
 	-- death gate (quirk #11): a hull at/past zero health kills its
 	-- riders FIRST - the normal funnel already does this inside Explode,
@@ -451,16 +449,75 @@ function ENT:Think()
 	local pilot = self:GetOccupant( 1 )
 	local gunner = self:GetOccupant( 2 )
 	local phys = self:GetPhysicsObject()
+	-- aliveness matters: a CORPSE in the pilot pod is not a pilot - the
+	-- hull goes unpowered the tick its commander dies (Frostbite: the
+	-- engine cuts the moment the seat empties)
+	local pilotLive = IsValid( pilot ) and pilot:Alive() or false
 
-	-- GROUNDED / FLIGHT (quirk 9, real-life shaped after the build 84
-	-- report "it spawns in the level geometry"): a grounded heli is simply
-	-- a physics object under gravity - no Lua authoring at any level; the
-	-- engine rests the skids and sleeps it, and outside forces move it
-	-- like any physical body. An airborne heli stays the authored
-	-- kinematic craft: the piloted flight chase, or the UNPOWERED
-	-- pilotless glide/fall (attitude and speed kept; hot arrivals crash).
-	-- Arrivals split by speed at the gear band: gentle grounds, hot
-	-- crash-lands through the vehicle funnel (ENT:CrashArrive)
+	-- PILOT TRANSITIONS (bail / board). The bail starts the spool-down
+	-- clock (lift decays over FLIGHT.spoolDown); boarding re-arms the
+	-- spool-up window (climb returns over FLIGHT.spoolUp) and re-seats
+	-- the chase onto the REAL pose - the engine may have rotated the
+	-- hull while it was physical (spool state, blast, uneven deck)
+	if pilotLive and not self.conHadPilot then
+		self.conSpoolUp = now + FLIGHT.spoolUp
+		self.conBailT = nil
+		self.aimYaw = self:GetAngles().yaw
+		self.aimPitch = math.Clamp( math.NormalizeAngle( self:GetAngles().pitch ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
+	elseif not pilotLive and self.conHadPilot then
+		self.conBailT = now
+	end
+	self.conHadPilot = pilotLive
+
+	-- abandonment cleanup (Frostbite post-crash rules): a FLOWN hull
+	-- standing empty (both seats) and on its gear for FLIGHT.abandonTime
+	-- is destroyed so its spawner's respawn cycle continues. Fresh
+	-- spawnmarker hulls never start it (conHadPilot gate) and anyone in
+	-- either seat keeps it alive
+	local bothEmpty = not pilotLive and not ( IsValid( gunner ) and gunner:Alive() )
+	-- flown-ness reads conHadPilot OR the bail clock: on the tick a pilot
+	-- DIES the aliveness flag has already flipped (the transition block
+	-- above) - conBailT carries the "was flown" truth for the sniped
+	-- pilot's grounded hull too
+	if bothEmpty and not self.conAbandon and ( self.conHadPilot or self.conBailT ) and self.conGrounded then
+		self.conAbandon = now + FLIGHT.abandonTime
+	elseif not bothEmpty then
+		self.conAbandon = nil
+	end
+	if self.conAbandon and now >= self.conAbandon then
+		print( "[Contention] Heli abandoned - freed its spawner (quirk 9)." )
+		CON.Vehicles.Explode( self, "abandoned" )
+		return true
+	end
+
+	-- GROUNDED / FLIGHT (quirk 9, Frostbite model): a grounded heli is
+	-- simply a physics object under gravity - no Lua authoring at any
+	-- level; the engine rests the skids and sleeps it, and outside
+	-- forces (blasts, props) move it like any body. Gravity ownership
+	-- is PER TICK per state below, never in SetGrounded. Airborne:
+	-- piloted = the authored flight chase; unmanned = a spool-down
+	-- hand-back - fast hulls become REAL rigidbodies (gravity on, zero
+	-- authoring), slow hulls stay authored while the rotors die (glide
+	-- drag, ramping sink, pendulum nose-over). Impacts are CONTACT
+	-- MATH in ENT:PhysicsCollide: contacts GROUND the hull and damage
+	-- it by normal impact speed x hull attitude; the old "arrivals
+	-- split by speed at the gear band" is gone
+
+	-- Rotor spool clock: conBailT was armed at the pilot-loss edge
+	-- above; remaining lift falls 1 -> 0 across FLIGHT.spoolDown. A
+	-- hull with NO bail on record is either under a live pilot (rotors
+	-- hot; the piloted branch never reads this) or was never piloted
+	-- at all - a spawnmarker tossed unmanned fires no bail edge, and
+	-- hulls that never spun rotors have no lift left to leak out
+	local spoolT, lift
+	if self.conBailT then
+		spoolT = math.Clamp( ( now - self.conBailT ) / FLIGHT.spoolDown, 0, 1 )
+		lift = 1 - spoolT
+	else
+		spoolT = 1
+		lift = 0
+	end
+
 	if IsValid( phys ) then
 		-- landing-gear calibration (lazied, one print): the gear plane's
 		-- depth below the physics origin - fixed bands could never match
@@ -506,10 +563,13 @@ function ENT:Think()
 			self:SetGrounded( nearFloor )
 		end
 
-		-- grounded upkeep: climb-under-power (IN_JUMP) is the only
-		-- authored escape; being carried off the ground (blast fling,
-		-- slope slide) returns us to the airborne flow
+		-- grounded upkeep: gravity is OWNED HERE per tick (grounded =
+		-- plain resting engine physics; SetGrounded no longer touches
+		-- it), climb-under-power (IN_JUMP) is the only authored escape,
+		-- and being carried off the ground (blast fling, slope slide)
+		-- returns us to the airborne flow
 		if self.conGrounded then
+			phys:EnableGravity( true )
 			if not nearFloor then
 				self:SetGrounded( false )
 			elseif IsValid( pilot ) and pilot:KeyDown( IN_JUMP ) then
@@ -550,84 +610,102 @@ function ENT:Think()
 				local dir = Angle( 0, self.aimYaw, 0 )
 				targetVel = dir:Forward() * fwdIn * FLIGHT.maxSpeed
 				targetVel = targetVel + dir:Right() * strafeIn * FLIGHT.strafe
-				targetVel.z = liftIn * FLIGHT.climb
-
-				-- piloted gear contact (build 88, live "nose-dive bails do
-				-- nothing"): the old clause grounded at ANY arrival speed,
-				-- so a fast dive into the deck band-contacted while the
-				-- pilot was still aboard - the hull solidified at 640 and
-				-- a bail afterwards found a parked hull (no crash, no
-				-- destruction, nothing). Fates now split like the
-				-- pilotless branch: a HOT arrival (over FLIGHT.crashSpeed)
-				-- that the pilot is NOT actively descending on (IN_DUCK =
-				-- controlled descent, still authority) is a crash THROUGH
-				-- THE FUNNEL with the pilot aboard - flying a dive into
-				-- the deck IS a crash; IN_JUMP climbs away before contact.
-				-- A gentle touch (or a duck descent) grounds as before
-				if nearFloor and not pilot:KeyDown( IN_JUMP ) then
-					local speed = vel:Length()
-					if speed > FLIGHT.crashSpeed and not pilot:KeyDown( IN_DUCK ) then
-						self:CrashArrive( speed, vel )
-						if not IsValid( self ) then return end
-					else
-						self:SetGrounded( true )
-					end
+				-- vertical authority spools in: a fresh board (a bail
+				-- repented, the gunner seat swap) ramps climb from 0 to
+				-- full over FLIGHT.spoolUp - full thrust waits for the
+				-- rotor (Frostbite repent window). During the ramp a
+				-- JUMP-held departing hull sags at the band without
+				-- re-grounding (the contact gate below honors JUMP)
+				local spoolFactor = 1
+				if self.conSpoolUp then
+					spoolFactor = math.Clamp( 1 - ( self.conSpoolUp - now ) / FLIGHT.spoolUp, 0, 1 )
 				end
+				targetVel.z = liftIn * FLIGHT.climb * spoolFactor
+
+				-- NO arrival gate here anymore (build 89): deck contact -
+				-- however hot - resolves in ENT:PhysicsCollide (its one
+				-- funnels grounding AND impact damage for both piloted
+				-- and unmanned hulls). IN_JUMP keeps a touch contact-free
+				-- (powered out of it), a controlled IN_DUCK descent may
+				-- still land hard without crashing
 			else
-				-- pilotless = UNPOWERED, not "pre-levelled": with the pilot
-				-- gone the hull keeps the ATTITUDE and the SPEED it was
-				-- abandoned in (build 86 reversal of 83's self-righting,
-				-- live rule "unmanned heli should NOT suddenly become fully
-				-- horizontal unless the pilot bailed out while the heli was
-				-- set horizontal BY the pilot" - a level bail stays level
-				-- trivially). No braking either: the throttle is gone, so
-				-- what is left is a gliding fall - horizontal momentum
-				-- decays on the gentle air-drag rate, the vertical sinks
-				-- at the same gentle descent cap (fresh Vector: never
-				-- write components onto the shared vector_origin global)
-				local glide = math.max( 0, 1 - dt * FLIGHT.glideDrag )
-				targetVel = Vector( vel.x * glide, vel.y * glide, 0 )
-				if not nearFloor then
-					targetVel.z = FLIGHT.descendCap
-					-- a dead hull dives WITH its nose: positive pitch feeds
-					-- descent in proportion (build 87, live "nose-dive bails
-					-- do nothing"). The fall previously never married the
-					-- attitude it kept - a 55-degree nose-down hull still
-					-- sank at the gentle -80 while LOOKING like a plow. A
-					-- diving wreck now plummets and arrives still fast
-					if self.aimPitch > 2 then
-						local diveRate = math.sqrt( vel.x * vel.x + vel.y * vel.y )
-							* math.sin( math.rad( math.min( self.aimPitch, FLIGHT.pitchMax ) ) )
-						targetVel.z = targetVel.z - diveRate
+				-- UNMANNED (Frostbite spool-down, build 89): lift falls out
+				-- over spoolDown (the clock at the top of Think), and the
+				-- state itself is picked on CURRENT speed every tick - a
+				-- fast bail hands the ENGINE a real rigidbody, a slow bail
+				-- keeps the authored glide until the blade dies
+				local speed = vel:Length()
+
+				if speed > FLIGHT.passiveSpeed then
+					-- PASSIVE: beyond rotor flight speed this is a plain
+					-- rigidbody the ENGINE arbitrates - gravity ON, zero
+					-- authoring (targetVel stays nil, which skips the
+					-- motion block below entirely: no SetVelocity, no
+					-- SetAngles, no steering). Blast arcs and prop shoves
+					-- act on it like on any real body, and the dying rotor
+					-- lift leaks out as a center impulse while it lasts
+					phys:EnableGravity( true )
+					self.conPassive = true
+					targetVel = nil
+					if lift > 0 then
+						phys:ApplyForceCenter( Vector( 0, 0, FLIGHT.antiGravity * lift * phys:GetMass() * dt ) )
+					end
+				else
+					-- SLOW: under rotor flight speed the hull is back in the
+					-- authored glide, gravity OFF, while the blades run out:
+					-- horizontal momentum decays on air-drag, the sink RAMPS
+					-- from zero to descendCap across the spool (a hover bail
+					-- floats first, then sinks progressively), a diving
+					-- attitude feeds its own descent, and a hull with no
+					-- stabilizer noses over on a slow pendulum toward tipCap.
+					-- (fresh Vector: never write components onto the shared
+					-- vector_origin global)
+					phys:EnableGravity( false )
+					if self.conPassive then
+						-- passive -> slow hand-off: the engine may have
+						-- TUMBLED the hull on real torque while it flew as
+						-- a rigidbody; the authored chase re-seats on the
+						-- REAL pose, or the next SetAngles here would snap
+						-- the hull from its tumbled attitude to a stale
+						-- authored one (instant teleport-rotation)
+						self.conPassive = false
+						local realAng = self:GetAngles()
+						self.aimYaw = realAng.yaw
+						self.aimPitch = math.Clamp( math.NormalizeAngle( realAng.pitch ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
+					end
+					local glide = math.max( 0, 1 - dt * FLIGHT.glideDrag )
+					targetVel = Vector( vel.x * glide, vel.y * glide, 0 )
+					if not nearFloor then
+						targetVel.z = FLIGHT.descendCap * spoolT
+						if self.aimPitch > 2 then
+							local diveRate = math.sqrt( vel.x * vel.x + vel.y * vel.y )
+								* math.sin( math.rad( math.min( self.aimPitch, FLIGHT.pitchMax ) ) )
+							targetVel.z = targetVel.z - diveRate * spoolT
+						end
+						if self.aimPitch < FLIGHT.tipCap then
+							self.aimPitch = math.Approach( self.aimPitch, FLIGHT.tipCap, FLIGHT.tipRate * dt )
+						end
 					end
 				end
 
-				-- arrival - two fates at the gear plane. GENTLE (at or
-				-- under FLIGHT.crashSpeed): hand over at ANY attitude -
-				-- the engine's contact settles whatever tilt remains,
-				-- like a real rough landing (the old level gate read as
-				-- the hull "snapping horizontal" on the way in, the same
-				-- live complaint). HOT: a crash-landing - impact damage
-				-- scales with speed THROUGH THE REGULAR FUNNEL
-				-- (TakeDamage -> contention_vehiclehealth -> ApplyDamage
-				-- -> Explode at zero hp), so a hull arriving at cruise
-				-- speed destroys itself on the crash, just like a real
-				-- one. One shot per impact, not per tick: this runs only
-				-- on the grounding transition
-				if nearFloor then
-					local speed = vel:Length()
-					if speed > FLIGHT.crashSpeed then
-						self:CrashArrive( speed, vel )
-						if not IsValid( self ) then return end
-					else
-						self:SetGrounded( true )
-					end
+				-- ARRIVALS are contact math now: the gear band probe does not
+				-- judge speed anymore, ENT:PhysicsCollide owns grounding AND
+				-- impact damage for every arrival. One authored tie-break
+				-- survives: a fully spooled-down hull loitering INSIDE the
+				-- gear band with no fresh contact (it sank to a stop just
+				-- above the rest plane) grounds the honest way instead of
+				-- hovering under a dead rotor forever
+				if nearFloor and spoolT >= 1 and speed < FLIGHT.impactSpeed then
+					self:SetGrounded( true )
 				end
 			end
 
 			-- authored motion runs only while we are STILL airborne this
-			-- tick (the arrival branches above can ground the hull)
-			if not self.conGrounded then
+			-- tick (the arrival branches above can ground the hull) and
+			-- only when the state actually authored a setpoint: the
+			-- passive-unmanned hull leaves targetVel nil and skips this
+			-- block entirely - the engine owns that body outright
+			if not self.conGrounded and targetVel then
 				local velNew = LerpVector( math.min( dt * FLIGHT.velGain, 1 ), vel, targetVel )
 				if IsValid( pilot )
 					and math.abs( targetVel.z ) < 20
@@ -649,24 +727,31 @@ function ENT:Think()
 		end
 	end
 
-	-- Engine/rotor loop: starts when Pods[1] is occupied, stops when empty.
+	-- Engine/rotor loop: starts when Pods[1] is occupied by a LIVE pilot;
+	-- on a bail it spools DOWN audibly - the pitch falls with the
+	-- remaining rotor lift (Frostbite: engine cutoff + spool-down) -
+	-- instead of cutting dead on the exit frame, and stops when the
+	-- decay finishes or the pilot dies (a corpse pod is not a pilot)
 	if not self.engineSound then
 		self.engineSound = CreateSound( self, ROTOR_SND )
 	end
-	if IsValid( pilot ) and not self.engineOn then
+	if pilotLive and not self.engineOn then
 		self.engineSound:Play()
+		self.engineSound:ChangePitch( 100, 0 ) -- a re-board restart restores run pitch
 		self.engineOn = true
-	elseif not IsValid( pilot ) and self.engineOn then
-		self.engineSound:Stop()
-		self.engineOn = false
+	elseif self.engineOn and not pilotLive then
+		if lift > 0 then
+			self.engineSound:ChangePitch( 40 + 60 * lift, 0 )
+		else
+			self.engineSound:Stop()
+			self.engineOn = false
+		end
 	end
 
 	-- Weapons: the pilot fires rockets on IN_ATTACK (his own weapon pod -
 	-- live request: swap the pilot's gun for rockets). The airboat cannon
 	-- and the belly mines belong to the gunner seat; a solo pilot still
 	-- inherits the mines on IN_ATTACK2.
-	local now = CurTime()
-
 	if IsValid( pilot ) and pilot:KeyDown( IN_ATTACK ) and now >= self.nextRocket then
 		-- FireRocket consumes the cooldown itself ONLY on a real launch, so
 		-- a rear-arc-gated attempt stays free to retry.
@@ -795,6 +880,28 @@ hook.Add( "PlayerButtonDown", "contention_heli_seatkeys", function( ply, button 
 	ply:EnterVehicle( target )
 end )
 
+-- EDJECTION (Frostbite model): the graced pair can't collide for
+-- HELI_EJECT_GRACE seconds after a bail - rules only refresh on an
+-- explicit CollisionRulesChanged, hence the calls on both ends at
+-- grace open and expiry (report: "after i bail i can see heli bumping
+-- into me midair and stopping consecutively"). The roadkill quirk
+-- stays real: once the grace lapses, a nose-down hull can still catch
+-- its falling ex-rider. Table is keyed by the ejecting player; parts
+-- lists every hull mesh they must slip through
+local EJECT_GRACE = {}
+local HELI_EJECT_GRACE = 0.4
+hook.Add( "ShouldCollide", "contention_heli_eject_grace", function( a, b )
+	local g = EJECT_GRACE[ a ] or EJECT_GRACE[ b ]
+	if not g or g.expiry <= CurTime() then return end
+	local ply = a
+	local other = b
+	if not EJECT_GRACE[ a ] then
+		ply = b
+		other = a
+	end
+	if g.parts[ other ] then return false end
+end )
+
 -- Exit repositioning: drop exiting players OUTSIDE the hull so they never
 -- rematerialize inside the physics mesh. Delayed one tick; skips when the
 -- player re-seated within the same frame (seat switching above).
@@ -813,24 +920,104 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 	local tr = util.TraceLine( { start = seatPos, endpos = desired, filter = { body, vehicle }, mask = MASK_SOLID } )
 	local pos = tr.Hit and ( tr.HitPos - tr.Normal * 18 ) or desired
 
+	-- The exit-frame hull velocity, read HERE before this Think hands the
+	-- hull to its unmanned state: the ejector inherits it all
+	local hullVel = vector_origin
+	if IsValid( body ) then
+		local vphys = body:GetPhysicsObject()
+		if IsValid( vphys ) then hullVel = vphys:GetVelocity() end
+	end
+
+	-- grace open: this pair stops colliding from the bail frame itself
+	EJECT_GRACE[ ply ] = { expiry = CurTime() + HELI_EJECT_GRACE, parts = { [body] = true, [vehicle] = true } }
+	ply:CollisionRulesChanged()
+	body:CollisionRulesChanged()
+	-- grace close: flip the rules back for both ends (the seat or the
+	-- hull may have died meanwhile - Explode tears hulls away fast)
+	timer.Simple( HELI_EJECT_GRACE, function()
+		EJECT_GRACE[ ply ] = nil
+		if not IsValid( ply ) or ply:InVehicle() then return end
+		ply:CollisionRulesChanged()
+		if IsValid( body ) then body:CollisionRulesChanged() end
+	end )
+
 	timer.Simple( 0, function()
 		if not IsValid( ply ) or ply:InVehicle() then return end
 		ply:SetPos( pos )
-		-- bailout inheritance (live build 86 report "cruise bail low just
-		-- kills the pilot - the heli hits them"): a hull still MOVING at
-		-- bail-time does not wait for its rider - the ejector inherits
-		-- most of the airspeed plus a small up-kick, so the gliding hull
-		-- no longer plows them down at the exit spot. Calm hulls leave
-		-- the exit as-is
-		if IsValid( body ) then
-			local vphys = body:GetPhysicsObject()
-			local hullVel = IsValid( vphys ) and vphys:GetVelocity() or vector_origin
-			if hullVel:Length() > 100 then
-				ply:SetVelocity( hullVel * 0.7 + Vector( 0, 0, 120 ) )
-			end
-		end
+		-- 100% velocity inheritance (Frostbite): an exiting rider leaves
+		-- with the hull's speed exactly - no authored up-kick, no damping
+		-- (the 0.7x + 120 shape made bail exits feel like catapult shots
+		-- and left the hull able to plow the slower ejectee). A calm hull
+		-- inherits its near-zero velocity, i.e. the exit is untouched
+		ply:SetVelocity( hullVel )
 	end )
 end )
+
+-- IMPACT MATH (quirk 9, Frostbite model): every WORLD contact the hull
+-- makes is interpreted here - a contact GROUNDS the hull and/or DAMAGES
+-- it by the NORMAL impact velocity (|velocity . surface normal|) against
+-- FLIGHT.impactSpeed, scaled by the hull's attitude (gear-first < 45 deg
+-- tilt = 1x, tilted = 2.5x, flipped = 4x). This replaces the old
+-- speed-band arrival gate AND ENT:CrashArrive: both were Think-probe
+-- fiction that could ground (or refuse to ground) a hull a full band's
+-- width away from its real contact. One-shot per burst via the 0.1s
+-- impact-deafness window (multi-contact impacts read as several events
+-- in a single tick). Damage runs THROUGH the regular vehicle funnel
+-- (TakeDamage -> contention_vehiclehealth -> ApplyDamage -> Explode at
+-- zero hp), so a hot hull destroys itself on its own contact.
+-- Player/prop/entity contacts are skipped entirely: the world is the
+-- only judge (entity accosts resolve as physics, never as crash damage)
+function ENT:PhysicsCollide( data )
+	-- contacts BEFORE the first Think mean nothing: its spawn verdict
+	-- owns grounding from there on (and its spawn snap handles the
+	-- buried case) - a spawn-settle bump must not pre-ground the hull
+	-- and skip that snap
+	if self.conGrounded == nil then return end
+	if not data.HitEntity:IsWorld() then return end
+	local phys = self:GetPhysicsObject()
+	if not IsValid( phys ) then return end
+	local now = CurTime()
+	if self.conLastImpact and now < self.conLastImpact + 0.1 then return end
+
+	local nv = math.abs( data.OurOldVelocity:Dot( data.HitNormal ) )
+	local pilot = self:GetOccupant( 1 )
+	local pilotLive = IsValid( pilot ) and pilot:Alive() or false
+
+	-- PILOT AUTHORITY over contacts: a JUMP-held pilot is powering OUT of
+	-- a grazing touch - no grounding, no damage; a DUCK-held pilot owns a
+	-- hard controlled descent - it may slam the deck but does not crash
+	if pilotLive and pilot:KeyDown( IN_JUMP ) then return end
+	if nv < FLIGHT.impactSpeed then
+		-- free roll-in (under safe-landing speed, or a gentle skid):
+		-- grounding hands the hull to engine physics; velocity is left
+		-- exactly as the solver left it after absorbing the contact
+		self.conLastImpact = now
+		self:SetGrounded( true )
+		return
+	end
+
+	if pilotLive and pilot:KeyDown( IN_DUCK ) then
+		self.conLastImpact = now
+		self:SetGrounded( true )
+		return
+	end
+
+	self.conLastImpact = now
+	local upDot = self:GetUp().z
+	local mult = FLIGHT.impactSkidMult
+	if upDot <= 0 then
+		mult = FLIGHT.impactFlopMult
+	elseif upDot <= 0.7 then
+		mult = FLIGHT.impactTiltMult
+	end
+	local dmg = ( nv - FLIGHT.impactSpeed ) * FLIGHT.crashDmgPerU * mult
+	print( string.format( "[Contention] Heli impact: %.0f u/s normal (orientation %.1fx), %.0f damage.",
+		nv, mult, dmg ) )
+	self:TakeDamage( dmg, self, self )
+	-- the funnel may have Exploded + removed the hull inside TakeDamage
+	if not IsValid( self ) then return end
+	self:SetGrounded( true )
+end
 
 -- Blast response (build 88, live "blast a parked hull hard - stays in
 -- place"): engine explosion impulses are mass-scaled against ~100kg
