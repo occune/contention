@@ -862,9 +862,15 @@ timer.Create( "contention_respawn_sweep", 0.5, 0, function()
 	end
 end )
 
+-- Ground pickups stay contention-only. The engine's own give path consults
+-- this hook too, so loadout-given engine classes need an allowance here or
+-- they come back created-but-never-holstered (build 55 live report: "I don't
+-- see any new weapons" - the pistol/frags fell out at exactly this gate).
+-- They never drop on death either, so there is no new loot leak.
 function GM:PlayerCanPickupWeapon( ply, wep )
 	local cls = wep:GetClass()
 	if string.find( cls, "^contention_", 1, false ) then return true end
+	if HL2_RESERVES[ cls ] then return true end
 	return false
 end
 
