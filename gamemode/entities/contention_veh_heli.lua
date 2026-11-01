@@ -120,11 +120,11 @@ local FLIGHT = {
 	tipCap = 25,		-- deg: where the nose-over parks
 	tipFall = 140,		-- u/s of actual sink before the pendulum engages
 	passiveSpeed = 110,	-- u/s: ABOVE this an unmanned hull is a REAL rigidbody
-	impactSpeed = 120,	-- u/s: NORMAL impact speed under which contacts are free
+	impactSpeed = 300,	-- u/s: NORMAL impact speed under which contacts are free (the spec's ~6-8 m/s safe band ~= 315-420 u/s - 120 made a 244 nose-settle read as a crash and destroyed what should LAND)
 	impactSkidMult = 1,	-- x: gear-first impact (hull up vs world up > 0.7)
 	impactTiltMult = 2.5,	-- x: nose / side / tilted impact (0..0.7)
 	impactFlopMult = 4,	-- x: upside-down impact (<= 0)
-	crashDmgPerU = 12,	-- hp per u/s of NORMAL impact beyond impactSpeed
+	crashDmgPerU = 4,	-- hp per u/s of NORMAL impact beyond impactSpeed (ratio-matched to the spec: hover pancake ~150hp = light, 400-normal nose/side hit ~1000 = disabled-zone, 550+ dives/wall slams destroy)
 	abandonTime = 55,	-- s: an empty flown hull standing here is destroyed
 	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
 	pitchRate = 110,	-- deg/s max rate the pitch follows the pilot's look deltas
