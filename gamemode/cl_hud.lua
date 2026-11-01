@@ -425,10 +425,10 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	end
 end )
 
--- Weld tool HUD: while the engineer welds, waits out a cooled hull, or
--- holds at a full target, the repair-bar slot shows the state - same
--- geometry as the in-vehicle bar, filled in the TARGET's
--- viewer-relative ownership color.
+-- Weld tool HUD: while the engineer welds, waits out a cooled hull, an
+-- overheated tool, or holds at a full target, the repair-bar slot shows
+-- the state - same geometry as the in-vehicle bar, filled in the
+-- TARGET's viewer-relative ownership color.
 hook.Add( "HUDPaint", "contention_welder_hud", function()
 	local lp = LocalPlayer()
 	if not IsValid( lp ) or lp:InVehicle() then return end
@@ -436,8 +436,9 @@ hook.Add( "HUDPaint", "contention_welder_hud", function()
 	if not IsValid( wep ) or wep:GetClass() ~= "contention_welder" then return end
 	local welding = lp:GetNWBool( "con_welding", false )
 	local cooling = lp:GetNWBool( "con_weldcool", false )
+	local hottool = lp:GetNWBool( "con_weldhot", false )
 	local fulltarg = lp:GetNWBool( "con_weldfull", false )
-	if not welding and not cooling and not fulltarg then return end
+	if not welding and not cooling and not hottool and not fulltarg then return end
 	local target = lp:GetNWEntity( "con_weldtarget" )
 	if not IsValid( target ) then return end
 
@@ -466,6 +467,13 @@ hook.Add( "HUDPaint", "contention_welder_hud", function()
 		local secs = math.max( coolEnd - CurTime(), 0 )
 		draw.SimpleText( string.format( "REPAIR COOLDOWN - %.1fs", secs ), "DermaDefault", w / 2, h - 98,
 			Color( 255, 170, 90 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+	elseif hottool then
+		-- the operator's tool rest: TOOL COOLDOWN after 10s of actual
+		-- welding (own name, own clock - distinct from REPAIR COOLDOWN)
+		local hotEnd = lp:GetNWFloat( "con_weldhotend", 0 )
+		local secs = math.max( hotEnd - CurTime(), 0 )
+		draw.SimpleText( string.format( "TOOL COOLDOWN - %.1fs", secs ), "DermaDefault", w / 2, h - 98,
+			Color( 255, 150, 70 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 	elseif fulltarg then
 		-- the "trying to repair a full vehicle" tooltip: replaces the
 		-- old dead hold, where the weld state engaged, the hp

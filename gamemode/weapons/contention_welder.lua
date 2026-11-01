@@ -1,9 +1,11 @@
 AddCSLuaFile()
 
 -- Engineer welding tool: HOLD LMB onto a friendly vehicle or turret for a
--- continuous repair stream, usable mid-combat at will. Only two gates: a
--- short rest after a weld session ends (the anti-abuse rule), and a
--- full-health target, which shows a tooltip instead of a dead hold.
+-- continuous repair stream, usable mid-combat at will. The gates: a hull
+-- rests shortly after a weld session ends (anti chain-abuse), the TOOL
+-- rests after 10 seconds of actual welding (the operator's budget - every
+-- target waits it out together), and a full-health target shows a
+-- tooltip instead of a dead hold.
 
 SWEP.PrintName = "Welding Tool"
 SWEP.Author = "contention"
@@ -87,6 +89,8 @@ local WELD_TICK = 0.25 -- seconds between spark puffs while welding
 local WELD_HUM = 0.5
 local WELD_LATCH = 0.25 -- lost-beam / input-edge window a held weld rides out
 local WELD_REPAIR_COOLDOWN = 6 -- seconds after the last repair before it welds again
+local WELD_USE_BUDGET = 10 -- seconds of actual welding per tool budget
+local WELD_USE_COOLDOWN = 8 -- tool rest once the budget runs dry
 -- the weld arc color (seen by everyone nearby)
 local WELD_ARC_COLOR = Color( 240, 225, 170 )
 
@@ -157,11 +161,19 @@ local function findRepairTarget( ply )
 	return nil, nil
 end
 
--- Rolling post-repair rest: a vehicle welded recently cannot be re-welded
--- until WELD_REPAIR_COOLDOWN after the LAST repair it took, so a chain
--- abuser can't walk straight back into another weld session. Welding
+-- Hull rest: a hull is un-weldable for WELD_REPAIR_COOLDOWN after its
+-- LAST weld SESSION ended (stamped in SetWeldState), so a chain abuser
+-- can't walk straight back into another weld session. Welding
 -- mid-combat itself is always allowed - there is no "in combat" rule.
 local repairUntil = {}
+
+-- Tool budget: the TOOL rests for WELD_USE_COOLDOWN after
+-- WELD_USE_BUDGET seconds of actual welding (per player, keyed by the
+-- player entity so redeployment can't reset it). Only ticks that truly
+-- weld accrue - pausing mid-work doesn't spend the budget, and the rest
+-- locks every target, not just the one in front.
+local useAcc = {}
+local useCoolUntil = {}
 
 function SWEP:PrimaryAttack()
 	-- Welding is a continuous LMB HOLD driven by Think (below). This hook
@@ -175,8 +187,8 @@ function SWEP:PrimaryAttack()
 end
 
 -- HUD state transitions: con_weldtarget / con_welding / con_weldcool /
--- con_weldcoolend / con_weldfull on the engineer tell the client bar
--- what to draw. NW
+-- con_weldcoolend / con_weldhot / con_weldhotend / con_weldfull on the
+-- engineer tell the client bar what to draw. NW
 -- vars only network on change, but the writes are still keyed on
 -- transitions so the debug log reads as state flow, not per-tick noise.
 -- Post-repair cooldown stamps: the rest starts when a weld SESSION ends,
@@ -186,7 +198,7 @@ end
 -- repair tick, countdown back at 6.0. Reported as the cooldown showing
 -- even after the six seconds. Stamping on this transition instead: while
 -- you hold, you weld; the countdown starts once, when the stream stops.
-function SWEP:SetWeldState( ply, state, ent, kind, reason, coolEnd )
+function SWEP:SetWeldState( ply, state, ent, kind, reason, clockEnd )
 	local key = state .. ":" .. tostring( ent )
 	if self.weldKey == key then return end
 	if state ~= "weld" or self.weldTarget ~= ent then
@@ -203,13 +215,18 @@ function SWEP:SetWeldState( ply, state, ent, kind, reason, coolEnd )
 	ply:SetNWEntity( "con_weldtarget", ent or NULL )
 	ply:SetNWBool( "con_welding", state == "weld" )
 	ply:SetNWBool( "con_weldcool", state == "cool" )
+	ply:SetNWBool( "con_weldhot", state == "hot" )
 	ply:SetNWBool( "con_weldfull", state == "full" )
-	-- the cooldown line's clock: its end time while cooling, 0 otherwise
-	ply:SetNWFloat( "con_weldcoolend", state == "cool" and ( coolEnd or 0 ) or 0 )
+	-- each cooldown line's own clock: hull rest end while "cool", tool
+	-- rest end while "hot", 0 otherwise
+	ply:SetNWFloat( "con_weldcoolend", state == "cool" and ( clockEnd or 0 ) or 0 )
+	ply:SetNWFloat( "con_weldhotend", state == "hot" and ( clockEnd or 0 ) or 0 )
 	if state == "weld" then
 		dbg( "weld started on ", kind or "?", " (", IsValid( ent ) and ent:GetClass() or "?", ")" )
 	elseif state == "cool" then
 		dbg( "weld cooling: ", reason or "?" )
+	elseif state == "hot" then
+		dbg( "tool overheated: ", reason or "?" )
 	elseif state == "full" then
 		dbg( "target at full health (", IsValid( ent ) and ent:GetClass() or "?", ")" )
 	else
@@ -268,6 +285,16 @@ function SWEP:Think()
 		return
 	end
 
+	-- The tool's own budget gate: an overheated tool welds NOTHING,
+	-- whatever hull it is aimed at - so it sits ahead of the hull gate
+	-- (the hull's own rest is irrelevant until the tool is back).
+	local rested = useCoolUntil[ ply ] or 0
+	if rested > CurTime() then
+		self:SetWeldState( ply, "hot", ent, nil,
+			string.format( "%.1fs left", rested - CurTime() ), rested )
+		return
+	end
+
 	-- The anti-abuse gate, one rolling rule: a hull whose LAST weld
 	-- session ended recently rests before the next session. There is
 	-- NO "in combat" rule - a hull that was just damaged welds
@@ -285,6 +312,21 @@ function SWEP:Think()
 	-- the same cached per-tick beam findRepairTarget used: the arc lands
 	-- where the game actually hits the hull
 	local origin = ply:GetEyeTrace().HitPos
+
+	-- The budget only burns while a real weld is flowing. Crossing the
+	-- budget mid-hold starts the rest immediately: the hull's session
+	-- is stamped closed by the SetWeldState flip, and HUD+chat say so
+	-- once. The budget then restarts from zero for the next cycle.
+	useAcc[ ply ] = ( useAcc[ ply ] or 0 ) + dt
+	if useAcc[ ply ] >= WELD_USE_BUDGET then
+		useAcc[ ply ] = 0
+		useCoolUntil[ ply ] = CurTime() + WELD_USE_COOLDOWN
+		CON.Chat( ply, "Welding tool overheated!" )
+		dbg( "tool overheated after ", WELD_USE_BUDGET, "s of welding - ", WELD_USE_COOLDOWN, "s rest" )
+		self:SetWeldState( ply, "hot", ent, nil,
+			string.format( "%.1fs left", WELD_USE_COOLDOWN ), useCoolUntil[ ply ] )
+		return
+	end
 
 	-- The stream repairs as before; the cooldown is NOT stamped here -
 	-- the per-tick refresh locked the stream out of its own repair
