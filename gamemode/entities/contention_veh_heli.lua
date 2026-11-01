@@ -100,7 +100,7 @@ local FLIGHT = {
 	strafe = 340,		-- u/s sideways (IN_MOVELEFT/MOVERIGHT strafe)
 	climb = 330,		-- u/s vertical (IN_JUMP / IN_DUCK)
 	descendCap = -80,	-- empty hull settle speed (u/s), gentle touchdown
-	settleSpeed = 10,	-- u/s; an empty hull PARKS (sleeps) at this speed or below, on the floor
+	parkSpeed = 140,	-- u/s; a level hull with the floor at hand may pin itself up to this speed (a slower "park on arrival" is waiting for it)
 	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
 	pitchRate = 110,	-- deg/s max rate the pitch follows the pilot's look deltas
 	pitchMax = 55,		-- deg hull pitch clamp (a hover aircraft, not a looping plane)
@@ -500,17 +500,20 @@ function ENT:Think()
 			phys:SetAngles( Angle( self.aimPitch, self.aimYaw, self.visRoll ) )
 
 			if not pilotValid then
-				-- settle gate (quirk #9): empty hull, floor at hand,
-				-- velocity converged below the park threshold -> zero the
-				-- velocity for a crisp stop and SLEEP. The next Think's
-				-- parked branch stops touching the physics entirely;
-				-- gravity stays off, so an asleep hull moves only when
-				-- something outside this Think moves it. The authored
-				-- pose must ALSO be level before the freeze: velocity
-				-- alone could park a hull mid-level (hover exit close
-				-- over the deck) and pin it nosedived on the deck
+				-- settle gate (quirk #9): the hull may pin itself NOW when
+				-- the floor is at hand, the pose it will freeze is level,
+				-- and its motion is gentle enough for a clean stop
+				-- (FLIGHT.parkSpeed) - a pure level descent arrives at
+				-- about -80, so a landing parks ON the band's arrival
+				-- instead of an extra asymptotic braking wait (the old
+				-- 10 u/s threshold could never fire mid-descent: the
+				-- authored fall carries -80 by construction). Arrivals
+				-- hotter than parkSpeed keep the normal brake flow first.
+				-- High air is never a park: with no floor at hand the
+				-- hull keeps descending under its own flow until the
+				-- band - no mid-air floating statues
 				local level = math.abs( self.aimPitch ) < 3 and math.abs( self.visRoll ) < 3
-				if nearFloor and level and vel:LengthSqr() <= FLIGHT.settleSpeed * FLIGHT.settleSpeed then
+				if nearFloor and level and vel:LengthSqr() <= FLIGHT.parkSpeed * FLIGHT.parkSpeed then
 					self.conParked = true
 					phys:SetVelocity( Vector( 0, 0, 0 ) )
 					phys:Sleep()
