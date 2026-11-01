@@ -17,6 +17,12 @@ AddCSLuaFile()
 --     replicated eye: the server's eye is the hull-composed pointer, so
 --     chasing it feeds the hull's own rotation back into itself (live
 --     report: entering the pilot seat spun the heli)
+--   * quirk 9: an UN-PILOTED hull parks - once settled on the floor it
+--     Sleeps and the Think authors NOTHING (SetVelocity + SetAngles +
+--     Wake every frame is the old never-settling dance, the live "heli is
+--     bouncy after spawning/leaving it" report). Boarding, or any outside
+--     physics source (explosion, prop, bump) waking the hull, resumes
+--     authoring; the hull re-parks once it slows back down
 --   * weapons and think services in ENTITY:Think, third-person orbit camera
 --     for ALL occupants (client); seated player models are NOT drawn (live
 --     report: "you dont have to render the playmodels when inside of a
@@ -94,6 +100,7 @@ local FLIGHT = {
 	strafe = 340,		-- u/s sideways (IN_MOVELEFT/MOVERIGHT strafe)
 	climb = 330,		-- u/s vertical (IN_JUMP / IN_DUCK)
 	descendCap = -80,	-- empty hull settle speed (u/s), gentle touchdown
+	settleSpeed = 10,	-- u/s; an empty hull PARKS (sleeps) at this speed or below, on the floor
 	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
 	pitchRate = 110,	-- deg/s max rate the pitch follows the pilot's look deltas
 	pitchMax = 55,		-- deg hull pitch clamp (a hover aircraft, not a looping plane)
@@ -224,6 +231,7 @@ function ENT:Initialize()
 	self.nextBomb = 0
 	self.nextRocket = 0
 	self.cannonSwap = false
+	self.conParked = false -- quirk 9: pilotless settled hulls sleep
 
 	-- Seats land next tick (spawn physics must settle once first).
 	timer.Simple( 0.1, function()
@@ -377,73 +385,117 @@ function ENT:Think()
 	local gunner = self:GetOccupant( 2 )
 	local phys = self:GetPhysicsObject()
 
+	-- Parked state (quirk #9): pilotless + floor at hand + velocity
+	-- converged = the hull SLEEPS and the Think stops commanding the
+	-- physics. SetVelocity/SetAngles/Wake every frame on an awake object
+	-- is the old never-settling dance (the live "bouncy after spawning /
+	-- leaving it" report): the hull cannot idle and geometry contact
+	-- reads as jitter. Parked rules:
+	--   * a pilot boarding resumes authoring
+	--   * an outside physics source (explosion, prop, bump) wakes the
+	--     hull naturally; the next Think sees parked-but-awake, re-runs
+	--     the brake convergence, and re-parks once it slows down again
 	if IsValid( phys ) then
-		local targetVel
+		local pilotValid = IsValid( pilot )
 
-		if not IsValid( pilot ) then
-			-- empty hull: brake, ease down, then rest once the floor is close
-			-- (fresh Vector: never write components onto the shared
-			-- vector_origin global)
-			targetVel = Vector( 0, 0, 0 )
-			local pos = self:GetPos()
-			local floor = util.TraceLine( {
-				start = pos,
-				endpos = pos - Vector( 0, 0, 140 ),
-				filter = podFilter( self ),
-				mask = MASK_SOLID_BRUSHONLY,
-			} )
-			if not floor.Hit or ( pos.z - floor.HitPos.z ) > 66 then
-				targetVel.z = FLIGHT.descendCap
+		if self.conParked then
+			if pilotValid or not phys:IsAsleep() then
+				-- boarded, or woken by something outside this Think -
+				-- leave parked mode and resume authoring below
+				self.conParked = false
 			end
-		else
-			-- WASD drives, jump/duck climbs. Hull yaw AND pitch chase the
-			-- pilot's UPLOADED camera heading (seat.con_aim over the
-			-- "contention_setvehaim" net channel): rate-capped slew, the
-			-- nose parks where the camera looks, flick-and-release
-			-- completes. The setpoint MUST be the uploaded camera angle,
-			-- NOT the replicated eye: the build 24 probe proved the server
-			-- eye is the hull-composed pointer (eye delta == hull delta to
-			-- 0.1 deg with the mouse provably static, aim-in-hull pinned)
-			-- - chasing it manufactures a moving setpoint that feeds the
-			-- hull's own rotation back into itself, exactly the build 24
-			-- regression ("spins again and yawns towards the ground").
-			-- With nothing uploaded yet (freshly mounted seat) the hull
-			-- HOLDS its heading: the composed eye is never a fallback,
-			-- that shape spun in the build 20 era.
-			local seat = pilot:GetVehicle()
-			local cam = IsValid( seat ) and seat.con_aim or nil
-			if cam then
-				self.aimYaw = math.ApproachAngle( self.aimYaw, cam.yaw, FLIGHT.yawRate * dt )
-				self.aimPitch = math.Clamp( math.Approach( self.aimPitch, math.Clamp( cam.pitch, -FLIGHT.pitchMax, FLIGHT.pitchMax ), FLIGHT.pitchRate * dt ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
-			end
-
-			local fwdIn = ( pilot:KeyDown( IN_FORWARD ) and 1 or 0 ) + ( pilot:KeyDown( IN_BACK ) and -0.52 or 0 )
-			local strafeIn = ( pilot:KeyDown( IN_MOVERIGHT ) and 0.55 or 0 ) + ( pilot:KeyDown( IN_MOVELEFT ) and -0.55 or 0 )
-			local liftIn = ( pilot:KeyDown( IN_JUMP ) and 1 or 0 ) + ( pilot:KeyDown( IN_DUCK ) and -1 or 0 )
-
-			local dir = Angle( 0, self.aimYaw, 0 )
-			targetVel = dir:Forward() * fwdIn * FLIGHT.maxSpeed
-			targetVel = targetVel + dir:Right() * strafeIn * FLIGHT.strafe
-			targetVel.z = liftIn * FLIGHT.climb
 		end
 
-		local vel = phys:GetVelocity()
-		local velNew = LerpVector( math.min( dt * FLIGHT.velGain, 1 ), vel, targetVel )
-		if IsValid( pilot )
-			and math.abs( targetVel.z ) < 20
-			and math.abs( vel.z ) < FLIGHT.antiGravity * dt * 8 then
-			-- hover hold: gravity is disabled on the phys object, this only
-			-- cancels residual sink so a parked hull stops creeping down
-			velNew.z = math.Clamp( velNew.z, -FLIGHT.antiGravity * dt * 6, FLIGHT.antiGravity * dt * 6 )
+		if not self.conParked then
+			local targetVel
+			local nearFloor = false
+
+			if not pilotValid then
+				-- empty hull: brake, ease down, then rest once the floor is close
+				-- (fresh Vector: never write components onto the shared
+				-- vector_origin global)
+				targetVel = Vector( 0, 0, 0 )
+				local pos = self:GetPos()
+				local floor = util.TraceLine( {
+					start = pos,
+					endpos = pos - Vector( 0, 0, 140 ),
+					filter = podFilter( self ),
+					mask = MASK_SOLID_BRUSHONLY,
+				} )
+				nearFloor = floor.Hit and ( pos.z - floor.HitPos.z ) <= 66
+				if not nearFloor then
+					targetVel.z = FLIGHT.descendCap
+				end
+			else
+				-- WASD drives, jump/duck climbs. Hull yaw AND pitch chase the
+				-- pilot's UPLOADED camera heading (seat.con_aim over the
+				-- "contention_setvehaim" net channel): rate-capped slew, the
+				-- nose parks where the camera looks, flick-and-release
+				-- completes. The setpoint MUST be the uploaded camera angle,
+				-- NOT the replicated eye: the build 24 probe proved the server
+				-- eye is the hull-composed pointer (eye delta == hull delta to
+				-- 0.1 deg with the mouse provably static, aim-in-hull pinned)
+				-- - chasing it manufactures a moving setpoint that feeds the
+				-- hull's own rotation back into itself, exactly the build 24
+				-- regression ("spins again and yawns towards the ground").
+				-- With nothing uploaded yet (freshly mounted seat) the hull
+				-- HOLDS its heading: the composed eye is never a fallback,
+				-- that shape spun in the build 20 era.
+				local seat = pilot:GetVehicle()
+				local cam = IsValid( seat ) and seat.con_aim or nil
+				if cam then
+					self.aimYaw = math.ApproachAngle( self.aimYaw, cam.yaw, FLIGHT.yawRate * dt )
+					self.aimPitch = math.Clamp( math.Approach( self.aimPitch, math.Clamp( cam.pitch, -FLIGHT.pitchMax, FLIGHT.pitchMax ), FLIGHT.pitchRate * dt ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
+				end
+
+				local fwdIn = ( pilot:KeyDown( IN_FORWARD ) and 1 or 0 ) + ( pilot:KeyDown( IN_BACK ) and -0.52 or 0 )
+				local strafeIn = ( pilot:KeyDown( IN_MOVERIGHT ) and 0.55 or 0 ) + ( pilot:KeyDown( IN_MOVELEFT ) and -0.55 or 0 )
+				local liftIn = ( pilot:KeyDown( IN_JUMP ) and 1 or 0 ) + ( pilot:KeyDown( IN_DUCK ) and -1 or 0 )
+
+				local dir = Angle( 0, self.aimYaw, 0 )
+				targetVel = dir:Forward() * fwdIn * FLIGHT.maxSpeed
+				targetVel = targetVel + dir:Right() * strafeIn * FLIGHT.strafe
+				targetVel.z = liftIn * FLIGHT.climb
+			end
+
+			local vel = phys:GetVelocity()
+			local velNew = LerpVector( math.min( dt * FLIGHT.velGain, 1 ), vel, targetVel )
+			if pilotValid
+				and math.abs( targetVel.z ) < 20
+				and math.abs( vel.z ) < FLIGHT.antiGravity * dt * 8 then
+				-- hover hold: gravity is disabled on the phys object, this only
+				-- cancels residual sink so a parked hull stops creeping down
+				velNew.z = math.Clamp( velNew.z, -FLIGHT.antiGravity * dt * 6, FLIGHT.antiGravity * dt * 6 )
+			end
+			phys:SetVelocity( velNew )
+
+			-- roll is purely cosmetic; the chase above drives BOTH the yaw
+			-- and the actual hull pitch
+			self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
+			phys:SetAngles( Angle( self.aimPitch, self.aimYaw, self.visRoll ) )
+
+			if not pilotValid then
+				-- settle gate (quirk #9): empty hull, floor at hand,
+				-- velocity converged below the park threshold -> zero the
+				-- velocity for a crisp stop and SLEEP. The next Think's
+				-- parked branch stops touching the physics entirely;
+				-- gravity stays off, so an asleep hull moves only when
+				-- something outside this Think moves it
+				if nearFloor and vel:LengthSqr() <= FLIGHT.settleSpeed * FLIGHT.settleSpeed then
+					self.conParked = true
+					phys:SetVelocity( Vector( 0, 0, 0 ) )
+					phys:Sleep()
+					print( "[Contention] Heli parked - pilotless hull asleep (quirk 9)." )
+				else
+					-- still converging (descending or braking): the
+					-- authoring continues next tick
+					phys:Wake()
+				end
+			else
+				-- a piloted hull never parks - it is flying
+				phys:Wake()
+			end
 		end
-		phys:SetVelocity( velNew )
-
-		-- roll is purely cosmetic; the chase above drives BOTH the yaw
-		-- and the actual hull pitch
-		self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
-		phys:SetAngles( Angle( self.aimPitch, self.aimYaw, self.visRoll ) )
-
-		phys:Wake()
 	end
 
 	-- Engine/rotor loop: starts when Pods[1] is occupied, stops when empty.
