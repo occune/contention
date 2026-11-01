@@ -191,6 +191,14 @@ net.Receive( "contention_setvehaim", function( _, ply )
 		local prev = seat.lastGunAim
 		if not prev or math.abs( a.p - prev.p ) > 0.3
 			or math.abs( math.NormalizeAngle( a.y - prev.y ) ) > 0.3 then
+			-- first publish of a gunner session: prove the whole chain
+			-- (uplink -> role/class filter -> body NWAngle) reached its
+			-- end in the console - if this line is absent while the test
+			-- sits in pod 2 with the mouse moving, the publish filter is
+			-- the broken link, not the renderer
+			if not prev then
+				print( "[Contention] APC gunner seat: aim channel online." )
+			end
 			seat.lastGunAim = Angle( a.p, a.y, 0 )
 			parent.engine:SetNWAngle( "con_gunaim", seat.lastGunAim )
 		end
@@ -313,13 +321,6 @@ function ENT:CreateSeat( offsetPos, offsetAng, index, role )
 	pod:SetNWEntity( "con_vehicle", self )
 	pod:SetNWString( "con_role", role )
 	pod:SetNWFloat( "con_seatnum", index )
-	-- quirk 7: the CLIENT turret renderer keys the aiming pose off the
-	-- GUNNER seat's occupancy - the beacon rides on the ENGINE BODY (the
-	-- class the renderer feeds on; NW refs auto-invalidate with the pod,
-	-- so a destroyed hull parks the turret cleanly)
-	if role == "gunner" and IsValid( self.engine ) then
-		self.engine:SetNWEntity( "con_gunseat", pod )
-	end
 	self:DeleteOnRemove( pod )
 
 	self.Pods[ index ] = pod
@@ -402,12 +403,26 @@ function ENT:Think()
 	-- above (-1 default skips in the helper)
 	CON.VehicleBurn( body, hp, self:GetNWFloat( "con_vhpmax", 1500 ) )
 
-	-- gunner weapons (quirk 7): seat 2's occupant owns BOTH guns - the
+	-- gunner poll (quirk 7): seat 2's occupant owns BOTH guns - the
 	-- Inflictor is THIS stub (tiny, not solid): the cannon self-excludes
 	-- via FireBullets IgnoreEntity = body, the rocket is born above the
 	-- hull AABB (see the muzzle cluster)
 	local gunner = self:GetOccupant( 2 )
-	if not IsValid( gunner ) then return true end
+	local gunOcc = IsValid( gunner )
+	-- occupancy beacon: the authoritative SERVER state mirrors to the
+	-- engine body for the CLIENT pose gate (change-guarded like the hp
+	-- mirror - a seated gunner costs zero extra traffic). The build 79
+	-- renderer instead trusted pod:GetDriver() CLIENTSIDE, and the live
+	-- report ("turret does not follow the gunner's camera") has the fire
+	-- path healthy - which brackets the break to that client-side seat
+	-- binding the old engine-body gate never exercised. The server poll
+	-- cannot be wrong about who is sitting in pod 2
+	if gunOcc ~= self.lastGunOccupied then
+		self.lastGunOccupied = gunOcc
+		body:SetNWBool( "con_gunoccupied", gunOcc )
+		print( "[Contention] APC gunner seat " .. ( gunOcc and "occupied - turret follows the gunner." or "empty - turret parked." ) )
+	end
+	if not gunOcc then return true end
 
 	local now = CurTime()
 	if gunner:KeyDown( IN_ATTACK ) and now >= self.nextShot then
@@ -687,14 +702,14 @@ local function apcRenderGun( body, dt )
 	local rng = apcGunRanges( body )
 	if not rng then return end
 
-	-- quirk 7: the aiming pose follows the GUNNER seat's occupancy now -
-	-- pod 2 seated AND an aim already published on this body's clean
-	-- channel. The driver's mouse moves nothing weapon-related anymore.
-	local gseat = body:GetNWEntity( "con_gunseat" )
+	-- quirk 7: the aiming pose follows the GUNNER seat's occupancy - the
+	-- authoritative server mirror (con_gunoccupied, see the stub's Think)
+	-- plus an aim already published on this body's clean channel. The
+	-- driver's mouse moves nothing weapon-related anymore.
 	local aim = body:GetNWAngle( "con_gunaim" )
 	local desYaw, desPitch = GUN_YAW_BASE_EMPTY, 0
 	local yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
-	if IsValid( gseat ) and IsValid( gseat:GetDriver() ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
+	if body:GetNWBool( "con_gunoccupied", false ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
 		yawRate, pitchRate = GUN_YAW_RATE, GUN_PITCH_RATE
 		-- Normalize AFTER the base shift: the shift lives in angle
 		-- space, and clamping the raw shift pinned a full 90-deg aim
