@@ -392,6 +392,33 @@ function ENT:SetGrounded( grounded )
 	phys:Wake()
 end
 
+-- CRASH arrival (quirk 9, "crash land to its destruction"): impact damage
+-- scales with arrival speed THROUGH the regular vehicle funnel - TakeDamage
+-- -> contention_vehiclehealth -> ApplyDamage -> Explode at zero hp - then
+-- hands over to the grounded state with a third of the arrival momentum so
+-- the engine skids the wreck out under real contact friction instead of
+-- freezing it. Callers own the threshold; this is damage + hand-over only,
+-- one shot per impact (grounding transitions happen once).
+-- Returns true when the hull survived the funnel; false when Explode took
+-- it the same call.
+function ENT:CrashArrive( speed, vel )
+	local dmg = ( speed - FLIGHT.crashSpeed ) * FLIGHT.crashDmgPerU
+	print( string.format( "[Contention] Heli crash-landing: impact %.0f u/s, %.0f crash damage.",
+		speed, dmg ) )
+	self:TakeDamage( dmg, self, self )
+	-- the funnel may have Exploded + removed the hull on the spot
+	-- (crash damage reached zero hp): nothing left to hand over
+	if not IsValid( self ) then return false end
+	self:SetGrounded( true )
+	-- the wreck slides on what the ground lets it keep (30% of the
+	-- arrival momentum), gravity owns the rest of the settle
+	local slide = self:GetPhysicsObject()
+	if IsValid( slide ) then
+		slide:SetVelocity( Vector( vel.x, vel.y, 0 ) * 0.3 )
+	end
+	return true
+end
+
 -- Per-frame logic: MOVEMENT first (Think-authored kinematics - the pattern
 -- this hull shipped with; build 18's motion-controller detour left it deaf
 -- to input because returned motion data only applies with a SIM flag above
@@ -428,10 +455,12 @@ function ENT:Think()
 	-- GROUNDED / FLIGHT (quirk 9, real-life shaped after the build 84
 	-- report "it spawns in the level geometry"): a grounded heli is simply
 	-- a physics object under gravity - no Lua authoring at any level; the
-	-- engine lifts it out of spawn overlaps, rests the skids and sleeps
-	-- it, and outside forces move it like any physical body. An airborne
-	-- heli stays the authored kinematic craft: the piloted flight chase,
-	-- or the pilotless level-out + gentle descent.
+	-- engine rests the skids and sleeps it, and outside forces move it
+	-- like any physical body. An airborne heli stays the authored
+	-- kinematic craft: the piloted flight chase, or the UNPOWERED
+	-- pilotless glide/fall (attitude and speed kept; hot arrivals crash).
+	-- Arrivals split by speed at the gear band: gentle grounds, hot
+	-- crash-lands through the vehicle funnel (ENT:CrashArrive)
 	if IsValid( phys ) then
 		-- landing-gear calibration (lazied, one print): the gear plane's
 		-- depth below the physics origin - fixed bands could never match
@@ -439,6 +468,7 @@ function ENT:Think()
 		-- at any spawn height
 		if not self.conFloorBand then
 			local gearDepth = math.max( -self:OBBMins().z, 1 )
+			self.conGearDepth = gearDepth
 			self.conFloorBand = gearDepth + 4
 			self.conProbeDepth = gearDepth + 120
 			print( string.format( "[Contention] Heli landing calibration: gear depth %.0f, ground band %.0f, probe %.0f.",
@@ -454,11 +484,25 @@ function ENT:Think()
 		} )
 		local nearFloor = floor.Hit and ( pos.z - floor.HitPos.z ) <= self.conFloorBand
 
-		-- lazy spawn verdict. This IS the spawn-clip fix: a grounded
-		-- spawn becomes a physical object - the engine lifts it out of
-		-- any marker/geometry overlap itself; no authored freeze can
-		-- trap it inside the world
+		-- lazy spawn verdict (quirk 9) + SPAWN-SURFACE SNAP (build 88,
+		-- live "still spawns in below the map geometry"). The engine owns
+		-- a grounded hull, but a hull spawned INTO deck brush wedges -
+		-- static contact does not reliably lift a 2400-massed body out,
+		-- so right before hand-over the hull is PLACED on the rest plane
+		-- measured off the same floor trace (origin = surface + gear
+		-- depth): the engine receives a hull KISSING the ground, not a
+		-- sunk one. The trace starting INSIDE solid reports the start
+		-- point as its hit - in that degenerate case the snap lifts the
+		-- hull a full gear depth, which clears any shallow deck overlap
+		-- the right way up; a calm marker just needs no correction and
+		-- stays exactly where it was
 		if self.conGrounded == nil then
+			if nearFloor then
+				local restZ = floor.HitPos.z + self.conGearDepth
+				if pos.z < restZ - 2 then
+					self:SetPos( Vector( pos.x, pos.y, restZ ) )
+				end
+			end
 			self:SetGrounded( nearFloor )
 		end
 
@@ -508,12 +552,26 @@ function ENT:Think()
 				targetVel = targetVel + dir:Right() * strafeIn * FLIGHT.strafe
 				targetVel.z = liftIn * FLIGHT.climb
 
-				-- piloted gear contact: skids touching the deck WITHOUT a
-				-- commanded climb grounds the hull - the engine absorbs
-				-- whatever arrival the pilot flew in on, rests the gear,
-				-- and IN_JUMP lifts it again. IN_DUCK descent IS a landing
+				-- piloted gear contact (build 88, live "nose-dive bails do
+				-- nothing"): the old clause grounded at ANY arrival speed,
+				-- so a fast dive into the deck band-contacted while the
+				-- pilot was still aboard - the hull solidified at 640 and
+				-- a bail afterwards found a parked hull (no crash, no
+				-- destruction, nothing). Fates now split like the
+				-- pilotless branch: a HOT arrival (over FLIGHT.crashSpeed)
+				-- that the pilot is NOT actively descending on (IN_DUCK =
+				-- controlled descent, still authority) is a crash THROUGH
+				-- THE FUNNEL with the pilot aboard - flying a dive into
+				-- the deck IS a crash; IN_JUMP climbs away before contact.
+				-- A gentle touch (or a duck descent) grounds as before
 				if nearFloor and not pilot:KeyDown( IN_JUMP ) then
-					self:SetGrounded( true )
+					local speed = vel:Length()
+					if speed > FLIGHT.crashSpeed and not pilot:KeyDown( IN_DUCK ) then
+						self:CrashArrive( speed, vel )
+						if not IsValid( self ) then return end
+					else
+						self:SetGrounded( true )
+					end
 				end
 			else
 				-- pilotless = UNPOWERED, not "pre-levelled": with the pilot
@@ -558,29 +616,11 @@ function ENT:Think()
 				-- on the grounding transition
 				if nearFloor then
 					local speed = vel:Length()
-					local crashed = false
 					if speed > FLIGHT.crashSpeed then
-						local dmg = ( speed - FLIGHT.crashSpeed ) * FLIGHT.crashDmgPerU
-						print( string.format( "[Contention] Heli crash-landing: impact %.0f u/s, %.0f crash damage.",
-							speed, dmg ) )
-						crashed = true
-						self:TakeDamage( dmg, self, self )
-						-- the funnel may have Exploded + removed the hull
-						-- on the spot (crash damage reached zero hp):
-						-- nothing left for this Think to author
+						self:CrashArrive( speed, vel )
 						if not IsValid( self ) then return end
-					end
-					self:SetGrounded( true )
-					-- a crash does not stop INSTANTLY: the impact hands a
-					-- third of the arrival momentum to the engine so the
-					-- wreck skids out under real contact friction - a crash
-					-- that snaps straight to a zero-velocity rest read
-					-- like a freeze
-					if crashed then
-						local slide = self:GetPhysicsObject()
-						if IsValid( slide ) then
-							slide:SetVelocity( Vector( vel.x, vel.y, 0 ) * 0.3 )
-						end
+					else
+						self:SetGrounded( true )
 					end
 				end
 			end
@@ -790,6 +830,30 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 			end
 		end
 	end )
+end )
+
+-- Blast response (build 88, live "blast a parked hull hard - stays in
+-- place"): engine explosion impulses are mass-scaled against ~100kg
+-- props, so on a 2400 kg hull they read as pokes (the hull genuinely
+-- did not move). DMG_BLAST hits on THIS hull get a real toss: the
+-- impact force's direction turns into a blast-kick impulse applied AT
+-- the damage position (torque included - real detonations tip as well
+-- as shove). Kick scales with the damage dealt (u/s of toss per point,
+-- capped), so a hard hit regularly sends the hull off its band and the
+-- mapped-arrival rules decide the landing: a violent knock can end in
+-- a crash-landing by the same book.
+local HELI_BLAST_KICK_VPS = 1.5	-- u/s of toss per point of blast damage
+hook.Add( "EntityTakeDamage", "contention_heli_blasttoss", function( target, dmginfo )
+	if not IsValid( target ) or target:GetClass() ~= "contention_veh_heli" then return end
+	if not dmginfo:IsDamageType( DMG_BLAST ) then return end
+	local phys = target:GetPhysicsObject()
+	if not IsValid( phys ) then return end
+	local dmg = dmginfo:GetDamage()
+	if dmg <= 0 then return end
+	local dir = dmginfo:GetDamageForce()
+	if dir:LengthSqr() <= 0 then dir = Vector( 0, 0, 1 ) else dir:Normalize() end
+	local dv = math.min( HELI_BLAST_KICK_VPS * dmg, 200 )
+	phys:ApplyForceOffset( dir * ( phys:GetMass() * dv ), dmginfo:GetDamagePosition() )
 end )
 
 function ENT:OnRemove()
