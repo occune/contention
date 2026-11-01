@@ -648,7 +648,7 @@ function CON.TurretRelations()
 				if other ~= t then
 					local otherOwner = other:GetNWInt( "con_owner", 0 )
 					if otherOwner == 0 then
-						t:AddEntityRelationship( other, D_NT, 90 )
+						t:AddEntityRelationship( other, D_NU, 90 )
 					else
 						t:AddEntityRelationship( other, otherOwner == teamId and D_LI or D_HT, 90 )
 					end
