@@ -132,7 +132,7 @@ local groups = {
 -- so the stored table exists by the time this runs.
 local vanillaMedkit = weapons.GetStored( "weapon_medkit" )
 if vanillaMedkit then
-	vanillaMedkit.Slot = 3
+	vanillaMedkit.Slot = 2
 	vanillaMedkit.SlotPos = 1
 end
 
