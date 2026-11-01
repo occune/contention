@@ -116,6 +116,17 @@ local function VMSeqDuration( ply, act, fallback )
 end
 
 function SWEP:PrimaryAttack()
+	-- Shell-by-shell reloads are interruptible: with at least one shell in
+	-- the tube, a click snaps the tube shut and fires right away (BF4 and
+	-- the engine ItemPostFrame semantics). An empty tube keeps feeding.
+	if self.reloading then
+		local ply = self:GetOwner()
+		if IsValid( ply ) and self:Clip1() > 0 then
+			self:InterruptReload()
+		end
+		return
+	end
+
 	local before = self:Clip1()
 	self.BaseClass.PrimaryAttack( self )
 	-- the base also auto-reloads on a dry click; only a ROUND actually
@@ -131,6 +142,32 @@ function SWEP:PrimaryAttack()
 		if self.reloading then return end
 		self:SendWeaponAnim( ACT_SHOTGUN_PUMP )
 		self:EmitSound( "Weapon_Shotgun.Special1", 75 )
+	end )
+end
+
+-- Mid-reload interrupt: cancel the feeding loop (reloading false stops the
+-- timers and the finish guard), snap the tube shut with the pump motion,
+-- and let the click that called us fire immediately.
+function SWEP:InterruptReload()
+	local ply = self:GetOwner()
+	if not IsValid( ply ) then return end
+	self.reloading = false
+	dbgPrint( "interrupt at clip=", self:Clip1() )
+	SendStage( self, ply, ACT_SHOTGUN_PUMP )
+	self:EmitSound( "Weapon_Shotgun.Special1", 75 )
+	self:SetNextPrimaryFire( CurTime() + 0.3 )
+	-- the engine's delayed fire: the click that interrupted keeps firing
+	-- the tube as soon as the snap-shut settles (weapon_shotgun.cpp
+	-- m_bDelayedFire1)
+	local snap = self
+	timer.Simple( 0.3, function()
+		if not IsValid( snap ) or not IsValid( snap:GetOwner() ) or not snap:GetOwner():Alive() then return end
+		if snap:GetOwner():GetActiveWeapon() ~= snap then return end
+		if snap.reloading or snap:Clip1() <= 0 then return end
+		if snap:GetOwner():KeyDown( IN_ATTACK ) then
+			snap:SetNextPrimaryFire( 0 )
+			snap:PrimaryAttack()
+		end
 	end )
 end
 
@@ -156,64 +193,77 @@ function SWEP:Reload()
 	if ply:GetAmmoCount( self.Primary.Ammo ) <= 0 then return end
 
 	self.reloading = true
-	local total = self.Primary.ReloadTime * ( ply:GetNWBool( "con_stim", false ) and 0.68 or 1 )
-	self:SetNextPrimaryFire( CurTime() + total )
-	self:EmitSound( self.Primary.ReloadSound or self.Primary.Sound, 75 )
+	local stim = ply:GetNWBool( "con_stim", false ) and 0.68 or 1
 
-	-- Engine-faithful flow (mirror of weapon_shotgun.cpp): START dips the
-	-- tube and drops the shell door, per-shell insert anims fill the time
-	-- between START and FINISH, FINISH raises the gun with the last shell,
-	-- idle settles after. Durations are measured from the viewmodel; the
-	-- single-phase refill still completes at the FINISH boundary (the
-	-- engine fills 1 per step, we fill once - same visual, fixed window).
-	-- A switch away mid-reload still refills silently, and nothing anims a
-	-- holstered weapon (the bad-sequence family).
+	-- Engine-faithful stages (weapon_shotgun.cpp): START dips the tube and
+	-- opens the shell door, then each shell is its own ACT_VM_RELOAD cycle
+	-- and fills the clip by ONE as its anim starts filling (the engine's
+	-- FillClip ticks before every insert anim too), FINISH snaps the tube
+	-- shut once the tube is full or the reserve runs dry. Durations are
+	-- measured from the viewmodel and clamped so a bogus model read can
+	-- never stretch the reload; stim compresses every stage.
 	local startToken, startDur = PickStage( self, ply, START_TOKENS )
 	local shellToken, shellDur = PickStage( self, ply, SHELL_TOKENS )
 	local finishToken, finishDur = PickStage( self, ply, FINISH_TOKENS )
 
+	startDur = math.Clamp( ( startDur > 0 and startDur or 0.5 ) * stim, 0.25, 1.0 )
+	shellDur = math.Clamp( ( shellDur > 0 and shellDur or 0.5 ) * stim, 0.3, 0.9 )
+	finishDur = math.max( ( finishDur > 0 and finishDur or 0.6 ) * stim, 0.4 )
+	dbgPrint( "reload start=", string.format( "%.2f", startDur ),
+		"step=", string.format( "%.2f", shellDur ),
+		"finish=", string.format( "%.2f", finishDur ) )
+
+	-- reload length derives from the shell count now, so the fire gate
+	-- follows the same math
+	local total = startDur + ( self.Primary.ClipSize - self:Clip1() ) * shellDur + finishDur
+	self:SetNextPrimaryFire( CurTime() + total )
+
 	if startToken then
 		SendStage( self, ply, startToken )
 	end
-	if startDur <= 0 then startDur = 0.5 end
-	if shellDur < 0.25 then shellDur = 0.5 end
-	dbgPrint( "reload total=", string.format( "%.2f", total ),
-		"startDur=", string.format( "%.2f", startDur ),
-		"shellDur=", string.format( "%.2f", shellDur ),
-		"finishDur=", string.format( "%.2f", finishDur ) )
+	-- Lua SWEPs get no anim events, so the reload clatter is emitted
+	-- manually: one at the door drop, one per shell as it lands (the
+	-- engine WeaponSound(RELOAD) inside its per-shell Reload step)
+	self:EmitSound( self.Primary.ReloadSound or self.Primary.Sound, 68 )
 
-	local finishAt = math.max( startDur + shellDur, total - math.max( finishDur, 0.4 ) )
+	local function feedShell()
+		if not IsValid( self ) then return end
+		if not self.reloading then return end -- interrupted or already finished
+		local owner = self:GetOwner()
+		if not IsValid( owner ) or not owner:Alive() or owner:GetActiveWeapon() ~= self then
+			-- switched away or died mid-feed: silent full completion, no
+			-- anims on a holstered weapon (the bad-sequence family)
+			self.reloading = false
+			self:FinishReload()
+			return
+		end
 
-	-- the insert loop paces the middle of the reload at the measured shell
-	-- step, stopping just before the raise
-	local function insertShell()
-		if not IsValid( self ) or not IsValid( self:GetOwner() ) or not self:GetOwner():Alive() then return end
-		if self:GetOwner():GetActiveWeapon() ~= self then return end
-		if self.reloading then
+		-- land ONE shell: the counter ticks as the insert anim begins,
+		-- matching the engine's FillClip-before-anim order
+		if self:Clip1() < self.Primary.ClipSize and owner:GetAmmoCount( self.Primary.Ammo ) > 0 then
+			owner:RemoveAmmo( 1, self.Primary.Ammo )
+			self:SetClip1( self:Clip1() + 1 )
+			dbgPrint( "shell land=", self:Clip1(), "/", self.Primary.ClipSize )
 			if shellToken then
 				SendStage( self, ply, shellToken )
 			end
-			timer.Simple( shellDur, insertShell )
-		end
-	end
-	timer.Simple( startDur, insertShell )
-
-	local function raiseShotgun()
-		if not IsValid( self ) or not IsValid( self:GetOwner() ) or not self:GetOwner():Alive() then
+			self:EmitSound( self.Primary.ReloadSound or self.Primary.Sound, 68 )
+			timer.Simple( shellDur, feedShell )
 			return
 		end
+
+		-- tube full (or reserve dry): snap shut with the FINISH stage
 		self.reloading = false
-		self:FinishReload()
-		if self:GetOwner():GetActiveWeapon() ~= self then return end
+		self:SetNextPrimaryFire( CurTime() + finishDur + 0.05 )
 		if finishToken then
 			SendStage( self, ply, finishToken )
 		end
-		timer.Simple( math.max( finishDur, 0.4 ) + 0.05, function()
+		timer.Simple( finishDur + 0.05, function()
 			if not IsValid( self ) or not IsValid( self:GetOwner() ) or self:GetOwner():GetActiveWeapon() ~= self then return end
 			if self.reloading then return end
 			self:SendWeaponAnim( ACT_VM_IDLE )
 		end )
 	end
 
-	timer.Simple( finishAt, raiseShotgun )
+	timer.Simple( startDur, feedShell )
 end
