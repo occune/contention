@@ -23,9 +23,13 @@ AddCSLuaFile()
 --     props move it like any physical body = the literal "static, only
 --     affected by outside physics sources"). A heli IN THE AIR stays
 --     the authored kinematic craft (gravity off): piloted = the flight
---     chase; pilotless = level-out + gentle descent. Touching the gear
---     band grounds it; leaving it (blast, or takeoff under IN_JUMP
---     power - no rotor thrust, no liftoff) re-enters flight
+--     chase; pilotless = UNPOWERED - it keeps the attitude and speed
+--     the pilot left it with, glides and falls, and a hot arrival
+--     crash-lands: impact damage through the vehicle funnel, so a fast
+--     unmanned hull is destroyed by its own crash, like a real one.
+--     Touching the gear band grounds it (below crash speed); leaving
+--     it (blast, or takeoff under IN_JUMP power - no rotor thrust, no
+--     liftoff) re-enters flight
 --   * weapons and think services in ENTITY:Think, third-person orbit camera
 --     for ALL occupants (client); seated player models are NOT drawn (live
 --     report: "you dont have to render the playmodels when inside of a
@@ -102,7 +106,10 @@ local FLIGHT = {
 	reverse = 330,		-- u/s backward
 	strafe = 340,		-- u/s sideways (IN_MOVELEFT/MOVERIGHT strafe)
 	climb = 330,		-- u/s vertical (IN_JUMP / IN_DUCK)
-	descendCap = -80,	-- empty hull settle speed (u/s), gentle touchdown
+	descendCap = -80,	-- unmanned descent cap (u/s): the ONLY way it loses height
+	glideDrag = 0.55,	-- 1/s: unmanned air-drag on horizontal glide momentum
+	crashSpeed = 240,	-- u/s: impact speed over which an unmanned arrival is a crash, not a landing
+	crashDmgPerU = 12,	-- hp per u/s beyond crashSpeed (640 cruise -> ~4800 > full 1500 hp = destroyed)
 	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
 	pitchRate = 110,	-- deg/s max rate the pitch follows the pilot's look deltas
 	pitchMax = 55,		-- deg hull pitch clamp (a hover aircraft, not a looping plane)
@@ -373,8 +380,13 @@ function ENT:SetGrounded( grounded )
 		phys:SetVelocity( Vector( 0, 0, 0 ) )
 		print( "[Contention] Heli grounded - on the gear, engine physics owns it (quirk 9)." )
 	else
+		-- re-seat the chase on the REAL pose, yaw AND pitch: the engine
+		-- may have rested the hull tilted (dead-wreck attitude, uneven
+		-- ground) - sailing aimPitch at 0 would snap the nose level on
+		-- its first airborne tick; the chase instead starts from where
+		-- the hull physically sits and flies out of it
 		self.aimYaw = self:GetAngles().yaw
-		self.aimPitch = 0
+		self.aimPitch = math.Clamp( math.NormalizeAngle( self:GetAngles().pitch ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
 		print( "[Contention] Heli airborne - authored flight, gravity off (quirk 9)." )
 	end
 	phys:Wake()
@@ -462,6 +474,7 @@ function ENT:Think()
 		end
 
 		if not self.conGrounded then
+			local vel = phys:GetVelocity()
 			local targetVel
 
 			if IsValid( pilot ) then
@@ -503,23 +516,46 @@ function ENT:Think()
 					self:SetGrounded( true )
 				end
 			else
-				-- empty hull: brake, level out, ease down (fresh Vector:
-				-- never write components onto the shared vector_origin
-				-- global). A pilotless hull levels its OWN pitch at the
-				-- rate the piloted chase uses; yaw is just heading
-				targetVel = Vector( 0, 0, 0 )
-				self.aimPitch = math.Approach( self.aimPitch, 0, FLIGHT.pitchRate * dt )
+				-- pilotless = UNPOWERED, not "pre-levelled": with the pilot
+				-- gone the hull keeps the ATTITUDE and the SPEED it was
+				-- abandoned in (build 86 reversal of 83's self-righting,
+				-- live rule "unmanned heli should NOT suddenly become fully
+				-- horizontal unless the pilot bailed out while the heli was
+				-- set horizontal BY the pilot" - a level bail stays level
+				-- trivially). No braking either: the throttle is gone, so
+				-- what is left is a gliding fall - horizontal momentum
+				-- decays on the gentle air-drag rate, the vertical sinks
+				-- at the same gentle descent cap (fresh Vector: never
+				-- write components onto the shared vector_origin global)
+				targetVel = Vector( vel.x, vel.y, 0 ) * math.max( 0, 1 - dt * FLIGHT.glideDrag )
 				if not nearFloor then
 					targetVel.z = FLIGHT.descendCap
 				end
 
-				-- pilotless arrival: level pose + gear plane at hand
-				-- grounds the hull. The ENGINE absorbs the descent
-				-- velocity, rests the gear and sleeps it - real contact,
-				-- no Lua pin, no overlap trap
-				if nearFloor
-					and math.abs( self.aimPitch ) < 3
-					and math.abs( self.visRoll ) < 3 then
+				-- arrival - two fates at the gear plane. GENTLE (at or
+				-- under FLIGHT.crashSpeed): hand over at ANY attitude -
+				-- the engine's contact settles whatever tilt remains,
+				-- like a real rough landing (the old level gate read as
+				-- the hull "snapping horizontal" on the way in, the same
+				-- live complaint). HOT: a crash-landing - impact damage
+				-- scales with speed THROUGH THE REGULAR FUNNEL
+				-- (TakeDamage -> contention_vehiclehealth -> ApplyDamage
+				-- -> Explode at zero hp), so a hull arriving at cruise
+				-- speed destroys itself on the crash, just like a real
+				-- one. One shot per impact, not per tick: this runs only
+				-- on the grounding transition
+				if nearFloor then
+					local speed = vel:Length()
+					if speed > FLIGHT.crashSpeed then
+						local dmg = ( speed - FLIGHT.crashSpeed ) * FLIGHT.crashDmgPerU
+						print( string.format( "[Contention] Heli crash-landing: impact %.0f u/s, %.0f crash damage.",
+							speed, dmg ) )
+						self:TakeDamage( dmg, self, self )
+						-- the funnel may have Exploded + removed the hull
+						-- on the spot (crash damage reached zero hp):
+						-- nothing left for this Think to author
+						if not IsValid( self ) then return end
+					end
 					self:SetGrounded( true )
 				end
 			end
@@ -527,7 +563,6 @@ function ENT:Think()
 			-- authored motion runs only while we are STILL airborne this
 			-- tick (the arrival branches above can ground the hull)
 			if not self.conGrounded then
-				local vel = phys:GetVelocity()
 				local velNew = LerpVector( math.min( dt * FLIGHT.velGain, 1 ), vel, targetVel )
 				if IsValid( pilot )
 					and math.abs( targetVel.z ) < 20
