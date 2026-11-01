@@ -65,8 +65,10 @@ local REACH = 200
 local REPAIR_RATE = 55 -- hp per second while held
 local WELD_TICK = 0.25 -- seconds between spark puffs while welding
 local WELD_HUM = 0.5
-local WELD_ZAP = 0.55 -- toolgun zap anim cadence
+local WELD_LATCH = 0.25 -- lost-beam / input-edge window a held weld rides out
 local WELD_DAMAGE_GRACE = 4 -- seconds a hull stays unweldable after its last hit
+-- the weld arc color (seen by everyone nearby)
+local WELD_ARC_COLOR = Color( 240, 225, 170 )
 
 -- Hull trace, not the old FindInCone: that call passed 25 as its fourth
 -- argument, which is a DOT-PRODUCT threshold (cosine, 0..1), so no entity
@@ -75,17 +77,27 @@ local WELD_DAMAGE_GRACE = 4 -- seconds a hull stays unweldable after its last hi
 -- while the vehicle registry (and Repair) is keyed by its management
 -- stub; targets resolve through the engine body's con_vehicle backlink
 -- exactly the way sv_vehicles channels seat damage to the stub.
+--
+-- Fork logging uses a memo key: Think re-resolves ~60x/s while held, so
+-- identical findings print once per fork instead of flooding the log.
+local lastForkKey
+local function dbgOnce( key, ... )
+	if lastForkKey == key then return end
+	lastForkKey = key
+	dbg( ... )
+end
+
 local function findRepairTarget( ply )
 	local tr = ply:GetEyeTrace()
 	local beam = tr.StartPos:Distance( tr.HitPos )
 	if not tr.Hit then return nil, nil end
 	if beam > REACH then
-		dbg( "beamed ", tr.Entity:GetClass(), " at dist=", math.Round( beam ), " - beyond REACH" )
+		dbgOnce( "reach:" .. tostring( tr.Entity ), "beamed ", tr.Entity:GetClass(), " at dist=", math.Round( beam ), " - beyond REACH" )
 		return nil, nil
 	end
 	local ent = tr.Entity
 	if not IsValid( ent ) or ent:IsWorld() then
-		dbg( "nothing weldable under the beam" )
+		dbgOnce( "world", "nothing weldable under the beam" )
 		return nil, nil
 	end
 
@@ -106,21 +118,19 @@ local function findRepairTarget( ply )
 		-- spawned from an unclaimed Editor marker is exactly this case).
 		-- Enemy hulls stay refused.
 		if owner == ply:Team() or owner == 0 then
-			dbg( "welding vehicle owner=", owner, " hp=", math.Round( veh:GetNWFloat( "con_vhp", 0 ) ) )
 			return "vehicle", veh
 		end
-		dbg( "refused: enemy vehicle owner=", owner, " team=", ply:Team() )
+		dbgOnce( "refusedv:" .. tostring( veh ), "refused: enemy vehicle owner=", owner, " team=", ply:Team() )
 	end
 
 	-- friendly turret (real floor-turret NPC now; engine health heals)
 	if ent:GetClass() == "npc_turret_floor" then
 		if ent:GetNWInt( "con_owner", 0 ) ~= ply:Team() then
-			dbg( "refused: enemy turret owner=", ent:GetNWInt( "con_owner", 0 ), " team=", ply:Team() )
+			dbgOnce( "refusedt:" .. tostring( ent ), "refused: enemy turret owner=", ent:GetNWInt( "con_owner", 0 ), " team=", ply:Team() )
 		elseif ( ent:Health() or 0 ) < ent:GetMaxHealth() then
-			dbg( "welding turret hp=", math.Round( ent:Health() or 0 ) )
 			return "turret", ent
 		else
-			dbg( "turret already at full hp" )
+			dbgOnce( "tfull:" .. tostring( ent ), "turret already at full hp" )
 		end
 	end
 
@@ -183,27 +193,34 @@ end
 -- moves the stream with you. HP climbs at REPAIR_RATE per second until
 -- the hull is full or the target enters its combat cooldown and locks
 -- the stream.
+--
+-- The build-70 log caught the old think flow chopping a HELD weld into
+-- "stopped/started" cycles every ~0.1-0.2s: the input edge or beam
+-- misses for a single tick mid-hold and every miss re-entered the state
+-- machine. A held weld now rides those out - only a loss persisting
+-- past WELD_LATCH drops the stream, so the hold reads as one continuous
+-- job instead of click bursts.
 function SWEP:Think()
 	if not SERVER then return end
 	local ply = self:GetOwner()
+	local carrying = IsValid( ply ) and ply:Alive() and ply:GetActiveWeapon() == self and ply:KeyDown( IN_ATTACK )
 
-	if not ( IsValid( ply ) and ply:Alive() and ply:GetActiveWeapon() == self ) then
-		if IsValid( ply ) then
+	local kind, ent
+	if carrying then
+		kind, ent = findRepairTarget( ply )
+	end
+
+	if not ent then
+		-- held-weld smoothing: a single lost beam or input edge doesn't
+		-- chop the stream; a loss sustained past the latch does
+		self.lostSince = self.lostSince or CurTime()
+		if CurTime() - self.lostSince >= WELD_LATCH and IsValid( ply ) then
+			self.lostSince = nil
 			self:SetWeldState( ply, "idle" )
 		end
 		return
 	end
-
-	if not ply:KeyDown( IN_ATTACK ) then
-		self:SetWeldState( ply, "idle" )
-		return
-	end
-
-	local kind, ent = findRepairTarget( ply )
-	if not ent then
-		self:SetWeldState( ply, "idle" )
-		return
-	end
+	self.lostSince = nil
 
 	-- anti-abuse gate: a hull hit recently waits out its cooldown
 	local stamp = lastDamage[ ent ] or 0
@@ -215,8 +232,8 @@ function SWEP:Think()
 
 	local dt = math.max( FrameTime(), 0.001 )
 	local share = REPAIR_RATE * dt
-	-- the same cached per-tick beam findRepairTarget used: sparks land
-	-- where the beam actually hits the hull
+	-- the same cached per-tick beam findRepairTarget used: the arc lands
+	-- where the game actually hits the hull
 	local origin = ply:GetEyeTrace().HitPos
 
 	if kind == "vehicle" then
@@ -256,6 +273,17 @@ function SWEP:Think()
 		fx:SetOrigin( origin )
 		fx:SetScale( kind == "vehicle" and 0.7 or 0.5 )
 		util.Effect( "Sparks", fx )
+
+		-- The weld arc itself: a short-lived beam from the tool muzzle to
+		-- the hull point, re-fired every tick so it reads as one
+		-- continuous stream. This replaces the periodic toolgun FIRE anim
+		-- - its re-sends are exactly why the tool "felt like a weapon
+		-- that shoots bullets" (fire anim + event noise on every cadence
+		-- step). Everyone nearby sees the arc, not just the welder.
+		local ang = ply:EyeAngles()
+		local muzzle = ply:GetShootPos() + ang:Forward() * 24 + ang:Right() * 10 - ang:Up() * 6
+		CON.FXBeam( muzzle, origin, WELD_ARC_COLOR, 0.5 )
+
 		local current = kind == "vehicle" and ent:GetNWFloat( "con_vhp", 0 ) or ( ent:Health() or 0 )
 		dbg( "repair -> hp=", math.Round( current ) )
 	end
@@ -264,12 +292,6 @@ function SWEP:Think()
 	if self.humAcc >= WELD_HUM then
 		self.humAcc = 0
 		ent:EmitSound( "Weapon_PhysCannon.Charge", 70 )
-	end
-
-	self.zapAcc = ( self.zapAcc or 0 ) + dt
-	if self.zapAcc >= WELD_ZAP then
-		self.zapAcc = 0
-		self:SendWeaponAnim( ACT_VM_SECONDARYATTACK )
 	end
 end
 
