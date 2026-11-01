@@ -74,7 +74,12 @@ function SWEP:PrimaryAttack()
 	self:SetNextPrimaryFire( CurTime() + self.Primary.Delay )
 	self:SetClip1( self:Clip1() - 1 )
 
-	self:EmitSound( "Weapon_RPG.NeoSingle", 95, math.random( 96, 104 ) )
+	-- "Weapon_RPG.NeoSingle" ships nowhere: GMod's game_sounds_weapons
+	-- defines only Weapon_RPG.{Single,NPC_Single,LaserOn,LaserOff}, and
+	-- an EmitSound with a fake script name fails silently - the whole
+	-- "no shoot sound" report. Single is the real launch clatter
+	-- (weapons/rpg/rocketfire1.wav).
+	self:EmitSound( "Weapon_RPG.Single", 95, math.random( 96, 104 ) )
 	self:SendWeaponAnim( ACT_VM_PRIMARYATTACK )
 	ply:ViewPunch( Angle( 3.2, math.Rand( -1.4, 1.4 ), 0 ) )
 	ply:MuzzleFlash()
@@ -107,6 +112,25 @@ function SWEP:Reload()
 	self.reloading = true
 	self:SendWeaponAnim( ACT_VM_RELOAD )
 	self:SetNextPrimaryFire( CurTime() + RELOAD_TIME )
+
+	-- Lua SWEPs get no anim events, so the reload clatter is emitted
+	-- manually against the ACT_VM_RELOAD timeline: the tube slides
+	-- open, the rocket seats into the rear tube, the spring flick
+	-- closes it out. GMod's RPG sound script has no reload entries for
+	-- us (only the laser beeps), so the AR2 mechanical family is the
+	-- closest shipped set. Stages land only while the weapon is still
+	-- held live; the refill below completes regardless.
+	self:EmitSound( "Weapon_AR2.Reload", 75 )
+	timer.Simple( 1.25, function()
+		if self.reloading and IsValid( ply ) and ply:Alive() and ply:GetActiveWeapon() == self then
+			self:EmitSound( "Weapon_AR2.Reload_Push", 75 )
+		end
+	end )
+	timer.Simple( 2.15, function()
+		if self.reloading and IsValid( ply ) and ply:Alive() and ply:GetActiveWeapon() == self then
+			self:EmitSound( "Weapon_AR2.Reload_Rotate", 75 )
+		end
+	end )
 
 	timer.Simple( RELOAD_TIME, function()
 		if not IsValid( self ) or not IsValid( ply ) or not ply:Alive() then
