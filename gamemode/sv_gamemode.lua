@@ -878,7 +878,9 @@ end )
 function GM:PlayerCanPickupWeapon( ply, wep )
 	local cls = wep:GetClass()
 	if string.find( cls, "^contention_", 1, false ) then return true end
-	if HL2_RESERVES[ cls ] then return true end
+	-- the vanilla sandbox medkit is loadout-given like the sidearms, so the
+	-- same give allowance applies to it
+	if HL2_RESERVES[ cls ] or cls == "weapon_medkit" then return true end
 	return false
 end
 

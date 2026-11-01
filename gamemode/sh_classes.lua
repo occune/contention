@@ -13,8 +13,8 @@ CON.Classes = {
 			[CON.TEAM_RESISTANCE] = "models/player/group01/male_07.mdl",
 		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_smg", "contention_stim", "contention_medkit", "weapon_pistol", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_stim", "contention_medkit", "weapon_pistol", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_smg", "contention_stim", "weapon_medkit", "weapon_pistol", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_stim", "weapon_medkit", "weapon_pistol", "weapon_frag" },
 		},
 	},
 

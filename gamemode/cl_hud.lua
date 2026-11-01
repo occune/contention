@@ -376,11 +376,16 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	else
 		local wep = lp:GetActiveWeapon()
 		if IsValid( wep ) then
+			local clip = wep:Clip1()
 			local at = wep:GetPrimaryAmmoType()
-			if at and at >= 0 then
-				local clip = wep:Clip1()
-				local reserve = lp:GetAmmoCount( at )
-				if clip >= 0 then
+			local reserve = ( at and at >= 0 ) and lp:GetAmmoCount( at ) or nil
+			-- named pool: mag-fed weapons plus engine classes (their ammo
+			-- table is real). Clip-only kits (vanilla medkit: empty ammo
+			-- name) draw the bare clip so they never a read a pool they
+			-- don't use, and no reload hint (the kit regenerates itself)
+			local named = wep.Primary == nil or ( wep.Primary.Ammo ~= nil and wep.Primary.Ammo ~= "" )
+			if clip >= 0 then
+				if named and reserve then
 					draw.SimpleText( clip .. " / " .. reserve, "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
 
 					-- reload help (mag-fed weapons only)
@@ -388,13 +393,15 @@ hook.Add( "HUDPaint", "contention_hud", function()
 					if clip <= math.ceil( clipMax * 0.25 ) and reserve > 0 then
 						draw.SimpleText( "LOW AMMO — press R", "DermaDefaultBold", w / 2, h - 140, Color( 255, 180, 60 ), TEXT_ALIGN_CENTER )
 					end
-				elseif wep:GetClass() == "weapon_frag" then
-					-- no-mag engine sidearm: the reserve IS the count (only
-					-- the frag opts in - ammo-less utility SWEPs report a
-					-- junk ammo type id, so a bare count there would show
-					-- another weapon's reserve, per the build-55 diag)
-					draw.SimpleText( tostring( reserve ), "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
+				else
+					draw.SimpleText( tostring( clip ), "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
 				end
+			elseif wep:GetClass() == "weapon_frag" and reserve then
+				-- no-mag engine sidearm: the reserve IS the count (only
+				-- the frag opts in - ammo-less utility SWEPs report a
+				-- junk ammo type id, so a bare count there would show
+				-- another weapon's reserve, per the build-55 diag)
+				draw.SimpleText( tostring( reserve ), "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
 			end
 		end
 
