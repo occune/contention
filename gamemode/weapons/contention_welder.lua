@@ -1,8 +1,9 @@
 AddCSLuaFile()
 
 -- Engineer welding tool: HOLD LMB onto a friendly vehicle or turret for a
--- continuous repair stream. A hull that was just damaged carries a short
--- repair cooldown, so active combat fire cannot be out-healed.
+-- continuous repair stream, usable mid-combat at will. The only gate is a
+-- short rest after a weld: a vehicle welded recently cannot be re-welded
+-- until the cooldown elapses (the anti-abuse rule).
 
 SWEP.PrintName = "Welding Tool"
 SWEP.Author = "contention"
@@ -85,7 +86,6 @@ local REPAIR_RATE = 55 -- hp per second while held
 local WELD_TICK = 0.25 -- seconds between spark puffs while welding
 local WELD_HUM = 0.5
 local WELD_LATCH = 0.25 -- lost-beam / input-edge window a held weld rides out
-local WELD_DAMAGE_GRACE = 4 -- seconds a hull stays unweldable after its last hit
 local WELD_REPAIR_COOLDOWN = 6 -- seconds after the last repair before it welds again
 -- the weld arc color (seen by everyone nearby)
 local WELD_ARC_COLOR = Color( 240, 225, 170 )
@@ -157,33 +157,11 @@ local function findRepairTarget( ply )
 	return nil, nil
 end
 
--- Weld cooldown stamps: a hit now defines the start of a hull's combat
--- cooldown - it stays unweldable until its damage has been quiet for
--- WELD_DAMAGE_GRACE seconds, so repairs cannot sustain a machine through
--- active fire. Stamps mirror the vehicle system's channeling: damage on
--- an APC's visible body stamps the registry stub it links back to.
-local lastDamage = {}
--- rolling post-repair rest: a welded vehicle cannot be re-welded until
--- WELD_REPAIR_COOLDOWN after the LAST repair it took, so a chain
--- abuser can't walk straight back into another weld session
+-- Rolling post-repair rest: a vehicle welded recently cannot be re-welded
+-- until WELD_REPAIR_COOLDOWN after the LAST repair it took, so a chain
+-- abuser can't walk straight back into another weld session. Welding
+-- mid-combat itself is always allowed - there is no "in combat" rule.
 local repairUntil = {}
-
-hook.Add( "EntityTakeDamage", "contention_welder_stamp", function( target )
-	if not IsValid( target ) then return end
-	local ent = target
-	local source = "direct"
-	if not CON.Vehicles.IsLive( ent ) then
-		local stub = ent:GetNWEntity( "con_vehicle" )
-		if IsValid( stub ) and CON.Vehicles.IsLive( stub ) then
-			ent = stub
-			source = "via con_vehicle"
-		end
-	end
-	if CON.Vehicles.IsLive( ent ) or ent:GetClass() == "npc_turret_floor" then
-		lastDamage[ ent ] = CurTime()
-		dbg( "damage stamped on ", ent:GetClass(), " (", source, ")" )
-	end
-end )
 
 function SWEP:PrimaryAttack()
 	-- Welding is a continuous LMB HOLD driven by Think (below). This hook
@@ -196,11 +174,11 @@ function SWEP:PrimaryAttack()
 	self:SetNextPrimaryFire( CurTime() + self.Primary.Delay )
 end
 
--- HUD state transitions: con_weldtarget / con_welding / con_weldcool on
--- the engineer tell the client bar what to draw. NW vars only network on
--- change, but the writes are still keyed on transitions so the debug log
--- reads as state flow, not per-tick noise.
-function SWEP:SetWeldState( ply, state, ent, kind, reason )
+-- HUD state transitions: con_weldtarget / con_welding / con_weldcool /
+-- con_weldcoolend on the engineer tell the client bar what to draw. NW
+-- vars only network on change, but the writes are still keyed on
+-- transitions so the debug log reads as state flow, not per-tick noise.
+function SWEP:SetWeldState( ply, state, ent, kind, reason, coolEnd )
 	local key = state .. ":" .. tostring( ent )
 	if self.weldKey == key then return end
 	self.weldKey = key
@@ -210,10 +188,10 @@ function SWEP:SetWeldState( ply, state, ent, kind, reason )
 	ply:SetNWEntity( "con_weldtarget", ent or NULL )
 	ply:SetNWBool( "con_welding", state == "weld" )
 	ply:SetNWBool( "con_weldcool", state == "cool" )
+	-- the cooldown line's clock: its end time while cooling, 0 otherwise
+	ply:SetNWFloat( "con_weldcoolend", state == "cool" and ( coolEnd or 0 ) or 0 )
 	if state == "weld" then
-		local hit = lastDamage[ ent ] or 0
-		dbg( "weld started on ", kind or "?", " (", IsValid( ent ) and ent:GetClass() or "?", ")",
-			" - last damage ", hit > 0 and string.format( "%.1fs ago", CurTime() - hit ) or "never" )
+		dbg( "weld started on ", kind or "?", " (", IsValid( ent ) and ent:GetClass() or "?", ")" )
 	elseif state == "cool" then
 		dbg( "weld cooling: ", reason or "?" )
 	else
@@ -224,8 +202,8 @@ end
 -- Continuous weld driver (SERVER): while LMB is held the beam target is
 -- re-resolved every tick - walking out of range or onto another hull
 -- moves the stream with you. HP climbs at REPAIR_RATE per second until
--- the hull is full or the target enters its combat cooldown and locks
--- the stream.
+-- the hull is full or the target locks the stream under its rolling
+-- post-repair cooldown.
 --
 -- The build-70 log caught the old think flow chopping a HELD weld into
 -- "stopped/started" cycles every ~0.1-0.2s: the input edge or beam
@@ -255,18 +233,14 @@ function SWEP:Think()
 	end
 	self.lostSince = nil
 
-	-- Anti-abuse gates, two cooldowns: a hull hit recently waits out its
-	-- damage grace (no welding through active fire); a vehicle welded
-	-- recently cools down before the next weld session (no chain-healing
-	-- loops). The HUD "cool" state carries whichever reason applies.
-	local stamp = lastDamage[ ent ] or 0
-	if stamp > 0 and ( CurTime() - stamp ) < WELD_DAMAGE_GRACE then
-		self:SetWeldState( ply, "cool", ent, "hull damaged " .. string.format( "%.1fs ago", CurTime() - stamp ) )
-		return
-	end
+	-- The only anti-abuse gate is the rolling post-repair cooldown: a
+	-- vehicle welded recently rests before the next weld session (no
+	-- chain-healing loops). There is NO "in combat" rule - a hull that
+	-- was just damaged welds immediately, mid-fire included.
 	local cooled = repairUntil[ ent ] or 0
 	if cooled > CurTime() then
-		self:SetWeldState( ply, "cool", ent, "repair cooldown " .. string.format( "%.1fs left", cooled - CurTime() ) )
+		self:SetWeldState( ply, "cool", ent, nil,
+			string.format( "repair cooldown %.1fs left", cooled - CurTime() ), cooled )
 		return
 	end
 	self:SetWeldState( ply, "weld", ent, kind )

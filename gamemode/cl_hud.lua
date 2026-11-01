@@ -457,7 +457,12 @@ hook.Add( "HUDPaint", "contention_welder_hud", function()
 	surface.DrawRect( w / 2 - 140, h - 108, 280, 20 )
 
 	if cooling then
-		draw.SimpleText( "TARGET IN COMBAT - repair cooling", "DermaDefault", w / 2, h - 98,
+		-- honest cooldown readout: the post-repair rest, with its own
+		-- name and a real countdown (nothing to do with combat - the
+		-- "TARGET IN COMBAT" rule was removed)
+		local coolEnd = lp:GetNWFloat( "con_weldcoolend", 0 )
+		local secs = math.max( coolEnd - CurTime(), 0 )
+		draw.SimpleText( string.format( "REPAIR COOLDOWN - %.1fs", secs ), "DermaDefault", w / 2, h - 98,
 			Color( 255, 170, 90 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 	else
 		local frac = math.Clamp( hp / max, 0, 1 )
