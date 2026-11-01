@@ -38,7 +38,7 @@ CON.Classes = {
 	engineer = {
 		id = "engineer",
 		name = "Engineer",
-		desc = "Pick an SMG or a shotgun; the welding tool keeps vehicles alive.",
+		desc = "Pick an SMG or a shotgun; the welding tool keeps vehicles alive and rockets answer armor.",
 		-- BF4-style single primary: the F4 "PRIMARY" row picks which
 		-- gun the kit carries; the pick replaces the other primaries
 		primaries = { "contention_smg", "contention_shotgun" },
@@ -50,8 +50,8 @@ CON.Classes = {
 			[CON.TEAM_RESISTANCE] = "models/player/group01/male_03.mdl",
 		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_welder", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_welder", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_welder", "contention_rpg", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_welder", "contention_rpg", "weapon_frag" },
 		},
 	},
 
