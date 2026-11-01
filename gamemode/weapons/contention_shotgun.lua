@@ -62,7 +62,7 @@ end
 -- falls through to the next engine-faithful activity and finally to the
 -- sequence NAME (LookupSequence), so the anim cannot silently no-op again.
 local START_TOKENS = { ACT_SHOTGUN_RELOAD_START, ACT_VM_RELOAD, "reload_start", "reload" }
-local SHELL_TOKENS = { ACT_VM_RELOAD, ACT_SHOTGUN_RELOAD_START, "reload", "reload_start" }
+local SHELL_TOKENS = { ACT_VM_RELOAD, "reload", ACT_SHOTGUN_RELOAD_START, "reload_start" }
 local FINISH_TOKENS = { ACT_SHOTGUN_RELOAD_FINISH, ACT_SHOTGUN_PUMP, "reload_end", "reload_start" }
 
 -- Numbers = activities (SendWeaponAnim resolves them on the viewmodel),
@@ -147,7 +147,7 @@ end
 
 -- Mid-reload interrupt: cancel the feeding loop (reloading false stops the
 -- timers and the finish guard), snap the tube shut with the pump motion,
--- and let the click that called us fire immediately.
+-- and the click that called us fires when the snap settles.
 function SWEP:InterruptReload()
 	local ply = self:GetOwner()
 	if not IsValid( ply ) then return end
@@ -169,6 +169,22 @@ function SWEP:InterruptReload()
 			snap:PrimaryAttack()
 		end
 	end )
+end
+
+-- The engine never calls PrimaryAttack while the reload gate
+-- (GetNextPrimaryFire) is outstanding, and that gate covers the whole
+-- reload - so a mid-reload click never reaches PrimaryAttack at all
+-- (build 66: "does not allow to shoot while reloading"). The interrupt
+-- is polled here instead: LMB with at least one shell in the tube
+-- snaps the reload; an empty tube keeps feeding.
+function SWEP:Think()
+	if not SERVER then return end
+	if self.reloading and self:Clip1() > 0 then
+		local ply = self:GetOwner()
+		if IsValid( ply ) and ply:Alive() and ply:GetActiveWeapon() == self and ply:KeyDown( IN_ATTACK ) then
+			self:InterruptReload()
+		end
+	end
 end
 
 -- Refill WITHOUT the base's idle anim: the reload paths below own the
@@ -206,16 +222,30 @@ function SWEP:Reload()
 	local shellToken, shellDur = PickStage( self, ply, SHELL_TOKENS )
 	local finishToken, finishDur = PickStage( self, ply, FINISH_TOKENS )
 
-	startDur = math.Clamp( ( startDur > 0 and startDur or 0.5 ) * stim, 0.25, 1.0 )
-	shellDur = math.Clamp( ( shellDur > 0 and shellDur or 0.5 ) * stim, 0.3, 0.9 )
+	-- Measured staging WITHOUT upper clamps: each feed step must last the
+	-- insert cycle's full length so the next send lands after the previous
+	-- cycle has finished (the pump-proven restart pattern). In build 66 the
+	-- step was clamped shorter than the sequence, so every send chopped a
+	-- fresh opening slice out of a running cycle - the anim read as "only
+	-- the first shell being loaded" while the counter walked to 8.
+	startDur = math.max( ( startDur > 0 and startDur or 0.5 ) * stim, 0.25 )
+	shellDur = math.max( ( shellDur > 0 and shellDur or 0.5 ) * stim, 0.3 )
 	finishDur = math.max( ( finishDur > 0 and finishDur or 0.6 ) * stim, 0.4 )
-	dbgPrint( "reload start=", string.format( "%.2f", startDur ),
-		"step=", string.format( "%.2f", shellDur ),
-		"finish=", string.format( "%.2f", finishDur ) )
 
-	-- reload length derives from the shell count now, so the fire gate
-	-- follows the same math
-	local total = startDur + ( self.Primary.ClipSize - self:Clip1() ) * shellDur + finishDur
+	-- Two model shapes: a SHORT insert cycle (<=1.3s) is replayed once per
+	-- shell, while a LONG resolved sequence (>1.3s - impossible for one
+	-- shell) is a full reload animation: play it ONCE with the counter
+	-- ticks spaced across its whole length, no repeated sends.
+	local missing = self.Primary.ClipSize - self:Clip1()
+	local shared = shellDur > 1.3
+	local step = shared and ( shellDur / missing ) or shellDur
+	dbgPrint( "reload start=", string.format( "%.2f", startDur ),
+		"step=", string.format( "%.2f", step ),
+		"finish=", string.format( "%.2f", finishDur ),
+		shared and "mode=continuous" or "mode=pershell" )
+
+	-- reload length follows the mode, and so does the fire gate
+	local total = startDur + ( shared and shellDur or missing * step ) + finishDur
 	self:SetNextPrimaryFire( CurTime() + total )
 
 	if startToken then
@@ -226,29 +256,43 @@ function SWEP:Reload()
 	-- engine WeaponSound(RELOAD) inside its per-shell Reload step)
 	self:EmitSound( self.Primary.ReloadSound or self.Primary.Sound, 68 )
 
+	local shellSent = false
 	local function feedShell()
 		if not IsValid( self ) then return end
 		if not self.reloading then return end -- interrupted or already finished
 		local owner = self:GetOwner()
 		if not IsValid( owner ) or not owner:Alive() or owner:GetActiveWeapon() ~= self then
-			-- switched away or died mid-feed: silent full completion, no
-			-- anims on a holstered weapon (the bad-sequence family)
+			-- real-shotgun semantics: leaving mid-reload STOPS the feed
+			-- and keeps the shells already loaded; the rest of the tube
+			-- loads on the next R (or the dry-fire auto-reload). Nothing
+			-- animates a holstered weapon (the bad-sequence family).
 			self.reloading = false
-			self:FinishReload()
+			dbgPrint( "feed stopped on switch/death at clip=", self:Clip1() )
 			return
 		end
 
-		-- land ONE shell: the counter ticks as the insert anim begins,
-		-- matching the engine's FillClip-before-anim order
+		-- land ONE shell: the counter ticks as the shell feeds, matching
+		-- the engine's FillClip-before-anim order
 		if self:Clip1() < self.Primary.ClipSize and owner:GetAmmoCount( self.Primary.Ammo ) > 0 then
 			owner:RemoveAmmo( 1, self.Primary.Ammo )
 			self:SetClip1( self:Clip1() + 1 )
 			dbgPrint( "shell land=", self:Clip1(), "/", self.Primary.ClipSize )
-			if shellToken then
-				SendStage( self, ply, shellToken )
+			if shared then
+				-- long full-reload sequences run themselves; re-sending
+				-- would restart the motion mid-flight
+				if not shellSent then
+					shellSent = true
+					if shellToken then
+						SendStage( self, ply, shellToken )
+					end
+				end
+			else
+				if shellToken then
+					SendStage( self, ply, shellToken )
+				end
 			end
 			self:EmitSound( self.Primary.ReloadSound or self.Primary.Sound, 68 )
-			timer.Simple( shellDur, feedShell )
+			timer.Simple( step, feedShell )
 			return
 		end
 
@@ -258,6 +302,7 @@ function SWEP:Reload()
 		if finishToken then
 			SendStage( self, ply, finishToken )
 		end
+		dbgPrint( "feed done at clip=", self:Clip1() )
 		timer.Simple( finishDur + 0.05, function()
 			if not IsValid( self ) or not IsValid( self:GetOwner() ) or self:GetOwner():GetActiveWeapon() ~= self then return end
 			if self.reloading then return end
