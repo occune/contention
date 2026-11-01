@@ -41,7 +41,18 @@ end
 
 function SWEP:Deploy()
 	self:SetHoldType( self.HoldType )
-	self:SendWeaponAnim( ACT_VM_DRAW )
+	-- One-frame deferral: at deploy time the shared player viewmodel can
+	-- still carry the PREVIOUS weapon's sequence. Resolving the draw against
+	-- the stale model networks an out-of-range sequence onto the fresh
+	-- model (the "Bad sequence (8 out of 6) for v_RPG" report) and the VM
+	-- stalls until the next anim. Waiting a frame resolves the draw against
+	-- the settled model and pushes a VALID sequence, clearing the stale
+	-- index state as well.
+	timer.Simple( 0, function()
+		if not IsValid( self ) or not IsValid( self:GetOwner() ) or not self:GetOwner():Alive() then return end
+		if self:GetOwner():GetActiveWeapon() ~= self then return end
+		self:SendWeaponAnim( ACT_VM_DRAW )
+	end )
 	self:SetNextPrimaryFire( CurTime() + 0.45 )
 	return true
 end
@@ -165,8 +176,14 @@ function SWEP:FinishReload()
 		self:SetClip1( self:Clip1() + take )
 	end
 	-- settle back to idle instead of replaying the whole draw animation
-	-- (ACT_VM_DRAW made the viewmodel look like it respawned every reload)
-	self:SendWeaponAnim( ACT_VM_IDLE )
+	-- (ACT_VM_DRAW made the viewmodel look like it respawned every reload);
+	-- holstered weapons must not drive anims: the expiry timer can run on
+	-- an INELIGIBLE weapon after a switch, and a sequence pushed onto it is
+	-- the same stale-model family as the bad-sequence report. The refill
+	-- still completes.
+	if ply:GetActiveWeapon() == self then
+		self:SendWeaponAnim( ACT_VM_IDLE )
+	end
 end
 
 function SWEP:OnDrop()

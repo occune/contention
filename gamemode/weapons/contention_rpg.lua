@@ -39,10 +39,11 @@ function SWEP:Initialize()
 end
 
 function SWEP:Deploy()
-	self:SetHoldType( self.HoldType )
-	self:SendWeaponAnim( ACT_VM_DRAW )
+	-- The base deploy owns the frame-deferred draw (the shared viewmodel
+	-- can still carry the previous weapon's sequence at call time); the
+	-- launcher keeps its longer ready-out.
 	self:SetNextPrimaryFire( CurTime() + 0.6 )
-	return true
+	return self.BaseClass.Deploy( self )
 end
 
 -- Dry-fire handling: auto-reload while reserve rockets remain, click
@@ -107,7 +108,11 @@ function SWEP:Reload()
 			ply:RemoveAmmo( take, self.Primary.Ammo )
 			self:SetClip1( self:Clip1() + take )
 		end
-		self:SendWeaponAnim( ACT_VM_IDLE )
+		-- never drive the anim state of a holstered weapon (stale-viewmodel
+		-- sequence family); the refill above still completes
+		if ply:GetActiveWeapon() == self then
+			self:SendWeaponAnim( ACT_VM_IDLE )
+		end
 	end )
 end
 
