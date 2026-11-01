@@ -3,6 +3,7 @@
 -- Network strings -----------------------------------------------------------
 util.AddNetworkString( "con_fx_beam" )
 util.AddNetworkString( "con_class" )        -- client -> server: choose class
+util.AddNetworkString( "con_prim" )         -- client -> server: pick the acting primary (engineer)
 util.AddNetworkString( "con_spawn_sel" )    -- client -> server: choose spawn point
 util.AddNetworkString( "con_team" )         -- client -> server: team switch
 util.AddNetworkString( "con_deploy" )       -- client -> server: spawn now
@@ -596,7 +597,7 @@ function CON.GiveLoadout( ply )
 	ply:StripAmmo()
 
 	local primary
-	for _, wepClass in ipairs( CON.GetLoadout( classId, teamId ) ) do
+	for _, wepClass in ipairs( CON.OrderLoadout( classId, teamId, ply.conPrim ) ) do
 		local wep = ply:Give( wepClass )
 		if IsValid( wep ) then
 			local reserve = wep.ContentionReserve or HL2_RESERVES[ wepClass ]
@@ -901,10 +902,29 @@ end
 net.Receive( "con_class", function( len, ply )
 	local id = net.ReadString()
 	if not CON.GetClass( id ) then return end
+	local changed = ply.conClass ~= id
 	ply.conClass = id
 	ply:SetNWString( "con_class", id )
+	-- a real class change re-folds the primary pick (it belongs to the
+	-- previous class); the DEPLOY button also re-sends the CURRENT class,
+	-- and that repeat must not wipe the pick
+	if changed then
+		ply.conPrim = nil
+		ply:SetNWString( "con_prim", "" )
+	end
 	if ply:Alive() then
 		CON.Chat( ply, "Class change applies on your next respawn." )
+	end
+end )
+
+net.Receive( "con_prim", function( len, ply )
+	local id = net.ReadString()
+	local c = CON.GetClass( ply.conClass or "assault" )
+	if not c or not c.primaries or not table.HasValue( c.primaries, id ) then return end
+	ply.conPrim = id
+	ply:SetNWString( "con_prim", id )
+	if ply:Alive() then
+		CON.Chat( ply, "Primary change applies on your next respawn." )
 	end
 end )
 

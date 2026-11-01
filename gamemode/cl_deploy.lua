@@ -47,6 +47,10 @@ function CON.Deploy.Build()
 	clsTitle:SetFont( "DermaDefaultBold" )
 	clsTitle:SizeToContents()
 
+	-- declared before clickClass references it; assigned after the class
+	-- button block (the picker row docks below those buttons)
+	local buildPrimRow
+
 	local clickClass = function( id )
 		self.selectedClass = id
 		net.Start( "con_class" )
@@ -55,6 +59,7 @@ function CON.Deploy.Build()
 		for _, b in ipairs( self.classButtons or {} ) do
 			b:SetTextColor( b.classId == id and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
 		end
+		if buildPrimRow then buildPrimRow( id ) end
 	end
 
 	self.classButtons = {}
@@ -70,6 +75,57 @@ function CON.Deploy.Build()
 		b.DoClick = function() clickClass( id ) end
 		table.insert( self.classButtons, b )
 	end
+
+	-- The engineer's double primary: BF4-style "PRIMARY" pick. The row
+	-- rebuilds on every class press and only shows for multi-primary
+	-- classes, so the other three render nothing.
+	local primTitle = left:Add( "DLabel" )
+	primTitle:Dock( TOP )
+	primTitle:DockMargin( 0, 10, 0, 0 )
+	primTitle:SetText( "PRIMARY" )
+	primTitle:SetFont( "DermaDefaultBold" )
+	primTitle:SizeToContents()
+
+	self.primButtons = {}
+	local primRow = left:Add( "DListLayout" )
+	primRow:Dock( TOP )
+
+	local function colorPrimRow()
+		local chosen = lp:GetNWString( "con_prim", "" )
+		local prims = CON.GetPrimaries( self.selectedClass or lp:GetNWString( "con_class", "assault" ) )
+		local leading = ( chosen ~= "" and chosen ) or ( prims and prims[ 1 ] )
+		for _, b in ipairs( self.primButtons or {} ) do
+			b:SetTextColor( b.primClass == leading and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+		end
+	end
+
+	buildPrimRow = function( id )
+		primRow:Clear()
+		self.primButtons = {}
+		local prims = CON.GetPrimaries( id )
+		primTitle:SetVisible( prims ~= nil and #prims > 1 )
+		if not prims or #prims < 2 then return end
+		for _, w in ipairs( prims ) do
+			local b = primRow:Add( "DButton" )
+			b:Dock( TOP )
+			b:DockMargin( 0, 2, 0, 2 )
+			b:SetTall( 26 )
+			-- BF4-style short label:Contention/weapon prefixes stripped
+			b:SetText( string.upper( string.gsub( string.gsub( w, "^contention_", "" ), "^weapon_", "" ) ) )
+			b.primClass = w
+			b.DoClick = function( pnl )
+				net.Start( "con_prim" )
+				net.WriteString( w )
+				net.SendToServer()
+				for _, ob in ipairs( self.primButtons or {} ) do
+					ob:SetTextColor( ob == pnl and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+				end
+			end
+			table.insert( self.primButtons, b )
+		end
+		colorPrimRow()
+	end
+	buildPrimRow( lp:GetNWString( "con_class", "assault" ) )
 
 	-- Team switching: server respawns the player on the chosen side
 	local otherTeam = ( lp:Team() == CON.TEAM_COMBINE ) and CON.TEAM_RESISTANCE or CON.TEAM_COMBINE

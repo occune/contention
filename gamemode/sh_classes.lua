@@ -39,6 +39,9 @@ CON.Classes = {
 		id = "engineer",
 		name = "Engineer",
 		desc = "SMG and shotgun with a welding tool to keep vehicles alive.",
+		-- combat double primary (row 1): the F4 deploy menu opens a
+		-- "PRIMARY" pick for which gun leads the spawn, BF4-style
+		primaries = { "contention_smg", "contention_shotgun" },
 		speeds = { walk = 165, run = 300 },
 		health = 100,
 		armor = 25,
@@ -84,6 +87,32 @@ function CON.GetLoadout( id, teamId )
 	local c = CON.Classes[ id ]
 	if not c then return {} end
 	return c.loadout[ teamId ] or c.loadout[ CON.TEAM_COMBINE ] or {}
+end
+
+function CON.GetPrimaries( id )
+	local c = CON.GetClassOrDefault( id )
+	return c.primaries
+end
+
+-- Spawn-order copy: a player's F4 "PRIMARY" pick that is one of the class
+-- primaries swaps into slot 1 (loadout[1] is what SelectWeapon opens);
+-- any other pick keeps the array as authored.
+function CON.OrderLoadout( id, teamId, chosen )
+	local list = {}
+	for _, w in ipairs( CON.GetLoadout( id, teamId ) ) do
+		table.insert( list, w )
+	end
+	local c = CON.GetClassOrDefault( id )
+	if c.primaries and table.HasValue( c.primaries, chosen ) and list[ 1 ] ~= chosen then
+		for i, w in ipairs( list ) do
+			if w == chosen then
+				list[ i ] = list[ 1 ]
+				list[ 1 ] = w
+				break
+			end
+		end
+	end
+	return list
 end
 
 function CON.GetClassModel( id, teamId )
