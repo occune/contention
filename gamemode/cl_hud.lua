@@ -425,6 +425,50 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	end
 end )
 
+-- Weld tool HUD: while the engineer welds (or waits out a cooled hull)
+-- the repair bar takes the vehicle-status slot - same geometry as the
+-- in-vehicle bar, filled in the TARGET's viewer-relative ownership color.
+hook.Add( "HUDPaint", "contention_welder_hud", function()
+	local lp = LocalPlayer()
+	if not IsValid( lp ) or lp:InVehicle() then return end
+	local wep = lp:GetActiveWeapon()
+	if not IsValid( wep ) or wep:GetClass() ~= "contention_welder" then return end
+	local welding = lp:GetNWBool( "con_welding", false )
+	local cooling = lp:GetNWBool( "con_weldcool", false )
+	if not welding and not cooling then return end
+	local target = lp:GetNWEntity( "con_weldtarget" )
+	if not IsValid( target ) then return end
+
+	local w, h = ScrW(), ScrH()
+	local hp, max, label, owner
+	if target:GetClass() == "npc_turret_floor" then
+		hp = target:Health() or 0
+		max = math.max( target:GetMaxHealth(), 1 )
+		label = "REPAIR TURRET "
+		owner = target:GetNWInt( "con_owner", 0 )
+	else
+		hp = target:GetNWFloat( "con_vhp", 0 )
+		max = math.max( target:GetNWFloat( "con_vhpmax", 1 ), 1 )
+		label = "REPAIR "
+		owner = target:GetNWInt( "con_owner", 0 )
+	end
+
+	surface.SetDrawColor( 20, 20, 20, 180 )
+	surface.DrawRect( w / 2 - 140, h - 108, 280, 20 )
+
+	if cooling then
+		draw.SimpleText( "TARGET IN COMBAT - repair cooling", "DermaDefault", w / 2, h - 98,
+			Color( 255, 170, 90 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+	else
+		local frac = math.Clamp( hp / max, 0, 1 )
+		local col = relColor( owner, lp:Team(), 230 )
+		surface.SetDrawColor( col.r, col.g, col.b, 230 )
+		surface.DrawRect( w / 2 - 138, h - 106, 276 * frac, 16 )
+		draw.SimpleText( label .. tostring( math.ceil( hp ) ) .. " / " .. tostring( math.ceil( max ) ),
+			"DermaDefault", w / 2, h - 98, Color( 255, 255, 255 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+	end
+end )
+
 -- ready banner when HUD finishes loading
 hook.Add( "InitPostEntity", "contention_hud_ready", function()
 	print( "[Contention] HUD online." )

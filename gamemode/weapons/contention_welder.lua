@@ -1,6 +1,8 @@
 AddCSLuaFile()
 
--- Engineer welding tool: hold LMB on a friendly vehicle or turret to repair.
+-- Engineer welding tool: HOLD LMB onto a friendly vehicle or turret for a
+-- continuous repair stream. A hull that was just damaged carries a short
+-- repair cooldown, so active combat fire cannot be out-healed.
 
 SWEP.PrintName = "Welding Tool"
 SWEP.Author = "contention"
@@ -60,7 +62,11 @@ end
 if SERVER then
 
 local REACH = 200
-local REPAIR_RATE = 55 -- per second
+local REPAIR_RATE = 55 -- hp per second while held
+local WELD_TICK = 0.25 -- seconds between spark puffs while welding
+local WELD_HUM = 0.5
+local WELD_ZAP = 0.55 -- toolgun zap anim cadence
+local WELD_DAMAGE_GRACE = 4 -- seconds a hull stays unweldable after its last hit
 
 -- Hull trace, not the old FindInCone: that call passed 25 as its fourth
 -- argument, which is a DOT-PRODUCT threshold (cosine, 0..1), so no entity
@@ -121,50 +127,149 @@ local function findRepairTarget( ply )
 	return nil, nil
 end
 
-function SWEP:PrimaryAttack()
-	local ply = self:GetOwner()
-	if not IsValid( ply ) or not ply:Alive() then return end
-	self:SetNextPrimaryFire( CurTime() + self.Primary.Delay )
+-- Weld cooldown stamps: a hit now defines the start of a hull's combat
+-- cooldown - it stays unweldable until its damage has been quiet for
+-- WELD_DAMAGE_GRACE seconds, so repairs cannot sustain a machine through
+-- active fire. Stamps mirror the vehicle system's channeling: damage on
+-- an APC's visible body stamps the registry stub it links back to.
+local lastDamage = {}
 
-	local kind, ent = findRepairTarget( ply )
-	if not ent then
-		dbg( "no repair target" )
+hook.Add( "EntityTakeDamage", "contention_welder_stamp", function( target )
+	if not IsValid( target ) then return end
+	local ent = target
+	if not CON.Vehicles.IsLive( ent ) then
+		local stub = ent:GetNWEntity( "con_vehicle" )
+		if IsValid( stub ) and CON.Vehicles.IsLive( stub ) then
+			ent = stub
+		end
+	end
+	if CON.Vehicles.IsLive( ent ) or ent:GetClass() == "npc_turret_floor" then
+		lastDamage[ ent ] = CurTime()
+	end
+end )
+
+function SWEP:PrimaryAttack()
+	-- Welding is a continuous LMB HOLD driven by Think (below). The click
+	-- hook remains only to swallow the input so the inherited weapon_base
+	-- attack can never fire anything.
+	self:SetNextPrimaryFire( CurTime() + self.Primary.Delay )
+end
+
+-- HUD state transitions: con_weldtarget / con_welding / con_weldcool on
+-- the engineer tell the client bar what to draw. NW vars only network on
+-- change, but the writes are still keyed on transitions so the debug log
+-- reads as state flow, not per-tick noise.
+function SWEP:SetWeldState( ply, state, ent, kind )
+	local key = state .. ":" .. tostring( ent )
+	if self.weldKey == key then return end
+	self.weldKey = key
+	self.sparksAcc = 0
+	self.humAcc = 0
+	self.zapAcc = 0
+	ply:SetNWEntity( "con_weldtarget", ent or NULL )
+	ply:SetNWBool( "con_welding", state == "weld" )
+	ply:SetNWBool( "con_weldcool", state == "cool" )
+	if state == "weld" then
+		dbg( "weld started on ", kind or "?", " (", IsValid( ent ) and ent:GetClass() or "?", ")" )
+	elseif state == "cool" then
+		dbg( "weld cooling: hull damaged recently" )
+	else
+		dbg( "weld stopped" )
+	end
+end
+
+-- Continuous weld driver (SERVER): while LMB is held the beam target is
+-- re-resolved every tick - walking out of range or onto another hull
+-- moves the stream with you. HP climbs at REPAIR_RATE per second until
+-- the hull is full or the target enters its combat cooldown and locks
+-- the stream.
+function SWEP:Think()
+	if not SERVER then return end
+	local ply = self:GetOwner()
+
+	if not ( IsValid( ply ) and ply:Alive() and ply:GetActiveWeapon() == self ) then
+		if IsValid( ply ) then
+			self:SetWeldState( ply, "idle" )
+		end
 		return
 	end
 
-	local amount = REPAIR_RATE * self.Primary.Delay
+	if not ply:KeyDown( IN_ATTACK ) then
+		self:SetWeldState( ply, "idle" )
+		return
+	end
+
+	local kind, ent = findRepairTarget( ply )
+	if not ent then
+		self:SetWeldState( ply, "idle" )
+		return
+	end
+
+	-- anti-abuse gate: a hull hit recently waits out its cooldown
+	local stamp = lastDamage[ ent ] or 0
+	if stamp > 0 and ( CurTime() - stamp ) < WELD_DAMAGE_GRACE then
+		self:SetWeldState( ply, "cool", ent )
+		return
+	end
+	self:SetWeldState( ply, "weld", ent, kind )
+
+	local dt = math.max( FrameTime(), 0.001 )
+	local share = REPAIR_RATE * dt
+	-- the same cached per-tick beam findRepairTarget used: sparks land
+	-- where the beam actually hits the hull
+	local origin = ply:GetEyeTrace().HitPos
 
 	if kind == "vehicle" then
 		local hp = ent:GetNWFloat( "con_vhp", 0 )
 		local max = ent:GetNWFloat( "con_vhpmax", 1 )
 		if hp >= max then
-			dbg( "vehicle already at full hp" )
+			self:SetWeldState( ply, "idle" )
 			return
 		end
-		CON.Vehicles.Repair( ent, amount )
-		dbg( "repair +", string.format( "%.1f", amount ), " -> hp=", math.Round( ent:GetNWFloat( "con_vhp", 0 ) ) )
-		local fx = EffectData()
-		fx:SetOrigin( ent:WorldSpaceCenter() )
-		fx:SetScale( 0.7 )
-		util.Effect( "Sparks", fx )
-		if not self.nextWeldSound or CurTime() >= self.nextWeldSound then
-			self.nextWeldSound = CurTime() + 0.5
-			ent:EmitSound( "Weapon_PhysCannon.Charge", 70 )
-		end
-		if ent:GetNWFloat( "con_vhp", 0 ) >= max then
+		CON.Vehicles.Repair( ent, share )
+		local now = ent:GetNWFloat( "con_vhp", 0 )
+		if now >= max then
 			CON.Chat( ply, "Vehicle fully repaired!" )
+			dbg( "hull restored to ", math.Round( now ) )
+			self:SetWeldState( ply, "idle" )
+			return
 		end
 	else
 		local hp = ent:Health() or 0
-		local newhp = math.min( ent:GetMaxHealth(), hp + amount )
-		if newhp > hp then
-			ent:SetHealth( newhp )
-			dbg( "repair +", string.format( "%.1f", amount ), " -> turret hp=", math.Round( newhp ) )
-			local fx = EffectData()
-			fx:SetOrigin( ent:GetPos() + Vector( 0, 0, 18 ) )
-			fx:SetScale( 0.5 )
-			util.Effect( "Sparks", fx )
+		local max = ent:GetMaxHealth()
+		if hp >= max then
+			self:SetWeldState( ply, "idle" )
+			return
 		end
+		ent:SetHealth( math.min( max, hp + share ) )
+		if ( ent:Health() or 0 ) >= max then
+			dbg( "turret restored to full" )
+			self:SetWeldState( ply, "idle" )
+			return
+		end
+	end
+
+	self.sparksAcc = ( self.sparksAcc or 0 ) + dt
+	if self.sparksAcc >= WELD_TICK then
+		self.sparksAcc = 0
+		local fx = EffectData()
+		fx:SetOrigin( origin )
+		fx:SetScale( kind == "vehicle" and 0.7 or 0.5 )
+		util.Effect( "Sparks", fx )
+		local current = kind == "vehicle" and ent:GetNWFloat( "con_vhp", 0 ) or ( ent:Health() or 0 )
+		dbg( "repair -> hp=", math.Round( current ) )
+	end
+
+	self.humAcc = ( self.humAcc or 0 ) + dt
+	if self.humAcc >= WELD_HUM then
+		self.humAcc = 0
+		ent:EmitSound( "Weapon_PhysCannon.Charge", 70 )
+	end
+
+	self.zapAcc = ( self.zapAcc or 0 ) + dt
+	if self.zapAcc >= WELD_ZAP then
+		self.zapAcc = 0
+		self:SendWeaponAnim( ACT_VM_SECONDARYATTACK )
 	end
 end
 
