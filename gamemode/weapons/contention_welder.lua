@@ -15,14 +15,33 @@ SWEP.HoldType = "physgun"
 SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
-SWEP.Primary = { Delay = 0.1 }
+-- The hammer: weapon_base underneath is a FUNCTIONING weapon - any stray
+-- inherited fire path (or a stale SWEP definition) has to be structurally
+-- unable to shoot bullets out of a repair tool. Ammo "none", empty clip
+-- and zero damage make even a full inherited ShootBullets path a no-op.
+SWEP.Primary = {
+	Delay = 0.1,
+	Ammo = "none",
+	ClipSize = -1,
+	DefaultClip = -1,
+	Automatic = false,
+	Damage = 0,
+	NumShots = 1,
+	Cone = 0.02,
+}
 
--- weapon_base underneath this SWEP is a FUNCTIONING weapon: both of its
--- attacks shoot through inherited Primary/Secondary bullet tables and R
--- does a clip refill. Shipping no overrides armed the tool's RMB - and
--- the vehicle damage hook channels ANY body damage into con_vhp, so the
--- welder could shoot the very machine it exists to repair into pieces
--- ("RMB destroyed it"). Neither input has a function on a repair tool.
+SWEP.Secondary = {
+	Damage = 0,
+	NumShots = 1,
+	Cone = 0.02,
+	Ammo = "none",
+	ClipSize = -1,
+	DefaultClip = -1,
+	Automatic = false,
+}
+
+-- Neither input has a function on a repair tool (the dead RMB, and the
+-- channel-everything vehicle damage hook, is the "RMB destroyed it" story).
 function SWEP:SecondaryAttack()
 	self:SetNextSecondaryFire( CurTime() + 0.5 )
 end
@@ -67,6 +86,7 @@ local WELD_TICK = 0.25 -- seconds between spark puffs while welding
 local WELD_HUM = 0.5
 local WELD_LATCH = 0.25 -- lost-beam / input-edge window a held weld rides out
 local WELD_DAMAGE_GRACE = 4 -- seconds a hull stays unweldable after its last hit
+local WELD_REPAIR_COOLDOWN = 6 -- seconds after the last repair before it welds again
 -- the weld arc color (seen by everyone nearby)
 local WELD_ARC_COLOR = Color( 240, 225, 170 )
 
@@ -143,25 +163,36 @@ end
 -- active fire. Stamps mirror the vehicle system's channeling: damage on
 -- an APC's visible body stamps the registry stub it links back to.
 local lastDamage = {}
+-- rolling post-repair rest: a welded vehicle cannot be re-welded until
+-- WELD_REPAIR_COOLDOWN after the LAST repair it took, so a chain
+-- abuser can't walk straight back into another weld session
+local repairUntil = {}
 
 hook.Add( "EntityTakeDamage", "contention_welder_stamp", function( target )
 	if not IsValid( target ) then return end
 	local ent = target
+	local source = "direct"
 	if not CON.Vehicles.IsLive( ent ) then
 		local stub = ent:GetNWEntity( "con_vehicle" )
 		if IsValid( stub ) and CON.Vehicles.IsLive( stub ) then
 			ent = stub
+			source = "via con_vehicle"
 		end
 	end
 	if CON.Vehicles.IsLive( ent ) or ent:GetClass() == "npc_turret_floor" then
 		lastDamage[ ent ] = CurTime()
+		dbg( "damage stamped on ", ent:GetClass(), " (", source, ")" )
 	end
 end )
 
 function SWEP:PrimaryAttack()
-	-- Welding is a continuous LMB HOLD driven by Think (below). The click
-	-- hook remains only to swallow the input so the inherited weapon_base
-	-- attack can never fire anything.
+	-- Welding is a continuous LMB HOLD driven by Think (below). This hook
+	-- remains only to swallow the input so the inherited weapon_base
+	-- attack can never fire anything. The print is the stale-build
+	-- separator: "still shoots bullets" WITH this line appearing per
+	-- click means the bullets are a visual reading of the FX; WITHOUT
+	-- the line, the running SWEP is not this file at all - restart.
+	dbg( "primary click - no fire path" )
 	self:SetNextPrimaryFire( CurTime() + self.Primary.Delay )
 end
 
@@ -169,20 +200,22 @@ end
 -- the engineer tell the client bar what to draw. NW vars only network on
 -- change, but the writes are still keyed on transitions so the debug log
 -- reads as state flow, not per-tick noise.
-function SWEP:SetWeldState( ply, state, ent, kind )
+function SWEP:SetWeldState( ply, state, ent, kind, reason )
 	local key = state .. ":" .. tostring( ent )
 	if self.weldKey == key then return end
 	self.weldKey = key
 	self.sparksAcc = 0
 	self.humAcc = 0
-	self.zapAcc = 0
+	self.lostSince = nil
 	ply:SetNWEntity( "con_weldtarget", ent or NULL )
 	ply:SetNWBool( "con_welding", state == "weld" )
 	ply:SetNWBool( "con_weldcool", state == "cool" )
 	if state == "weld" then
-		dbg( "weld started on ", kind or "?", " (", IsValid( ent ) and ent:GetClass() or "?", ")" )
+		local hit = lastDamage[ ent ] or 0
+		dbg( "weld started on ", kind or "?", " (", IsValid( ent ) and ent:GetClass() or "?", ")",
+			" - last damage ", hit > 0 and string.format( "%.1fs ago", CurTime() - hit ) or "never" )
 	elseif state == "cool" then
-		dbg( "weld cooling: hull damaged recently" )
+		dbg( "weld cooling: ", reason or "?" )
 	else
 		dbg( "weld stopped" )
 	end
@@ -222,10 +255,18 @@ function SWEP:Think()
 	end
 	self.lostSince = nil
 
-	-- anti-abuse gate: a hull hit recently waits out its cooldown
+	-- Anti-abuse gates, two cooldowns: a hull hit recently waits out its
+	-- damage grace (no welding through active fire); a vehicle welded
+	-- recently cools down before the next weld session (no chain-healing
+	-- loops). The HUD "cool" state carries whichever reason applies.
 	local stamp = lastDamage[ ent ] or 0
 	if stamp > 0 and ( CurTime() - stamp ) < WELD_DAMAGE_GRACE then
-		self:SetWeldState( ply, "cool", ent )
+		self:SetWeldState( ply, "cool", ent, "hull damaged " .. string.format( "%.1fs ago", CurTime() - stamp ) )
+		return
+	end
+	local cooled = repairUntil[ ent ] or 0
+	if cooled > CurTime() then
+		self:SetWeldState( ply, "cool", ent, "repair cooldown " .. string.format( "%.1fs left", cooled - CurTime() ) )
 		return
 	end
 	self:SetWeldState( ply, "weld", ent, kind )
@@ -244,6 +285,7 @@ function SWEP:Think()
 			return
 		end
 		CON.Vehicles.Repair( ent, share )
+		repairUntil[ ent ] = CurTime() + WELD_REPAIR_COOLDOWN
 		local now = ent:GetNWFloat( "con_vhp", 0 )
 		if now >= max then
 			CON.Chat( ply, "Vehicle fully repaired!" )
