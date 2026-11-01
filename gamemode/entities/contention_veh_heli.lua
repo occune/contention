@@ -106,10 +106,10 @@ local FLIGHT = {
 	reverse = 330,		-- u/s backward
 	strafe = 340,		-- u/s sideways (IN_MOVELEFT/MOVERIGHT strafe)
 	climb = 330,		-- u/s vertical (IN_JUMP / IN_DUCK)
-	descendCap = -80,	-- unmanned descent cap (u/s): the ONLY way it loses height
-	glideDrag = 0.55,	-- 1/s: unmanned air-drag on horizontal glide momentum
-	crashSpeed = 240,	-- u/s: impact speed over which an unmanned arrival is a crash, not a landing
-	crashDmgPerU = 12,	-- hp per u/s beyond crashSpeed (640 cruise -> ~4800 > full 1500 hp = destroyed)
+	descendCap = -80,	-- unmanned descent cap (u/s); pitch feeds it extra (dive)
+	glideDrag = 0.12,	-- 1/s: unmanned air-drag on glide momentum (was 0.55 - the glide bled out BEFORE the band arrived, so even cruise bails arrived ~120 u/s and could never crash; 0.12 = ~8s e-fold)
+	crashSpeed = 140,	-- u/s: impact speed over which an unmanned arrival is a crash, not a landing (soft descents run ~80; our own blast impulses cap ~150, so 240 was unreachable)
+	crashDmgPerU = 12,	-- hp per u/s beyond crashSpeed (640 cruise -> ~6000 > full 1500 hp = destroyed)
 	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
 	pitchRate = 110,	-- deg/s max rate the pitch follows the pilot's look deltas
 	pitchMax = 55,		-- deg hull pitch clamp (a hover aircraft, not a looping plane)
@@ -527,9 +527,21 @@ function ENT:Think()
 				-- decays on the gentle air-drag rate, the vertical sinks
 				-- at the same gentle descent cap (fresh Vector: never
 				-- write components onto the shared vector_origin global)
-				targetVel = Vector( vel.x, vel.y, 0 ) * math.max( 0, 1 - dt * FLIGHT.glideDrag )
+				local glide = math.max( 0, 1 - dt * FLIGHT.glideDrag )
+				targetVel = Vector( vel.x * glide, vel.y * glide, 0 )
 				if not nearFloor then
 					targetVel.z = FLIGHT.descendCap
+					-- a dead hull dives WITH its nose: positive pitch feeds
+					-- descent in proportion (build 87, live "nose-dive bails
+					-- do nothing"). The fall previously never married the
+					-- attitude it kept - a 55-degree nose-down hull still
+					-- sank at the gentle -80 while LOOKING like a plow. A
+					-- diving wreck now plummets and arrives still fast
+					if self.aimPitch > 2 then
+						local diveRate = math.sqrt( vel.x * vel.x + vel.y * vel.y )
+							* math.sin( math.rad( math.min( self.aimPitch, FLIGHT.pitchMax ) ) )
+						targetVel.z = targetVel.z - diveRate
+					end
 				end
 
 				-- arrival - two fates at the gear plane. GENTLE (at or
@@ -546,10 +558,12 @@ function ENT:Think()
 				-- on the grounding transition
 				if nearFloor then
 					local speed = vel:Length()
+					local crashed = false
 					if speed > FLIGHT.crashSpeed then
 						local dmg = ( speed - FLIGHT.crashSpeed ) * FLIGHT.crashDmgPerU
 						print( string.format( "[Contention] Heli crash-landing: impact %.0f u/s, %.0f crash damage.",
 							speed, dmg ) )
+						crashed = true
 						self:TakeDamage( dmg, self, self )
 						-- the funnel may have Exploded + removed the hull
 						-- on the spot (crash damage reached zero hp):
@@ -557,6 +571,17 @@ function ENT:Think()
 						if not IsValid( self ) then return end
 					end
 					self:SetGrounded( true )
+					-- a crash does not stop INSTANTLY: the impact hands a
+					-- third of the arrival momentum to the engine so the
+					-- wreck skids out under real contact friction - a crash
+					-- that snaps straight to a zero-velocity rest read
+					-- like a freeze
+					if crashed then
+						local slide = self:GetPhysicsObject()
+						if IsValid( slide ) then
+							slide:SetVelocity( Vector( vel.x, vel.y, 0 ) * 0.3 )
+						end
+					end
 				end
 			end
 
@@ -751,6 +776,19 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 	timer.Simple( 0, function()
 		if not IsValid( ply ) or ply:InVehicle() then return end
 		ply:SetPos( pos )
+		-- bailout inheritance (live build 86 report "cruise bail low just
+		-- kills the pilot - the heli hits them"): a hull still MOVING at
+		-- bail-time does not wait for its rider - the ejector inherits
+		-- most of the airspeed plus a small up-kick, so the gliding hull
+		-- no longer plows them down at the exit spot. Calm hulls leave
+		-- the exit as-is
+		if IsValid( body ) then
+			local vphys = body:GetPhysicsObject()
+			local hullVel = IsValid( vphys ) and vphys:GetVelocity() or vector_origin
+			if hullVel:Length() > 100 then
+				ply:SetVelocity( hullVel * 0.7 + Vector( 0, 0, 120 ) )
+			end
+		end
 	end )
 end )
 
