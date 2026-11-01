@@ -208,6 +208,13 @@ function SWEP:Reload()
 	if self:Clip1() >= self.Primary.ClipSize then return end
 	if ply:GetAmmoCount( self.Primary.Ammo ) <= 0 then return end
 
+	-- The feed machine runs SERVER-only: shared execution double-drives it
+	-- in the client's prediction copy (build 67's debug log landed every
+	-- "shell land" twice - once per realm - and reset the insert anim from
+	-- both). Clients receive the reload through the broadcast anims and
+	-- sounds; machinery below is server truth.
+	if not SERVER then return end
+
 	self.reloading = true
 	local stim = ply:GetNWBool( "con_stim", false ) and 0.68 or 1
 
@@ -236,9 +243,16 @@ function SWEP:Reload()
 	-- shell, while a LONG resolved sequence (>1.3s - impossible for one
 	-- shell) is a full reload animation: play it ONCE with the counter
 	-- ticks spaced across its whole length, no repeated sends.
+	-- Build 67's log pinned the remaining race: a step equal to the cycle
+	-- length (0.40s vs 0.40s) makes the next send land EXACTLY at the
+	-- boundary, and SendWeaponAnim on a still-running sequence is skipped
+	-- - after shell one, every same-sequence restart lost the race. The
+	-- 0.06 margin puts each next send safely AFTER the previous cycle
+	-- truly ended (same headstart the working pump runs on: its sends
+	-- arrive 1.2s+ after its 0.7s cycle).
 	local missing = self.Primary.ClipSize - self:Clip1()
 	local shared = shellDur > 1.3
-	local step = shared and ( shellDur / missing ) or shellDur
+	local step = shared and ( shellDur / missing ) or ( shellDur + 0.06 )
 	dbgPrint( "reload start=", string.format( "%.2f", startDur ),
 		"step=", string.format( "%.2f", step ),
 		"finish=", string.format( "%.2f", finishDur ),
