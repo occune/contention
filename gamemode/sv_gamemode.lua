@@ -602,7 +602,15 @@ function CON.GiveLoadout( ply )
 			local reserve = wep.ContentionReserve or HL2_RESERVES[ wepClass ]
 			local at = wep:GetPrimaryAmmoType()
 			if reserve and at and at >= 0 then
-				ply:GiveAmmo( reserve, at, true )
+				if HL2_RESERVES[ wepClass ] then
+					-- SET, not top: the engine's own give ALSO applies its
+					-- default-ammo grant on top of ours (build-56 diag: the
+					-- pistol landed 72 + 160 of engine default, the frag
+					-- landed 3 + 1), so adding would double-count
+					ply:SetAmmo( reserve, at )
+				else
+					ply:GiveAmmo( reserve, at, true )
+				end
 			end
 			-- deterministic first mag for the engine sidearms: fill to clip
 			-- size right away (frags carry no clip and skip this)
