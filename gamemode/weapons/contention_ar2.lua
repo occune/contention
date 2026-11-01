@@ -4,7 +4,8 @@ AddCSLuaFile()
 
 SWEP.Base = "contention_base"
 SWEP.PrintName = "Contention AR2"
-SWEP.Slot = 2
+SWEP.Slot = 1
+SWEP.SlotPos = 1
 SWEP.HoldType = "ar2"
 -- Model note: the AR2 family does NOT exist as v_ar2/w_ar2 in the mounted
 -- content (verified against the install's VPKs - that path renders error.mdl,

@@ -13,8 +13,8 @@ CON.Classes = {
 			[CON.TEAM_RESISTANCE] = "models/player/group01/male_07.mdl",
 		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_smg", "contention_stim", "weapon_medkit", "weapon_pistol", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_stim", "weapon_medkit", "weapon_pistol", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_smg", "weapon_pistol", "weapon_medkit", "contention_stim", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_smg", "weapon_pistol", "weapon_medkit", "contention_stim", "weapon_frag" },
 		},
 	},
 
@@ -30,8 +30,8 @@ CON.Classes = {
 			[CON.TEAM_RESISTANCE] = "models/player/group01/male_02.mdl",
 		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_ar2", "contention_turret_kit", "contention_gunship_smoke", "weapon_pistol", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_ar2", "contention_turret_kit", "contention_ammo_kit", "contention_rpg", "weapon_pistol", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_gunship_smoke", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_ammo_kit", "contention_rpg", "weapon_frag" },
 		},
 	},
 
@@ -47,8 +47,8 @@ CON.Classes = {
 			[CON.TEAM_RESISTANCE] = "models/player/group01/male_03.mdl",
 		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_smg", "contention_shotgun", "contention_welder", "weapon_pistol", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_shotgun", "contention_welder", "weapon_pistol", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_welder", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_welder", "weapon_frag" },
 		},
 	},
 
@@ -64,8 +64,8 @@ CON.Classes = {
 			[CON.TEAM_RESISTANCE] = "models/player/group01/male_06.mdl",
 		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_sniper", "contention_beacon_kit", "weapon_pistol", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_sniper", "contention_beacon_kit", "weapon_pistol", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_sniper", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_sniper", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
 		},
 	},
 }

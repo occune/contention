@@ -126,6 +126,16 @@ local groups = {
 	},
 }
 
+-- The vanilla sandbox medkit ships in a slot of its own (5), but every
+-- gadget the loadouts hand out lives in Gadget row 3 (BF4 layout), so
+-- realign it. Vanilla weapon scripts register before any gamemode code,
+-- so the stored table exists by the time this runs.
+local vanillaMedkit = weapons.GetStored( "weapon_medkit" )
+if vanillaMedkit then
+	vanillaMedkit.Slot = 3
+	vanillaMedkit.SlotPos = 1
+end
+
 local classesRegistered = false
 
 function CON.RegisterClasses()

@@ -4,7 +4,8 @@ AddCSLuaFile()
 
 SWEP.Base = "contention_base"
 SWEP.PrintName = "Contention Sniper"
-SWEP.Slot = 2
+SWEP.Slot = 1
+SWEP.SlotPos = 1
 SWEP.HoldType = "ar2"
 SWEP.ViewModel = "models/weapons/v_357.mdl"
 SWEP.WorldModel = "models/weapons/w_357.mdl"
