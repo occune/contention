@@ -39,12 +39,33 @@ SWEP.ContentionReserve = 48
 -- exists in game_sounds_weapons).
 SWEP.PumpDelay = 0.45
 
+-- Weapon durations are read from the viewmodel at runtime (Entity:
+-- SequenceDuration); this only backs the read when it fails (0.7 ~= the
+-- HL2 pump cycle the engine uses when it cannot measure).
+SWEP.PumpHoldFallback = 0.7
+
+local function VMSeqDuration( ply, act, fallback )
+	local vm = IsValid( ply ) and ply:GetViewModel() or nil
+	if IsValid( vm ) then
+		local seq = vm:SelectWeightedSequence( act )
+		if seq and seq >= 0 then
+			local dur = vm:SequenceDuration( seq )
+			if dur and dur > 0 then return dur end
+		end
+	end
+	return fallback
+end
+
 function SWEP:PrimaryAttack()
 	local before = self:Clip1()
 	self.BaseClass.PrimaryAttack( self )
 	-- the base also auto-reloads on a dry click; only a ROUND actually
 	-- spent out of the tube earns a pump
 	if before - self:Clip1() <= 0 then return end
+	-- fire gate must cover the pump: the old flat Delay let the next shot
+	-- land mid-pump and cut the animation ("shoot before the pump ends")
+	local pumpHold = VMSeqDuration( self:GetOwner(), ACT_SHOTGUN_PUMP, self.PumpHoldFallback )
+	self:SetNextPrimaryFire( math.max( self:GetNextPrimaryFire(), CurTime() + self.PumpDelay + pumpHold + 0.05 ) )
 	timer.Simple( self.PumpDelay, function()
 		if not IsValid( self ) or not IsValid( self:GetOwner() ) or not self:GetOwner():Alive() then return end
 		if self:GetOwner():GetActiveWeapon() ~= self then return end
@@ -80,12 +101,19 @@ function SWEP:Reload()
 	self:SetNextPrimaryFire( CurTime() + total )
 	self:EmitSound( self.Primary.ReloadSound or self.Primary.Sound, 75 )
 
+	-- Stage timing measured from the model itself (the hardcoded windows
+	-- cut the mix: the animated portion read shorter than the reload).
 	-- START dips the barrel while the shell door is open, FINISH raises it
-	-- back to ready; the single-phase fill completes at the FINISH boundary.
-	-- A switch away mid-reload still refills silently (never animates a
-	-- holstered weapon - the bad-sequence family).
+	-- at the timer's end, idle settles after the raise; the single-phase
+	-- fill completes at the FINISH boundary. A switch away mid-reload
+	-- still refills silently (never animates a holstered weapon - the
+	-- bad-sequence family).
 	self:SendWeaponAnim( ACT_SHOTGUN_RELOAD_START )
-	timer.Simple( math.max( 0.1, total - 0.6 ), function()
+	local startDur = VMSeqDuration( ply, ACT_SHOTGUN_RELOAD_START, 1.0 )
+	local finishDur = VMSeqDuration( ply, ACT_SHOTGUN_RELOAD_FINISH, 0.6 )
+	local finishAt = math.max( startDur + 0.1, total - finishDur )
+
+	local function raiseShotgun()
 		if not IsValid( self ) or not IsValid( self:GetOwner() ) or not self:GetOwner():Alive() then
 			return
 		end
@@ -93,10 +121,12 @@ function SWEP:Reload()
 		self:FinishReload()
 		if self:GetOwner():GetActiveWeapon() ~= self then return end
 		self:SendWeaponAnim( ACT_SHOTGUN_RELOAD_FINISH )
-		timer.Simple( 0.65, function()
+		timer.Simple( finishDur + 0.05, function()
 			if not IsValid( self ) or not IsValid( self:GetOwner() ) or self:GetOwner():GetActiveWeapon() ~= self then return end
 			if self.reloading then return end
 			self:SendWeaponAnim( ACT_VM_IDLE )
 		end )
-	end )
+	end
+
+	timer.Simple( finishAt, raiseShotgun )
 end
