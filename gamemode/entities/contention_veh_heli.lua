@@ -118,6 +118,7 @@ local FLIGHT = {
 	spoolUp = 1.2,		-- s: climb throttle ramp on re-boarding
 	tipRate = 6,		-- deg/s: unmanned slow-fall nose-over (pendulum effect)
 	tipCap = 25,		-- deg: where the nose-over parks
+	tipFall = 140,		-- u/s of actual sink before the pendulum engages
 	passiveSpeed = 110,	-- u/s: ABOVE this an unmanned hull is a REAL rigidbody
 	impactSpeed = 120,	-- u/s: NORMAL impact speed under which contacts are free
 	impactSkidMult = 1,	-- x: gear-first impact (hull up vs world up > 0.7)
@@ -526,9 +527,19 @@ function ENT:Think()
 		if not self.conFloorBand then
 			local gearDepth = math.max( -self:OBBMins().z, 1 )
 			self.conGearDepth = gearDepth
-			self.conFloorBand = gearDepth + 4
+			-- ground-band semantics CHANGED (build 90, live "nose keeps
+			-- touching the ground and bumping, never lands"): the band is
+			-- no longer "origin height above the deck" (that number is
+			-- calibrated for a LEVEL hull and any tilt blew straight past
+			-- it - a 25-degree nose-down hull touches the deck ~50u above
+			-- the level rest plane, grounded one tick and ungrounded the
+			-- next, bumping forever). It is now a tiny DECK-GAP
+			-- tolerance against the hull's actual lowest world point, so
+			-- nearFloor stays true at ANY attitude once the hull really
+			-- contacts its ground
+			self.conFloorBand = 8
 			self.conProbeDepth = gearDepth + 120
-			print( string.format( "[Contention] Heli landing calibration: gear depth %.0f, ground band %.0f, probe %.0f.",
+			print( string.format( "[Contention] Heli landing calibration: gear depth %.0f, deck-gap band %.0f, probe %.0f.",
 				gearDepth, self.conFloorBand, self.conProbeDepth ) )
 		end
 
@@ -539,7 +550,13 @@ function ENT:Think()
 			filter = podFilter( self ),
 			mask = MASK_SOLID_BRUSHONLY,
 		} )
-		local nearFloor = floor.Hit and ( pos.z - floor.HitPos.z ) <= self.conFloorBand
+		-- NEAR the ground reads the hull's ACTUAL lowest world point
+		-- (rotated OBB bottom) against the deck: attitude-proof. The old
+		-- origin-height band said "floor close" for level hulls only and
+		-- evicted every tilted touch from its own grounding one tick
+		-- later - the build 89 bump loop
+		local hullBottom = self:WorldSpaceAABB()
+		local nearFloor = floor.Hit and ( hullBottom.z - floor.HitPos.z ) <= self.conFloorBand
 
 		-- lazy spawn verdict (quirk 9) + SPAWN-SURFACE SNAP (build 88,
 		-- live "still spawns in below the map geometry"). The engine owns
@@ -682,7 +699,15 @@ function ENT:Think()
 								* math.sin( math.rad( math.min( self.aimPitch, FLIGHT.pitchMax ) ) )
 							targetVel.z = targetVel.z - diveRate * spoolT
 						end
-						if self.aimPitch < FLIGHT.tipCap then
+						-- the pendulum is a property of a genuinely FALLING
+						-- hull: gate it on real sink speed. The authored
+						-- gentle ramp never crosses tipFall, so a hover
+						-- bail descends LEVEL and settles onto its skids
+						-- (Frostbite soft landing) instead of sinking nose-
+						-- down and plowing its front corner through the
+						-- deck plane; dive-fed and passive-falling hulls
+						-- cross the gate and nose over as designed
+						if -vel.z > FLIGHT.tipFall and self.aimPitch < FLIGHT.tipCap then
 							self.aimPitch = math.Approach( self.aimPitch, FLIGHT.tipCap, FLIGHT.tipRate * dt )
 						end
 					end
