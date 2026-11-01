@@ -20,10 +20,15 @@ AddCSLuaFile()
 --     (Pods[1] stays empty). E enters, number keys swap pods, E leaves;
 --     everything keys through the parent NWs so both seat kinds share one
 --     mount/exit path.
+--   * Quirk 7: pod 2 is the GUNNER. The turret (IN_ATTACK) and the roof
+--     rocket (IN_ATTACK2) belong to seat 2's occupant; the driver cannot
+--     fire anything and only drives. Empty gunner seat = neutral parked
+--     turret.
 --   * Weapons aim at the CLIENT crosshair: the orbit camera (CLIENT, below)
 --     net-uplinks the angle it renders ("contention_setvehaim"), the
 --     receiver parks it on the seat (con_aim, server weapons read that)
---     and replicates it as the body's con_gunaim for the turret renderer.
+--     and replicates the GUNNER's aim as the body's con_gunaim for the
+--     turret renderer.
 --   * Muzzles are HULL-FIXED local offsets resolved with body:LocalToWorld.
 --     Engine attachment data is undependable on this rig (the live "shots
 --     from 0, 0, 0" report), so the attachment preference stays OFF.
@@ -122,11 +127,11 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- writer's parks live for one network tick at most).
 --
 -- The drawn gun skin is STATE-GATED (build 51 law): the ENGINE draws it
--- at pose + 90 while the driver seat is OCCUPIED and at pose + 0 while
--- EMPTY (identity: 0 front / +90 left / -90 right / 180 back). The yaw
--- setpoints split per state - the DRIVER branch shifts -90 so the drawn
--- barrel = the camera crosshair, the EMPTY branch keeps the identity
--- nose rest at 0.
+-- at pose + 90 while the GUNNER seat (pod 2, quirk 7) is OCCUPIED and at
+-- pose + 0 while EMPTY (identity: 0 front / +90 left / -90 right / 180
+-- back). The yaw setpoints split per state - the AIMING branch shifts -90
+-- so the drawn barrel = the crosshair, the EMPTY branch keeps the
+-- identity nose rest at 0.
 --
 -- Rig facts in force (build 36): normalize the desired pose AFTER the
 -- base shift and pursue the SHORTEST signed distance (approachPose) -
@@ -136,7 +141,7 @@ local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 -- empty/idle runs both at half.
 local GUN_YAW_RATE = 120
 local GUN_PITCH_RATE = 70
-local GUN_YAW_BASE_DRIVER = -90	-- under the occupied skin's pose + 90
+local GUN_YAW_BASE_AIM = -90	-- under the occupied skin's pose + 90
 local GUN_YAW_BASE_EMPTY = 0	-- identity map: the drawn nose fronts
 local GUN_PITCH_SIGN = 1
 
@@ -164,24 +169,30 @@ end
 -- gun hand-off died exactly that way (heli's narrower copy came last; the
 -- publish below never ran; heartbeats read "aim p y( 0.0 0.0 )" forever).
 -- This one parks seat.con_aim for both vehicles and publishes the gun
--- hand-off for APC engine seats only.
+-- hand-off for the APC GUNNER pod only (quirk 7: seat 2 owns the turret).
 net.Receive( "contention_setvehaim", function( _, ply )
 	if not IsValid( ply ) or not ply:IsPlayer() then return end
 	local seat = ply:GetVehicle()
 	if not IsValid( seat ) then return end
 	seat.con_aim = net.ReadAngle()
-	-- Gun-rig hand-off: for the engine body seat, the smoothed camera also
-	-- goes on the body as a replicated NWAngle, which the CLIENT-side gun
-	-- sweep (see the CLIENT block) drives the pose params from. Throttled
-	-- like the uplink itself, ~0.3 deg deadzone, so sweeping a mouse without
-	-- moving it still sends nothing.
-	if seat.GetClass and seat:GetClass() == "prop_vehicle_apc" and seat.contentionStub then
+	-- Gun-rig hand-off: seat 2's occupant has the guns, so ONLY that
+	-- seat publishes their smoothed camera - the driver's mouse
+	-- uploads nothing weapon-related anymore. The angle rides on the APC
+	-- ENGINE BODY (the class the CLIENT turret renderer reads back as
+	-- con_gunaim), throttled per-sender on the sending seat, ~0.3 deg
+	-- deadzone like the uplink itself.
+	local parent = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
+	if seat.GetNWString
+		and seat:GetNWString( "con_role" ) == "gunner"
+		and IsValid( parent )
+		and parent.GetClass and parent:GetClass() == "contention_veh_apc"
+		and IsValid( parent.engine ) then
 		local a = seat.con_aim
 		local prev = seat.lastGunAim
 		if not prev or math.abs( a.p - prev.p ) > 0.3
 			or math.abs( math.NormalizeAngle( a.y - prev.y ) ) > 0.3 then
 			seat.lastGunAim = Angle( a.p, a.y, 0 )
-			seat:SetNWAngle( "con_gunaim", seat.lastGunAim )
+			parent.engine:SetNWAngle( "con_gunaim", seat.lastGunAim )
 		end
 	end
 end )
@@ -302,6 +313,13 @@ function ENT:CreateSeat( offsetPos, offsetAng, index, role )
 	pod:SetNWEntity( "con_vehicle", self )
 	pod:SetNWString( "con_role", role )
 	pod:SetNWFloat( "con_seatnum", index )
+	-- quirk 7: the CLIENT turret renderer keys the aiming pose off the
+	-- GUNNER seat's occupancy - the beacon rides on the ENGINE BODY (the
+	-- class the renderer feeds on; NW refs auto-invalidate with the pod,
+	-- so a destroyed hull parks the turret cleanly)
+	if role == "gunner" and IsValid( self.engine ) then
+		self.engine:SetNWEntity( "con_gunseat", pod )
+	end
 	self:DeleteOnRemove( pod )
 
 	self.Pods[ index ] = pod
@@ -309,7 +327,7 @@ function ENT:CreateSeat( offsetPos, offsetAng, index, role )
 	return pod
 end
 
-local SEAT_ROLES = { "engine", "passenger", "passenger", "passenger", "passenger" }
+local SEAT_ROLES = { "engine", "gunner", "passenger", "passenger", "passenger" }
 
 function ENT:CreateSeats()
 	for i, spot in ipairs( self.SeatOffsets ) do
@@ -355,8 +373,9 @@ end
 
 -- Per-frame logic on the stub: the engine body drives itself (wheel physics,
 -- gear audio, dust - all engine-side now), so the stub only has to poll the
--- driver seat for the weapons: top pulse turret (IN_ATTACK) and the dumb
--- rpg_missile (IN_ATTACK2).
+-- GUNNER pod (seat 2, quirk 7) for the weapons: top pulse turret (IN_ATTACK)
+-- and the dumb rpg_missile (IN_ATTACK2). The driver has no fire paths at
+-- all - driving AND aiming the hull happen through the engine body.
 function ENT:Think()
 	self:NextThink( CurTime() )
 	local dt = FrameTime()
@@ -383,20 +402,21 @@ function ENT:Think()
 	-- above (-1 default skips in the helper)
 	CON.VehicleBurn( body, hp, self:GetNWFloat( "con_vhpmax", 1500 ) )
 
-	local driver = body:GetDriver()
-	if not IsValid( driver ) then return true end
+	-- gunner weapons (quirk 7): seat 2's occupant owns BOTH guns - the
+	-- Inflictor is THIS stub (tiny, not solid): the cannon self-excludes
+	-- via FireBullets IgnoreEntity = body, the rocket is born above the
+	-- hull AABB (see the muzzle cluster)
+	local gunner = self:GetOccupant( 2 )
+	if not IsValid( gunner ) then return true end
 
-	-- driver weapons: the Inflictor is THIS stub (tiny, not solid) -
-	-- the cannon self-excludes via FireBullets IgnoreEntity = body, the
-	-- rocket is born above the hull AABB (see the muzzle cluster)
 	local now = CurTime()
-	if driver:KeyDown( IN_ATTACK ) and now >= self.nextShot then
+	if gunner:KeyDown( IN_ATTACK ) and now >= self.nextShot then
 		self.nextShot = now + 0.14
-		self:FireTurret( driver )
+		self:FireTurret( gunner )
 	end
-	if driver:KeyDown( IN_ATTACK2 ) and now >= self.nextRocket then
+	if gunner:KeyDown( IN_ATTACK2 ) and now >= self.nextRocket then
 		self.nextRocket = now + 4.5
-		self:LaunchRocket( driver )
+		self:LaunchRocket( gunner )
 	end
 
 	return true
@@ -518,11 +538,13 @@ hook.Add( "PlayerUse", "contention_apc_hullmount", function( ply, ent )
 		return false
 	end
 
-	-- driver seat taken: fill the passenger bay instead
+	-- driver seat taken: fill the passenger bay instead. The log carries
+	-- the pod's real role so gunner-seat fills read as gunners.
 	local pod = stub.GetFreeSeat and stub:GetFreeSeat() or nil
 	if IsValid( pod ) then
 		ply:EnterVehicle( pod )
-		print( string.format( "[Contention] %s mounted %s (passenger).", ply:Nick(), pod:GetClass() ) )
+		print( string.format( "[Contention] %s mounted %s (passenger%s).", ply:Nick(), pod:GetClass(),
+			pod:GetNWString( "con_role" ) == "gunner" and " - gunner" or "" ) )
 		return false
 	end
 	ply:ChatPrint( "Vehicle full - every seat is taken." )
@@ -665,22 +687,25 @@ local function apcRenderGun( body, dt )
 	local rng = apcGunRanges( body )
 	if not rng then return end
 
-	local driver = body:GetDriver()
+	-- quirk 7: the aiming pose follows the GUNNER seat's occupancy now -
+	-- pod 2 seated AND an aim already published on this body's clean
+	-- channel. The driver's mouse moves nothing weapon-related anymore.
+	local gseat = body:GetNWEntity( "con_gunseat" )
 	local aim = body:GetNWAngle( "con_gunaim" )
 	local desYaw, desPitch = GUN_YAW_BASE_EMPTY, 0
 	local yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
-	if IsValid( driver ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
+	if IsValid( gseat ) and IsValid( gseat:GetDriver() ) and ( aim.p ~= 0 or aim.y ~= 0 ) then
 		yawRate, pitchRate = GUN_YAW_RATE, GUN_PITCH_RATE
 		-- Normalize AFTER the base shift: the shift lives in angle
 		-- space, and clamping the raw shift pinned a full 90-deg aim
 		-- branch onto pose -180 (the build 36 branch bug, see the
 		-- tunables note). The clamp stays belt-and-braces; on this
 		-- full-circle rig it never binds.
-		desYaw = math.Clamp( math.NormalizeAngle( math.NormalizeAngle( aim.y - body:GetAngles().y ) + GUN_YAW_BASE_DRIVER ), rng.yMin, rng.yMax )
+		desYaw = math.Clamp( math.NormalizeAngle( math.NormalizeAngle( aim.y - body:GetAngles().y ) + GUN_YAW_BASE_AIM ), rng.yMin, rng.yMax )
 		desPitch = math.Clamp( GUN_PITCH_SIGN * aim.p, rng.pMin, rng.pMax )
 	end
-	-- else: empty seat or the aim has not arrived yet - the identity
-	-- nose pose (GUN_YAW_BASE_EMPTY), at half rate.
+	-- else: empty gunner seat or the aim has not arrived yet - the
+	-- identity nose pose (GUN_YAW_BASE_EMPTY), at half rate.
 
 	-- angle-space chase in our own Lua state, written last before draw;
 	-- the first-ever frame adopts the target directly (no sweep-in).
