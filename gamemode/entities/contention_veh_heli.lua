@@ -415,6 +415,14 @@ function ENT:Think()
 				-- (fresh Vector: never write components onto the shared
 				-- vector_origin global)
 				targetVel = Vector( 0, 0, 0 )
+				-- self-righting (build 82 live report "nose dives stay
+				-- nosedived"): nobody owns the nose now, so the hull levels
+				-- its OWN pitch at the rate the piloted chase uses - a
+				-- pilotless hull lands flat instead of freezing at whatever
+				-- attitude it was abandoned in. Yaw is just heading: it
+				-- keeps whatever direction it was flying when left, and
+				-- visRoll already decays for both branches below
+				self.aimPitch = math.Approach( self.aimPitch, 0, FLIGHT.pitchRate * dt )
 				local pos = self:GetPos()
 				-- landing calibration (quirk 9, build 81 live report "no
 				-- change - spawned and exited helis still bounce"): the hull
@@ -497,15 +505,19 @@ function ENT:Think()
 				-- velocity for a crisp stop and SLEEP. The next Think's
 				-- parked branch stops touching the physics entirely;
 				-- gravity stays off, so an asleep hull moves only when
-				-- something outside this Think moves it
-				if nearFloor and vel:LengthSqr() <= FLIGHT.settleSpeed * FLIGHT.settleSpeed then
+				-- something outside this Think moves it. The authored
+				-- pose must ALSO be level before the freeze: velocity
+				-- alone could park a hull mid-level (hover exit close
+				-- over the deck) and pin it nosedived on the deck
+				local level = math.abs( self.aimPitch ) < 3 and math.abs( self.visRoll ) < 3
+				if nearFloor and level and vel:LengthSqr() <= FLIGHT.settleSpeed * FLIGHT.settleSpeed then
 					self.conParked = true
 					phys:SetVelocity( Vector( 0, 0, 0 ) )
 					phys:Sleep()
 					print( "[Contention] Heli parked - pilotless hull asleep (quirk 9)." )
 				else
-					-- still converging (descending or braking): the
-					-- authoring continues next tick
+					-- still converging (descending, braking or leveling):
+					-- the authoring continues next tick
 					phys:Wake()
 				end
 			else
