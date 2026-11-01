@@ -53,7 +53,12 @@ local function findRepairTarget( ply )
 
 	local veh = ent
 	if not CON.Vehicles.IsLive( veh ) then
-		veh = IsValid( veh.GetNWEntity ) and veh:GetNWEntity( "con_vehicle" ) or nil
+		-- direct call: IsValid on the METAFUNCTION veh.GetNWEntity errored
+		-- ("attempt to index local 'object' (a function value)") on every
+		-- LMB. Any entity implements GetNWEntity, so calling it is safe;
+		-- the IsValid BELOW covers the result (nil when the visible body
+		-- carries no stub backlink)
+		veh = veh:GetNWEntity( "con_vehicle" )
 	end
 	if IsValid( veh ) and CON.Vehicles.IsLive( veh ) and veh:GetNWInt( "con_owner", 0 ) == ply:Team() then
 		return "vehicle", veh
