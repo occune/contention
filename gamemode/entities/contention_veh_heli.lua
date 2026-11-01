@@ -320,6 +320,30 @@ function ENT:Use( activator, caller )
 	activator:ChatPrint( "Vehicle full - every seat is taken." )
 end
 
+-- Rider kill (quirk #11): everyone seated in THIS hull's pods is killed
+-- when the hull dies - 10000 blast, the exact call CON.Vehicles.Explode
+-- uses on the same paths. The pods already carry the con_vehicle
+-- backlink (CreateSeat), so sv_vehicles' kill loop ought to catch them;
+-- the reported case is riders SURVIVING a destroyed heli and its funnel
+-- has three teardown paths, two of which this net covers without
+-- touching read-only sv_vehicles:
+--   * Think gate: hp reaches 0 through any path that never calls
+--     Explode (the NW float is mirrored without the funnel) - idempotent
+--     via the alive check, runs every frame while the hull still exists
+--   * OnRemove gate: the hull is removed OUT-OF-BAND while still live
+--     in the registry (engine-side destruction - the case the gamemode's
+--     death watch only logs). Round cleanup is excluded by construction:
+--     CON.Vehicles.Cleanup clears the registry entry BEFORE Remove(),
+--     so a live entry here is always an unplanned removal
+local function KillPodRiders( ent )
+	for _, pod in ipairs( ent.Pods or {} ) do
+		local occ = IsValid( pod ) and pod:GetDriver() or nil
+		if IsValid( occ ) and occ:Alive() then
+			CON.Damage( occ, 10000, ent, ent, DMG_BLAST )
+		end
+	end
+end
+
 -- Per-frame logic: MOVEMENT first (Think-authored kinematics - the pattern
 -- this hull shipped with; build 18's motion-controller detour left it deaf
 -- to input because returned motion data only applies with a SIM flag above
@@ -335,6 +359,19 @@ function ENT:Think()
 	self:NextThink( CurTime() )
 	local dt = FrameTime()
 	if dt <= 0 then return true end
+
+	-- death gate (quirk #11): a hull at/past zero health kills its
+	-- riders FIRST - the normal funnel already does this inside Explode,
+	-- this only covers the paths that never reach it
+	if self:GetNWFloat( "con_vhp", 1 ) <= 0 then
+		KillPodRiders( self )
+	end
+
+	-- burn band (quirk #6): lights below 25% health, extinguishes when
+	-- welded back above it. The flames bleed damage through the vehicle
+	-- health hook, so a burning hull keeps losing hp until it dies or is
+	-- repaired - no new damage model, no engine fire this hull authored
+	CON.VehicleBurn( self, self:GetNWFloat( "con_vhp", -1 ), self:GetNWFloat( "con_vhpmax", 1500 ) )
 
 	local pilot = self:GetOccupant( 1 )
 	local gunner = self:GetOccupant( 2 )
@@ -580,6 +617,15 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 end )
 
 function ENT:OnRemove()
+	-- out-of-band removal backstop (quirk #11): the system's own teardowns
+	-- (Explode, round Cleanup) clear the registry entry BEFORE Remove(),
+	-- so a live entry here means engine-side destruction - the case the
+	-- death watch only logs aloud. Riders die with the hull instead of
+	-- being ejected at the blast site; idempotent with the Explode kill
+	-- (they are already dead by then).
+	if CON.Vehicles.IsLive( self ) then
+		KillPodRiders( self )
+	end
 	if self.engineSound then
 		self.engineSound:Stop()
 		self.engineSound = nil

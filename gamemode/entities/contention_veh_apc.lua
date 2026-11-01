@@ -377,6 +377,12 @@ function ENT:Think()
 		body:SetNWFloat( "con_vhpmax", self:GetNWFloat( "con_vhpmax", 1500 ) )
 	end
 
+	-- burn band (quirk #6): the hull lights below 25% health and burns
+	-- until destroyed or welded back above the band - following the HL2
+	-- APC's burn-before-death behavior. hp comes off the mirror read
+	-- above (-1 default skips in the helper)
+	CON.VehicleBurn( body, hp, self:GetNWFloat( "con_vhpmax", 1500 ) )
+
 	local driver = body:GetDriver()
 	if not IsValid( driver ) then return true end
 

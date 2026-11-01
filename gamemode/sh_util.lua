@@ -59,6 +59,25 @@ if SERVER then
 		net.WriteFloat( life or 1 )
 		net.Broadcast()
 	end
+
+	-- Vehicle low-health burn (quirk #6): light the hull when its health
+	-- drops into the burn band (<= 25%, the HL2 APC's burn-before-death
+	-- pattern) and extinguish when welded back above it. The engine's
+	-- flames bleed damage back through the vehicle health hook, so a
+	-- burning hull keeps losing con_vhp until death (normal Explode
+	-- path) or repair - no new damage model. IsOnFire guards both edges:
+	-- re-Igniting every tick would reset the fuel, re-Extinguishing is
+	-- just redundant traffic. hp < 0 (missing seed) skips instead of
+	-- burning a full-health hull.
+	local BURN_FRACTION = 0.25
+	function CON.VehicleBurn( body, hp, max )
+		if not IsValid( body ) or ( hp or 0 ) < 0 then return end
+		if ( hp / math.max( max or 1, 1 ) ) <= BURN_FRACTION then
+			if not body:IsOnFire() then body:Ignite( 20, 0 ) end
+		elseif body:IsOnFire() then
+			body:Extinguish()
+		end
+	end
 end
 
 function CON.Clamp01( n )
