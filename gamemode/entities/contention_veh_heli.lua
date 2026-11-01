@@ -17,12 +17,15 @@ AddCSLuaFile()
 --     replicated eye: the server's eye is the hull-composed pointer, so
 --     chasing it feeds the hull's own rotation back into itself (live
 --     report: entering the pilot seat spun the heli)
---   * quirk 9: an UN-PILOTED hull parks - once settled on the floor it
---     Sleeps and the Think authors NOTHING (SetVelocity + SetAngles +
---     Wake every frame is the old never-settling dance, the live "heli is
---     bouncy after spawning/leaving it" report). Boarding, or any outside
---     physics source (explosion, prop, bump) waking the hull, resumes
---     authoring; the hull re-parks once it slows back down
+--   * quirk 9, real-life shaped: a heli ON ITS GEAR is a physics object
+--     under gravity - the Think authors NOTHING (the engine resolves
+--     spawn overlaps, rests the skids, sleeps the hull; blasts and
+--     props move it like any physical body = the literal "static, only
+--     affected by outside physics sources"). A heli IN THE AIR stays
+--     the authored kinematic craft (gravity off): piloted = the flight
+--     chase; pilotless = level-out + gentle descent. Touching the gear
+--     band grounds it; leaving it (blast, or takeoff under IN_JUMP
+--     power - no rotor thrust, no liftoff) re-enters flight
 --   * weapons and think services in ENTITY:Think, third-person orbit camera
 --     for ALL occupants (client); seated player models are NOT drawn (live
 --     report: "you dont have to render the playmodels when inside of a
@@ -100,7 +103,6 @@ local FLIGHT = {
 	strafe = 340,		-- u/s sideways (IN_MOVELEFT/MOVERIGHT strafe)
 	climb = 330,		-- u/s vertical (IN_JUMP / IN_DUCK)
 	descendCap = -80,	-- empty hull settle speed (u/s), gentle touchdown
-	parkSpeed = 140,	-- u/s; a level hull with the floor at hand may pin itself up to this speed (a slower "park on arrival" is waiting for it)
 	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
 	pitchRate = 110,	-- deg/s max rate the pitch follows the pilot's look deltas
 	pitchMax = 55,		-- deg hull pitch clamp (a hover aircraft, not a looping plane)
@@ -208,9 +210,9 @@ function ENT:InternalPhysicsInit()
 	if IsValid( phys ) then
 		phys:SetMass( 2400 )
 		phys:EnableDrag( false )
-		-- Gravity stays OFF: ENT:Think authors motion directly (SetVelocity/
-		-- SetAngles kinematics), while the empty hull settles via its own
-		-- gentle descent target (FLIGHT.descendCap).
+		-- Gravity starts off only because the first Think's spawn verdict
+		-- has not run yet: grounded = engine physics ON (SetGrounded),
+		-- flight = authored kinematics with gravity OFF. One tick at most.
 		phys:EnableGravity( false )
 		phys:Wake()
 	end
@@ -231,7 +233,7 @@ function ENT:Initialize()
 	self.nextBomb = 0
 	self.nextRocket = 0
 	self.cannonSwap = false
-	self.conParked = false -- quirk 9: pilotless settled hulls sleep
+	self.conGrounded = nil -- set at the first Think: grounded spawn verdict
 
 	-- Seats land next tick (spawn physics must settle once first).
 	timer.Simple( 0.1, function()
@@ -352,6 +354,32 @@ local function KillPodRiders( ent )
 	end
 end
 
+-- GROUNDED <-> FLIGHT hand-over (quirk 9, real-life shaped). Grounded = a
+-- physical resting hull: gravity ON, NOTHING authored - the engine owns
+-- rest, overlap resolution (the build 84 spawn-clip trap died here) and
+-- its own sleep; outside forces move it like any body. Flight = the
+-- authored kinematic craft, gravity off. Entering grounded zeroes the
+-- arrival velocity so the engine receives a hull to REST, not a projectile
+-- to bounce; leaving it re-seats the authored chase onto the REAL pose
+-- because the engine may have rotated the hull while it was physical
+-- (uneven deck, slopes, knocks).
+function ENT:SetGrounded( grounded )
+	if self.conGrounded == grounded then return end
+	self.conGrounded = grounded
+	local phys = self:GetPhysicsObject()
+	if not IsValid( phys ) then return end
+	phys:EnableGravity( grounded )
+	if grounded then
+		phys:SetVelocity( Vector( 0, 0, 0 ) )
+		print( "[Contention] Heli grounded - on the gear, engine physics owns it (quirk 9)." )
+	else
+		self.aimYaw = self:GetAngles().yaw
+		self.aimPitch = 0
+		print( "[Contention] Heli airborne - authored flight, gravity off (quirk 9)." )
+	end
+	phys:Wake()
+end
+
 -- Per-frame logic: MOVEMENT first (Think-authored kinematics - the pattern
 -- this hull shipped with; build 18's motion-controller detour left it deaf
 -- to input because returned motion data only applies with a SIM flag above
@@ -385,73 +413,58 @@ function ENT:Think()
 	local gunner = self:GetOccupant( 2 )
 	local phys = self:GetPhysicsObject()
 
-	-- Parked state (quirk #9): pilotless + floor at hand + velocity
-	-- converged = the hull SLEEPS and the Think stops commanding the
-	-- physics. SetVelocity/SetAngles/Wake every frame on an awake object
-	-- is the old never-settling dance (the live "bouncy after spawning /
-	-- leaving it" report): the hull cannot idle and geometry contact
-	-- reads as jitter. Parked rules:
-	--   * a pilot boarding resumes authoring
-	--   * an outside physics source (explosion, prop, bump) wakes the
-	--     hull naturally; the next Think sees parked-but-awake, re-runs
-	--     the brake convergence, and re-parks once it slows down again
+	-- GROUNDED / FLIGHT (quirk 9, real-life shaped after the build 84
+	-- report "it spawns in the level geometry"): a grounded heli is simply
+	-- a physics object under gravity - no Lua authoring at any level; the
+	-- engine lifts it out of spawn overlaps, rests the skids and sleeps
+	-- it, and outside forces move it like any physical body. An airborne
+	-- heli stays the authored kinematic craft: the piloted flight chase,
+	-- or the pilotless level-out + gentle descent.
 	if IsValid( phys ) then
-		local pilotValid = IsValid( pilot )
+		-- landing-gear calibration (lazied, one print): the gear plane's
+		-- depth below the physics origin - fixed bands could never match
+		-- a rested hull, and the probe must reach past the landing plane
+		-- at any spawn height
+		if not self.conFloorBand then
+			local gearDepth = math.max( -self:OBBMins().z, 1 )
+			self.conFloorBand = gearDepth + 4
+			self.conProbeDepth = gearDepth + 120
+			print( string.format( "[Contention] Heli landing calibration: gear depth %.0f, ground band %.0f, probe %.0f.",
+				gearDepth, self.conFloorBand, self.conProbeDepth ) )
+		end
 
-		if self.conParked then
-			if pilotValid or not phys:IsAsleep() then
-				-- boarded, or woken by something outside this Think -
-				-- leave parked mode and resume authoring below
-				self.conParked = false
+		local pos = self:GetPos()
+		local floor = util.TraceLine( {
+			start = pos,
+			endpos = pos - Vector( 0, 0, self.conProbeDepth ),
+			filter = podFilter( self ),
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+		local nearFloor = floor.Hit and ( pos.z - floor.HitPos.z ) <= self.conFloorBand
+
+		-- lazy spawn verdict. This IS the spawn-clip fix: a grounded
+		-- spawn becomes a physical object - the engine lifts it out of
+		-- any marker/geometry overlap itself; no authored freeze can
+		-- trap it inside the world
+		if self.conGrounded == nil then
+			self:SetGrounded( nearFloor )
+		end
+
+		-- grounded upkeep: climb-under-power (IN_JUMP) is the only
+		-- authored escape; being carried off the ground (blast fling,
+		-- slope slide) returns us to the airborne flow
+		if self.conGrounded then
+			if not nearFloor then
+				self:SetGrounded( false )
+			elseif IsValid( pilot ) and pilot:KeyDown( IN_JUMP ) then
+				self:SetGrounded( false )
 			end
 		end
 
-		if not self.conParked then
+		if not self.conGrounded then
 			local targetVel
-			local nearFloor = false
 
-			if not pilotValid then
-				-- empty hull: brake, ease down, then rest once the floor is close
-				-- (fresh Vector: never write components onto the shared
-				-- vector_origin global)
-				targetVel = Vector( 0, 0, 0 )
-				-- self-righting (build 82 live report "nose dives stay
-				-- nosedived"): nobody owns the nose now, so the hull levels
-				-- its OWN pitch at the rate the piloted chase uses - a
-				-- pilotless hull lands flat instead of freezing at whatever
-				-- attitude it was abandoned in. Yaw is just heading: it
-				-- keeps whatever direction it was flying when left, and
-				-- visRoll already decays for both branches below
-				self.aimPitch = math.Approach( self.aimPitch, 0, FLIGHT.pitchRate * dt )
-				local pos = self:GetPos()
-				-- landing calibration (quirk 9, build 81 live report "no
-				-- change - spawned and exited helis still bounce"): the hull
-				-- rests on its LANDING GEAR, not its origin - the helicopter
-				-- mesh's origin rides far above the gear plane, so the old
-				-- fixed 66u band was unreachable for a rested hull. The empty
-				-- branch then commanded its -80 descend into the ground
-				-- contact FOREVER (drag is off), waking itself every tick:
-				-- the bounce. Measure the gear depth once off the collision
-				-- mesh (lazy - OBB data is live by first Think), park just a
-				-- hair under the gear plane, and probe well past it
-				if not self.conFloorBand then
-					local gearDepth = math.max( -self:OBBMins().z, 1 )
-					self.conFloorBand = gearDepth + 4
-					self.conProbeDepth = gearDepth + 120
-					print( string.format( "[Contention] Heli landing calibration: gear depth %.0f, park band %.0f, probe %.0f.",
-						gearDepth, self.conFloorBand, self.conProbeDepth ) )
-				end
-				local floor = util.TraceLine( {
-					start = pos,
-					endpos = pos - Vector( 0, 0, self.conProbeDepth ),
-					filter = podFilter( self ),
-					mask = MASK_SOLID_BRUSHONLY,
-				} )
-				nearFloor = floor.Hit and ( pos.z - floor.HitPos.z ) <= self.conFloorBand
-				if not nearFloor then
-					targetVel.z = FLIGHT.descendCap
-				end
-			else
+			if IsValid( pilot ) then
 				-- WASD drives, jump/duck climbs. Hull yaw AND pitch chase the
 				-- pilot's UPLOADED camera heading (seat.con_aim over the
 				-- "contention_setvehaim" net channel): rate-capped slew, the
@@ -481,50 +494,56 @@ function ENT:Think()
 				targetVel = dir:Forward() * fwdIn * FLIGHT.maxSpeed
 				targetVel = targetVel + dir:Right() * strafeIn * FLIGHT.strafe
 				targetVel.z = liftIn * FLIGHT.climb
-			end
 
-			local vel = phys:GetVelocity()
-			local velNew = LerpVector( math.min( dt * FLIGHT.velGain, 1 ), vel, targetVel )
-			if pilotValid
-				and math.abs( targetVel.z ) < 20
-				and math.abs( vel.z ) < FLIGHT.antiGravity * dt * 8 then
-				-- hover hold: gravity is disabled on the phys object, this only
-				-- cancels residual sink so a parked hull stops creeping down
-				velNew.z = math.Clamp( velNew.z, -FLIGHT.antiGravity * dt * 6, FLIGHT.antiGravity * dt * 6 )
-			end
-			phys:SetVelocity( velNew )
-
-			-- roll is purely cosmetic; the chase above drives BOTH the yaw
-			-- and the actual hull pitch
-			self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
-			phys:SetAngles( Angle( self.aimPitch, self.aimYaw, self.visRoll ) )
-
-			if not pilotValid then
-				-- settle gate (quirk #9): the hull may pin itself NOW when
-				-- the floor is at hand, the pose it will freeze is level,
-				-- and its motion is gentle enough for a clean stop
-				-- (FLIGHT.parkSpeed) - a pure level descent arrives at
-				-- about -80, so a landing parks ON the band's arrival
-				-- instead of an extra asymptotic braking wait (the old
-				-- 10 u/s threshold could never fire mid-descent: the
-				-- authored fall carries -80 by construction). Arrivals
-				-- hotter than parkSpeed keep the normal brake flow first.
-				-- High air is never a park: with no floor at hand the
-				-- hull keeps descending under its own flow until the
-				-- band - no mid-air floating statues
-				local level = math.abs( self.aimPitch ) < 3 and math.abs( self.visRoll ) < 3
-				if nearFloor and level and vel:LengthSqr() <= FLIGHT.parkSpeed * FLIGHT.parkSpeed then
-					self.conParked = true
-					phys:SetVelocity( Vector( 0, 0, 0 ) )
-					phys:Sleep()
-					print( "[Contention] Heli parked - pilotless hull asleep (quirk 9)." )
-				else
-					-- still converging (descending, braking or leveling):
-					-- the authoring continues next tick
-					phys:Wake()
+				-- piloted gear contact: skids touching the deck WITHOUT a
+				-- commanded climb grounds the hull - the engine absorbs
+				-- whatever arrival the pilot flew in on, rests the gear,
+				-- and IN_JUMP lifts it again. IN_DUCK descent IS a landing
+				if nearFloor and not pilot:KeyDown( IN_JUMP ) then
+					self:SetGrounded( true )
 				end
 			else
-				-- a piloted hull never parks - it is flying
+				-- empty hull: brake, level out, ease down (fresh Vector:
+				-- never write components onto the shared vector_origin
+				-- global). A pilotless hull levels its OWN pitch at the
+				-- rate the piloted chase uses; yaw is just heading
+				targetVel = Vector( 0, 0, 0 )
+				self.aimPitch = math.Approach( self.aimPitch, 0, FLIGHT.pitchRate * dt )
+				if not nearFloor then
+					targetVel.z = FLIGHT.descendCap
+				end
+
+				-- pilotless arrival: level pose + gear plane at hand
+				-- grounds the hull. The ENGINE absorbs the descent
+				-- velocity, rests the gear and sleeps it - real contact,
+				-- no Lua pin, no overlap trap
+				if nearFloor
+					and math.abs( self.aimPitch ) < 3
+					and math.abs( self.visRoll ) < 3 then
+					self:SetGrounded( true )
+				end
+			end
+
+			-- authored motion runs only while we are STILL airborne this
+			-- tick (the arrival branches above can ground the hull)
+			if not self.conGrounded then
+				local vel = phys:GetVelocity()
+				local velNew = LerpVector( math.min( dt * FLIGHT.velGain, 1 ), vel, targetVel )
+				if IsValid( pilot )
+					and math.abs( targetVel.z ) < 20
+					and math.abs( vel.z ) < FLIGHT.antiGravity * dt * 8 then
+					-- hover hold: gravity is disabled on the phys object,
+					-- this only cancels residual sink while an AIRBORNE
+					-- hull holds a hover - a grounded hull rests under
+					-- real engine physics instead
+					velNew.z = math.Clamp( velNew.z, -FLIGHT.antiGravity * dt * 6, FLIGHT.antiGravity * dt * 6 )
+				end
+				phys:SetVelocity( velNew )
+
+				-- roll is purely cosmetic; the chase above drives BOTH
+				-- the yaw and the actual hull pitch
+				self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
+				phys:SetAngles( Angle( self.aimPitch, self.aimYaw, self.visRoll ) )
 				phys:Wake()
 			end
 		end
