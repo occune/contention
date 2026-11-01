@@ -384,12 +384,15 @@ hook.Add( "HUDPaint", "contention_hud", function()
 					draw.SimpleText( clip .. " / " .. reserve, "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
 
 					-- reload help (mag-fed weapons only)
-					local clipMax = wep.Primary and wep.Primary.ClipSize or 12
+					local clipMax = math.max( wep:GetMaxClip1(), 1 )
 					if clip <= math.ceil( clipMax * 0.25 ) and reserve > 0 then
 						draw.SimpleText( "LOW AMMO — press R", "DermaDefaultBold", w / 2, h - 140, Color( 255, 180, 60 ), TEXT_ALIGN_CENTER )
 					end
-				else
-					-- no magazine (engine frags): the reserve IS the count
+				elseif wep:GetClass() == "weapon_frag" then
+					-- no-mag engine sidearm: the reserve IS the count (only
+					-- the frag opts in - ammo-less utility SWEPs report a
+					-- junk ammo type id, so a bare count there would show
+					-- another weapon's reserve, per the build-55 diag)
 					draw.SimpleText( tostring( reserve ), "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
 				end
 			end
