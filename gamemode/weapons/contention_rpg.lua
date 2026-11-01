@@ -33,6 +33,12 @@ SWEP.ContentionReserve = 3
 
 local ROCKET_SPEED = 1450
 local RELOAD_TIME = 2.6
+-- Engine rpg_missiles spawn with m_flDamage = 0 through ents.Create: the
+-- C++ CRPG::CreateRocket path that seeds sk_plr_dmg_rpg never runs for us,
+-- so the detonation took zero HP off anything it touched ("does no damage
+-- at all at any object", build 64). 200 is the engine's own default
+-- (CMissile::Spawn), which is what players expect from an RPG.
+local ROCKET_DAMAGE = 200
 
 function SWEP:Initialize()
 	self:SetHoldType( self.HoldType )
@@ -84,6 +90,10 @@ function SWEP:PrimaryAttack()
 	rocket:SetPos( ply:GetShootPos() + dir * 40 )
 	rocket:SetAngles( dir:Angle() )
 	rocket:Spawn()
+	-- Damage must be seeded AFTER Spawn so an engine default can't clobber
+	-- it (the Facepunch reproduction is identical: Lua-spawned rpg_missile
+	-- detonates silently until m_flDamage is set).
+	rocket:SetSaveValue( "m_flDamage", ROCKET_DAMAGE )
 	rocket:SetVelocity( dir * ROCKET_SPEED )
 end
 

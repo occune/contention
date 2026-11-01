@@ -32,17 +32,76 @@ SWEP.Primary = {
 SWEP.ContentionReserve = 48
 
 -- SPAS-12 plumbing: HL2's own shotgun driver pumps after every shot and
--- reloads through the model's shotgun-specific stages (v_shotgun has no
--- generic ACT_VM_RELOAD sequence, which is why the build-60 reload played
--- nothing). Activity names are from the GMod ACT enum, the pump clack is
--- the Special1 sound slot of the engine shotgun (no Weapon_Shotgun.Pump
--- exists in game_sounds_weapons).
+-- reloads through shotgun-specific stages (per weapon_shotgun.cpp:
+-- ACT_SHOTGUN_RELOAD_START / per-shell ACT_VM_RELOAD / ACT_SHOTGUN_RELOAD_
+-- FINISH). The pump clack is the Special1 sound slot of the engine shotgun
+-- (no Weapon_Shotgun.Pump exists in game_sounds_weapons).
 SWEP.PumpDelay = 0.45
 
 -- Weapon durations are read from the viewmodel at runtime (Entity:
 -- SequenceDuration); this only backs the read when it fails (0.7 ~= the
 -- HL2 pump cycle the engine uses when it cannot measure).
 SWEP.PumpHoldFallback = 0.7
+
+-- Diagnostics: set con_debug_shotgun 1 in either realm's console and the
+-- reload path prints which stage resolved against which sequence (and
+-- durations) - used to pin the "reload plays no anim" report if it ever
+-- recurs after the ladder below.
+local DBG = CreateConVar( "con_debug_shotgun", "0", { FCVAR_ARCHIVE } )
+local function dbgPrint( ... )
+	if DBG:GetBool() then
+		print( "[contention:shotgun]", ... )
+	end
+end
+
+-- Stage resolution ladder: v_shotgun drives the pump through its activity
+-- table (proven in game), and HL2's own shotgun driver (weapon_shotgun.cpp)
+-- drives the reload through ACT_SHOTGUN_RELOAD_START -> ACT_VM_RELOAD
+-- (per shell) -> ACT_SHOTGUN_RELOAD_FINISH on the same model. If any of
+-- those fail to resolve on whatever model ends up mounted, the ladder
+-- falls through to the next engine-faithful activity and finally to the
+-- sequence NAME (LookupSequence), so the anim cannot silently no-op again.
+local START_TOKENS = { ACT_SHOTGUN_RELOAD_START, ACT_VM_RELOAD, "reload_start", "reload" }
+local SHELL_TOKENS = { ACT_VM_RELOAD, ACT_SHOTGUN_RELOAD_START, "reload", "reload_start" }
+local FINISH_TOKENS = { ACT_SHOTGUN_RELOAD_FINISH, ACT_SHOTGUN_PUMP, "reload_end", "reload_start" }
+
+-- Numbers = activities (SendWeaponAnim resolves them on the viewmodel),
+-- strings = sequence names (SendViewModelMatchingSequence with the id
+-- resolved fresh at send time; server-side so prediction can't stomp it).
+local function SendStage( self, ply, token )
+	if type( token ) == "number" then
+		self:SendWeaponAnim( token )
+		return
+	end
+	local vm = IsValid( ply ) and ply:GetViewModel() or nil
+	if not IsValid( vm ) then return end
+	local seq = vm:LookupSequence( token )
+	if seq and seq > 0 then
+		vm:SendViewModelMatchingSequence( seq )
+	end
+end
+
+local function PickStage( self, ply, tokens )
+	local vm = IsValid( ply ) and ply:GetViewModel() or nil
+	if not IsValid( vm ) then return nil, 0 end
+	for _, token in ipairs( tokens ) do
+		if type( token ) == "number" then
+			local seq = vm:SelectWeightedSequence( token )
+			if seq and seq >= 0 then
+				dbgPrint( "stage act=", token, "seq=", seq, "dur=", string.format( "%.2f", vm:SequenceDuration( seq ) ) )
+				return token, vm:SequenceDuration( seq )
+			end
+		else
+			local seq = vm:LookupSequence( token )
+			if seq and seq > 0 then
+				dbgPrint( "stage name=", token, "seq=", seq, "dur=", string.format( "%.2f", vm:SequenceDuration( seq ) ) )
+				return token, vm:SequenceDuration( seq )
+			end
+		end
+	end
+	dbgPrint( "NO STAGE RESOLVED for ladder" )
+	return nil, 0
+end
 
 local function VMSeqDuration( ply, act, fallback )
 	local vm = IsValid( ply ) and ply:GetViewModel() or nil
@@ -101,17 +160,43 @@ function SWEP:Reload()
 	self:SetNextPrimaryFire( CurTime() + total )
 	self:EmitSound( self.Primary.ReloadSound or self.Primary.Sound, 75 )
 
-	-- Stage timing measured from the model itself (the hardcoded windows
-	-- cut the mix: the animated portion read shorter than the reload).
-	-- START dips the barrel while the shell door is open, FINISH raises it
-	-- at the timer's end, idle settles after the raise; the single-phase
-	-- fill completes at the FINISH boundary. A switch away mid-reload
-	-- still refills silently (never animates a holstered weapon - the
-	-- bad-sequence family).
-	self:SendWeaponAnim( ACT_SHOTGUN_RELOAD_START )
-	local startDur = VMSeqDuration( ply, ACT_SHOTGUN_RELOAD_START, 1.0 )
-	local finishDur = VMSeqDuration( ply, ACT_SHOTGUN_RELOAD_FINISH, 0.6 )
-	local finishAt = math.max( startDur + 0.1, total - finishDur )
+	-- Engine-faithful flow (mirror of weapon_shotgun.cpp): START dips the
+	-- tube and drops the shell door, per-shell insert anims fill the time
+	-- between START and FINISH, FINISH raises the gun with the last shell,
+	-- idle settles after. Durations are measured from the viewmodel; the
+	-- single-phase refill still completes at the FINISH boundary (the
+	-- engine fills 1 per step, we fill once - same visual, fixed window).
+	-- A switch away mid-reload still refills silently, and nothing anims a
+	-- holstered weapon (the bad-sequence family).
+	local startToken, startDur = PickStage( self, ply, START_TOKENS )
+	local shellToken, shellDur = PickStage( self, ply, SHELL_TOKENS )
+	local finishToken, finishDur = PickStage( self, ply, FINISH_TOKENS )
+
+	if startToken then
+		SendStage( self, ply, startToken )
+	end
+	if startDur <= 0 then startDur = 0.5 end
+	if shellDur < 0.25 then shellDur = 0.5 end
+	dbgPrint( "reload total=", string.format( "%.2f", total ),
+		"startDur=", string.format( "%.2f", startDur ),
+		"shellDur=", string.format( "%.2f", shellDur ),
+		"finishDur=", string.format( "%.2f", finishDur ) )
+
+	local finishAt = math.max( startDur + shellDur, total - math.max( finishDur, 0.4 ) )
+
+	-- the insert loop paces the middle of the reload at the measured shell
+	-- step, stopping just before the raise
+	local function insertShell()
+		if not IsValid( self ) or not IsValid( self:GetOwner() ) or not self:GetOwner():Alive() then return end
+		if self:GetOwner():GetActiveWeapon() ~= self then return end
+		if self.reloading then
+			if shellToken then
+				SendStage( self, ply, shellToken )
+			end
+			timer.Simple( shellDur, insertShell )
+		end
+	end
+	timer.Simple( startDur, insertShell )
 
 	local function raiseShotgun()
 		if not IsValid( self ) or not IsValid( self:GetOwner() ) or not self:GetOwner():Alive() then
@@ -120,8 +205,10 @@ function SWEP:Reload()
 		self.reloading = false
 		self:FinishReload()
 		if self:GetOwner():GetActiveWeapon() ~= self then return end
-		self:SendWeaponAnim( ACT_SHOTGUN_RELOAD_FINISH )
-		timer.Simple( finishDur + 0.05, function()
+		if finishToken then
+			SendStage( self, ply, finishToken )
+		end
+		timer.Simple( math.max( finishDur, 0.4 ) + 0.05, function()
 			if not IsValid( self ) or not IsValid( self:GetOwner() ) or self:GetOwner():GetActiveWeapon() ~= self then return end
 			if self.reloading then return end
 			self:SendWeaponAnim( ACT_VM_IDLE )
