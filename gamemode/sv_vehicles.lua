@@ -132,6 +132,18 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 		if not IsValid( ent ) then return nil end
 		ent:SetKeyValue( "vehiclescript", def.script )
 		ent:SetKeyValue( "VehicleLocked", "0" )
+		-- the mounted tau (quirk 8): "enablegun" is CPropVehicleDriveable's
+		-- DEFINE_INPUT( m_bHasGun, FIELD_BOOLEAN, "EnableGun" ) from the SDK
+		-- (vehicle_base.cpp). KeyValues are parsed BEFORE the Spawn body
+		-- runs, so CPropJeep::Spawn sees m_bHasGun = true: it sets bodygroup 1
+		-- itself (the cannon mesh) and the native branch arms - Think aims
+		-- via AimGunAt, DriveVehicle fires (LMB = FireCannon at 0.2s
+		-- cadence, RMB hold = charge, release = FireChargedCannon).
+		-- Every post-spawn write is inert on this install (probe: nil - the
+		-- field is not in the save table), so the keyvalue must land here,
+		-- pre-Spawn. Approved as a one-line exception to this file's
+		-- read-only rule; sv_vehicles_tau_mount keeps the rest post-spawn.
+		ent:SetKeyValue( "enablegun", "1" )
 		ent:SetModel( def.model )
 		ent:SetPos( pos + Vector( 0, 0, SPAWN_CLEARANCE[ def.key ] or 10 ) )
 		ent:SetAngles( ang )
