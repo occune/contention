@@ -131,6 +131,18 @@ local FLIGHT = {
 	impactTiltMult = 2.5,	-- x: nose / side / tilted impact (0..0.7)
 	impactFlopMult = 4,	-- x: upside-down impact (<= 0)
 	crashDmgPerU = 4,	-- hp per u/s of NORMAL impact beyond impactSpeed (ratio-matched to the spec: hover pancake ~150hp = light, 400-normal nose/side hit ~1000 = disabled-zone, 550+ dives/wall slams destroy)
+	-- BURN LIMP (build 98 live: "flames lit - starts wiggling, actually a
+	-- good addition, also restrict the climb speed at that state"): a
+	-- burning hull limps by DESIGN. The wiggle is authored - a slow sine
+	-- wander added on top of the chase's attitude assert - so the limp
+	-- the tester liked happens deterministically instead of leaking from
+	-- engine fire-entity behavior (the accidental wobble varied with
+	-- map and conditions; this is tunable). The wobble never writes back
+	-- into the pilot's aim state, so it cannot feed the chase or the
+	-- unmanned dive feed
+	burnClimbMult = 0.45,	-- x: IN_JUMP climb up-power while the hull burns (descent keeps full authority)
+	burnWobbleDeg = 2.5,	-- deg: limp wobble amplitude on pitch/yaw/roll
+	burnWobbleHz = 0.38,	-- Hz walk rate of the wobble phase
 	abandonTime = 55,	-- s: an empty flown hull standing here is destroyed
 	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
 	pitchRate = 110,	-- deg/s max rate the pitch follows the pilot's look deltas
@@ -471,6 +483,10 @@ function ENT:Think()
 	-- hull goes unpowered the tick its commander dies (Frostbite: the
 	-- engine cuts the moment the seat empties)
 	local pilotLive = IsValid( pilot ) and pilot:Alive() or false
+	-- burn-band truth for the limp: the limp keys the actual FLAME state
+	-- (IsOnFire), not the bare band fraction - a hull welded back above
+	-- 25% is extinguished and walks its limp off immediately
+	local burning = self:IsOnFire()
 
 	-- PILOT TRANSITIONS (bail / board). The bail starts the spool-down
 	-- clock (lift decays over FLIGHT.spoolDown). The spool-UP window
@@ -665,6 +681,14 @@ function ENT:Think()
 				if self.conSpoolUp then
 					spoolFactor = math.Clamp( 1 - ( self.conSpoolUp - now ) / FLIGHT.spoolUp, 0, 1 )
 				end
+				-- THE BURN LIMP'S CLIMB RESTRICTION (build 98 live: "flames
+				-- lit ... also restrict the climb speed at that state"): a
+				-- burning hull loses most of its up-power. Descent keeps
+				-- full authority on purpose - the limp must not trap the
+				-- pilot aloft; the escape down stays unrestricted
+				if burning and liftIn > 0 then
+					liftIn = liftIn * FLIGHT.burnClimbMult
+				end
 				targetVel.z = liftIn * FLIGHT.climb * spoolFactor
 
 				-- NO arrival gate here anymore (build 89): deck contact -
@@ -794,9 +818,20 @@ function ENT:Think()
 				phys:SetVelocity( velNew )
 
 				-- roll is purely cosmetic; the chase above drives BOTH
-				-- the yaw and the actual hull pitch
+				-- the yaw and the actual hull pitch. The BURN LIMP adds
+				-- its slow sine wander on TOP of the assert: additive
+				-- attitude only, it never writes into the pilot's aim
+				-- state, so it cannot feed back into the chase, the
+				-- velocity authoring or the unmanned dive feed
 				self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
-				phys:SetAngles( Angle( self.aimPitch, self.aimYaw, self.visRoll ) )
+				local wobP, wobY, wobR = 0, 0, 0
+				if burning then
+					local ph = now * math.pi * 2 * FLIGHT.burnWobbleHz
+					wobP = math.sin( ph ) * FLIGHT.burnWobbleDeg
+					wobY = math.cos( ph * 0.53 ) * FLIGHT.burnWobbleDeg * 0.6
+					wobR = math.sin( ph * 0.71 ) * FLIGHT.burnWobbleDeg
+				end
+				phys:SetAngles( Angle( self.aimPitch + wobP, self.aimYaw + wobY, self.visRoll + wobR ) )
 				phys:Wake()
 			end
 		end
@@ -993,12 +1028,17 @@ end )
 -- HELI_EJECT_GRACE seconds after a bail - rules only refresh on an
 -- explicit CollisionRulesChanged, hence the calls on both ends at
 -- grace open and expiry (report: "after i bail i can see heli bumping
--- into me midair and stopping consecutively"). The roadkill quirk
--- stays real: once the grace lapses, a nose-down hull can still catch
--- its falling ex-rider. Table is keyed by the ejecting player; parts
--- lists every hull mesh they must slip through
+-- into me midair and stopping consecutively"). Build 98 recalibrated
+-- the window: the old 0.4s WAS the "half a second" of the live report
+-- "bailing out still stops the heli and takes half a second" - at
+-- expiry the ballistic hull, which out-falls its ex-rider, promptly
+-- caught him again and stalled on him midair. Now 1.4s: a hull at any
+-- realistic bail speed is far gone before the window closes. The
+-- roadkill quirk stays real after the lapse. parts lists EVERY solid
+-- of the rig the ejectee must slip through (the old {hull, seat} pair
+-- left the other pod solid to the ejectee)
 local EJECT_GRACE = {}
-local HELI_EJECT_GRACE = 0.4
+local HELI_EJECT_GRACE = 1.4
 hook.Add( "ShouldCollide", "contention_heli_eject_grace", function( a, b )
 	local g = EJECT_GRACE[ a ] or EJECT_GRACE[ b ]
 	if not g or g.expiry <= CurTime() then return end
@@ -1027,8 +1067,8 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 	-- The offsets live in the HULL'S LOCAL frame: a pitched or rolled
 	-- hull ROTATES that frame, and the world spot can land half-inside
 	-- the collision mesh (live build 91 report: "i feel like the hull
-	-- collides with me for a sec" - the 0.4s no-collide grace then hides
-	-- the overlap until expiry, and the solver POPS the rider out at
+	-- collides with me for a sec" - the no-collide grace then hides
+	-- the overlap until expiry (0.4s then, 1.4s now), and the solver POPS the rider out at
 	-- grace close instead). Widen the spot along the planar axis it
 	-- already leans outside of, by a player capsule radius + slack:
 	-- outside in the ROTATED local frame is provably outside the
@@ -1056,8 +1096,14 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 		if IsValid( vphys ) then hullVel = vphys:GetVelocity() end
 	end
 
-	-- grace open: this pair stops colliding from the bail frame itself
-	EJECT_GRACE[ ply ] = { expiry = CurTime() + HELI_EJECT_GRACE, parts = { [body] = true, [vehicle] = true } }
+	-- grace open: this pair stops colliding from the bail frame itself.
+	-- FULL RIG parts: hull + this seat + every other pod aboard - the
+	-- old {hull, seat} pair left the second pod solid on the ejectee
+	local parts = { [body] = true, [vehicle] = true }
+	for _, pod in ipairs( body.Pods or {} ) do
+		parts[ pod ] = true
+	end
+	EJECT_GRACE[ ply ] = { expiry = CurTime() + HELI_EJECT_GRACE, parts = parts }
 	ply:CollisionRulesChanged()
 	body:CollisionRulesChanged()
 	-- grace close: flip the rules back for both ends (the seat or the
