@@ -1088,13 +1088,20 @@ end
 -- chain on the spot - anything registered after it (this hook, once)
 -- never ran for OWN-TEAM hits (the funnel's friendly-fire gate) and
 -- sometimes not for enemy hits. Registered with a priority so it runs
--- FIRST, and same-team blast damage is carried into CON.Vehicles.
--- ApplyDamage by the exact mirror of the funnel's own gate (so the
--- funnel can never apply the same hit twice; ApplyDamage self-honors
--- the fresh-spawn grace). Build 92 report fixed the scope: the carry
--- used to fire on the heli class only - "Heli RPG still does not
--- damage towards OTHER vehicles" - so it now uses the registry
--- (any registered hull: heli, APC, jeep)
+-- FIRST, and same-team blast damage is carried by the exact mirror of
+-- the funnel's own gate (so the funnel can never apply the same hit
+-- twice; the funnel's gate-true branch blocks WITHOUT applying).
+-- Build 92 report fixed the scope: the carry used to fire on the heli
+-- class only - "Heli RPG still does not damage towards OTHER vehicles"
+-- - so it now uses the registry (any registered hull: heli, APC, jeep).
+-- Build 93 report "neutral heli rockets a Resistance APC, no damage":
+-- the carry routed through CON.Vehicles.ApplyDamage, which honors the
+-- 2s fresh-spawn grace for EVERYTHING (build 88 parked hull repro made
+-- contact-damage during spawn-settle skip, but the code skips any
+-- damage) - so a rocket into a just-raised hull died silently. A
+-- remote detonation is NOT settle contact: the carry now applies the
+-- book directly off the gamemode's own registry table and clears the
+-- grace stamp, so later hits route through the funnel normally.
 local HELI_BLAST_KICK_VPS = 1.5	-- u/s of toss per point of blast damage
 hook.Add( "EntityTakeDamage", "contention_heli_blasttoss", function( target, dmginfo )
 	if not IsValid( target ) or not CON.Vehicles.IsLive( target ) then return end
@@ -1104,8 +1111,46 @@ hook.Add( "EntityTakeDamage", "contention_heli_blasttoss", function( target, dmg
 	local dmg = dmginfo:GetDamage()
 	if dmg <= 0 then return end
 	local attacker = dmginfo:GetAttacker()
+	local st = CON.Vehicles.Live[ target ]
+	-- TEMP diagnostic (build 94, strip with the next fix commit): every
+	-- static path now applies damage, so the next live repro must say
+	-- WHICH branch ate the shot - hook arrival, attacker/team gate, or
+	-- the spawn grace.
+	print( string.format(
+		"[DBG94] blastcar %s live=%s dmg %.0f atk %s team %d vs owner %d grace %s",
+		target:GetClass(),
+		tostring( CON.Vehicles.IsLive( target ) ),
+		dmg,
+		IsValid( attacker ) and attacker:GetClass() or "null",
+		CON.IsPlayer( attacker ) and attacker:Team() or -1,
+		target:GetNWInt( "con_owner", 0 ),
+		( st and st.graceUntil and CurTime() < st.graceUntil ) and "ACTIVE"
+			or ( st and "off" or "nostate" ) ) )
 	if CON.IsPlayer( attacker ) and attacker:Team() == target:GetNWInt( "con_owner", 0 ) then
-		CON.Vehicles.ApplyDamage( target, dmginfo )
+		if st then
+			st.graceUntil = nil
+			st.hp = st.hp - dmg
+			target:SetNWFloat( "con_vhp", math.max( st.hp, 0 ) )
+			if st.hp <= 0 then
+				print( string.format(
+					"[Contention] Vehicle %s destroyed (%.0f dmg from %s, inflictor %s, type %s)",
+					tostring( st.type ), dmg, tostring( attacker ),
+					tostring( dmginfo:GetInflictor() ), tostring( dmginfo:GetDamageType() ) ) )
+				CON.Vehicles.Explode( target, "damage" )
+			else
+				if dmg >= st.max * 0.25 then
+					print( string.format(
+						"[Contention] Vehicle %s took a heavy hit (%.0f dmg from %s, type %s)",
+						tostring( st.type ), dmg, tostring( attacker ),
+						tostring( dmginfo:GetDamageType() ) ) )
+				end
+				local fx = EffectData()
+				fx:SetOrigin( target:WorldSpaceCenter() )
+				fx:SetNormal( Vector( 0, 0, 1 ) )
+				fx:SetScale( 0.6 )
+				util.Effect( "MuzzleFlash", fx )
+			end
+		end
 	end
 	local dir = dmginfo:GetDamageForce()
 	if dir:LengthSqr() <= 0 then dir = Vector( 0, 0, 1 ) else dir:Normalize() end
