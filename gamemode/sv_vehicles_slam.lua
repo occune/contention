@@ -41,18 +41,17 @@
 --     kill to any survivor AFTER the remove's eject emptied the seat,
 --     when damage lands on the player proper.
 --
--- FIRST-PASS CURVE, TUNED (build 102 receipts, all three matched the book
--- to the point - the mechanism is proven, the constants were wrong for a
--- GROUND envelope): (804-240)x6x1.0 = 3384, (702-240)x6x0.3 = 831,
--- (584-240)x6 = 2066 - both reads gibbed, and the RECEIPTS explain why:
--- ground hulls operate at 584-804 u/s, INSIDE the heli's 240 gate, so the
--- heli-speed curve was a guaranteed kill at cruise. Re-calibrated to that
--- band: gate 500, 2.5 hp per u/s, armor back to 1.0/1.0 (the hp tiers
--- alone scale the fractions - the buggy dies at >= ~780 u/s, the APC at
--- >= ~1040). Expected reads on the SAME three receipts under the new
--- curve: apc 804 -> 760 of 1500 (51%, heavy limp), jeep 702 -> 505 of 700
--- (72%, near-death - one more ends it), apc 584 -> 210 of 1500 (14%, a
--- real chip). More receipts and this curve keeps rounding off.
+-- FIRST-PASS CURVE, ROUND 2 (build 102 receipts proved the mechanism and
+-- set the unshifted band 584-804 u/s; build 103's softer slope was still
+-- linear-unbounded: "APC + Shift - two tries before it explodes", "Jeep +
+-- Shift - explodes immediately" - boosted rams blow past ~950 u/s and the
+-- slope paid 1125-1250 PER CONTACT regardless of hull). The doctrine now
+-- bounds the PAID AMOUNT, not just the slope: a single wall contact costs
+-- at most hitCap, so ram CADENCE destroys a hull and raw speed cannot
+-- one-shot it. dpu down to 1.6 keeps the pre-cheap band honest (584 ->
+-- 134, 702 -> 323); from ~719 u/s the cap is the read (350 per hit):
+-- 5 boosted rams kill the APC, 2 kill the buggy, and a burst double-tap
+-- cannot stack past one cap (deafness still folds bursts into one read)
 --
 -- THE HELI IS SKIPPED: it already interjects EVERY
 -- world contact with its own script (grounding + damage); a second book
@@ -62,15 +61,24 @@ local SLAM = {
 	wallGate  = 500,	-- u/s: receipt-set for the GROUND band (build 102
 						-- live: the hulls ram at 584/702/804 u/s - the heli's
 						-- 240 gate sat inside their CRUISE, so every wall
-						-- was a death); a head-on beyond this pays 2.5/u/s
+						-- was a death); beyond this ~1.6/u/s, capped at
+						-- hitCap per contact
 	floorGate = 400,	-- u/s: floor contact branch (landings, curbs)
-	dmgPerU   = 2.5,	-- hp per u/s of normal impact beyond the gate
+	dmgPerU   = 1.6,	-- hp per u/s of normal impact beyond the gate
+	hitCap    = 350,	-- hp: THE BOUND - one contact never pays more than
+						-- this (build 103 live: Shift rams "two tries before
+						-- it explodes" / "explodes immediately" - a linear
+						-- slope is unbounded in nv, and the boost band
+						-- blew every hull off the wall in 1-3 rams; a cap
+						-- makes ram cadence the death clock instead)
 	armor = {
-		-- per-type weight on the shared curve. The receipts RE-WEIGHTED
-		-- this from the blind first pass (jeep was 0.3): ground hulls all
-		-- live the same 584-804 u/s band, so the hp tiers alone scale the
-		-- fractions and both read 1.0 - the buggy dies at >= ~780 u/s
-		-- rams, the APC at >= ~1040 (the tank, doing its job)
+		-- per-type weight on the shared curve, applied AFTER the cap
+		-- (multiplies the capped read): ground hulls all live the same
+		-- speed band, so the hp tiers alone scale the fractions and both
+		-- read 1.0 - under the cap NO single wall hit can destroy either
+		-- hull anymore: cadence (5 rammed walls for the APC, 2 for the
+		-- buggy) is the death clock. The knob stays for a future class
+		-- that must hit the cap softer/harder than its hp tier says
 		apc  = 1.0,
 		jeep = 1.0,
 	},
@@ -115,10 +123,14 @@ local function SlamBook( ent, data, body )
 	if body:GetUp().z < 0 then mult = SLAM.flopMult end
 	if not wall then mult = mult * SLAM.floorMult end
 	local armor = SLAM.armor[ ent:GetNWString( "con_vehtype", "?" ) ] or 1
-	local dmg = ( nv - gate ) * SLAM.dmgPerU * mult * armor
+	-- the cap binds BEFORE the attitude/branch scaling: it is a
+	-- speed-band property (the cost of one contact), armor and attitude
+	-- then shape that bound
+	local raw = ( nv - gate ) * SLAM.dmgPerU
+	local dmg = math.min( raw, SLAM.hitCap ) * mult * armor
 	print( string.format(
-		"[Contention] %s impact: %.0f u/s vs %s (mult %.2fx, armor %.2fx), %.0f damage.",
-		ent:GetNWString( "con_vehtype", "?" ), nv, wall and "wall" or "floor", mult, armor, dmg ) )
+		"[Contention] %s impact: %.0f u/s vs %s (mult %.2fx, armor %.2fx), %.0f damage (raw %.0f).",
+		ent:GetNWString( "con_vehtype", "?" ), nv, wall and "wall" or "floor", mult, armor, dmg, raw ) )
 	-- through the engine path so the funnel owns health, prints, effect
 	-- and the explode-at-zero: never a direct registry-st.hp write
 	ent:TakeDamage( dmg, ent, ent )
