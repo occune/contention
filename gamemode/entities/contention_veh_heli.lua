@@ -120,7 +120,13 @@ local FLIGHT = {
 	tipCap = 25,		-- deg: where the nose-over parks
 	tipFall = 140,		-- u/s of actual sink before the pendulum engages
 	passiveSpeed = 110,	-- u/s: ABOVE this an unmanned hull is a REAL rigidbody
-	impactSpeed = 340,	-- u/s: NORMAL impact speed under which contacts are free (the spec's ~6-8 m/s safe band = 315-420 u/s; 300 sat under it and charged damage to bumps the spec calls landings)
+	impactSpeed = 340,	-- u/s: NORMAL (deck) impact speed under which contacts are free (the spec's ~6-8 m/s safe band = 315-420 u/s; 300 sat under it and charged damage to bumps the spec calls landings)
+	-- Build 95 live report: building (WALL) brush hits must register
+	-- MORE readily but hit SOFTER than deck arrivals - the contact
+	-- normal's up-fraction separates the two surfaces (a wall side
+	-- reads |n.z| < 0.5, a deck reads near 1)
+	impactWallSpeed = 240,	-- u/s: wall-brush free-landing band (below the deck 340: walls charge damage sooner)
+	impactWallMult = 0.55,	-- x: wall-hit damage multiplier on top of the attitude multiplier (brush hits bite, they do not vaporize)
 	impactSkidMult = 1,	-- x: gear-first impact (hull up vs world up > 0.7)
 	impactTiltMult = 2.5,	-- x: nose / side / tilted impact (0..0.7)
 	impactFlopMult = 4,	-- x: upside-down impact (<= 0)
@@ -774,10 +780,16 @@ function ENT:Think()
 	-- instead of cutting dead on the exit frame, and stops when the
 	-- decay finishes or the last live occupant leaves.
 	local anyOccupant = pilotLive or ( IsValid( gunner ) and gunner:Alive() )
+	-- seat-change bridge (build 95 live report: pilot -> gunner -> pilot
+	-- restarted the audio): the seat swap lands one tick AFTER the exit,
+	-- so a single empty tick decayed the pitch and re-board snapped it
+	-- back - the loop now survives a 0.6s occupancy gap untouched
+	if anyOccupant then self.conOccupiedUntil = now end
+	local audioLive = anyOccupant or now < ( self.conOccupiedUntil or 0 ) + 0.6
 	if not self.engineSound then
 		self.engineSound = CreateSound( self, ROTOR_SND )
 	end
-	if anyOccupant then
+	if audioLive then
 		-- board audio follows the ROTOR's own spool-up clock - the same
 		-- window the climb authority uses. Build 91 live report: entering
 		-- a still-flying bailed hull played NOTHING - the sound object
@@ -1037,8 +1049,12 @@ end )
 -- IMPACT MATH (quirk 9, Frostbite model): every WORLD contact the hull
 -- makes is interpreted here - a contact GROUNDS the hull and/or DAMAGES
 -- it by the NORMAL impact velocity (|velocity . surface normal|) against
--- FLIGHT.impactSpeed, scaled by the hull's attitude (gear-first < 45 deg
--- tilt = 1x, tilted = 2.5x, flipped = 4x). This replaces the old
+-- a per-SURFACE gate: FLIGHT.impactSpeed for deck contacts, the lower
+-- FLIGHT.impactWallSpeed for wall-brush (building) sides - split on the
+-- contact normal's up fraction (|n.z| < 0.5 reads as a wall) - scaled by
+-- the hull's attitude (gear-first < 45 deg tilt = 1x, tilted = 2.5x,
+-- flipped = 4x) times the wall surface multiplier (build 95 report: wall
+-- smashes register sooner AND pay less overall). This replaces the old
 -- speed-band arrival gate AND ENT:CrashArrive: both were Think-probe
 -- fiction that could ground (or refuse to ground) a hull a full band's
 -- width away from its real contact. One-shot per burst via the 0.1s
@@ -1063,21 +1079,39 @@ function ENT:PhysicsCollide( data )
 	local nv = math.abs( data.OurOldVelocity:Dot( data.HitNormal ) )
 	local pilot = self:GetOccupant( 1 )
 	local pilotLive = IsValid( pilot ) and pilot:Alive() or false
+	-- WALL vs DECK: the contact normal's up fraction separates a building
+	-- side from a deck slab. Build 95 live report drove the split in BOTH
+	-- directions: building smashes must register (the deck threshold sat
+	-- too high for wall arrivals) AND wall hits must deal less overall.
+	local upFrac = data.HitNormal.z
+	local wall = math.abs( upFrac ) < 0.5
+	local gate = wall and FLIGHT.impactWallSpeed or FLIGHT.impactSpeed
 
 	-- PILOT AUTHORITY over contacts: a JUMP-held pilot is powering OUT of
-	-- a grazing touch - no grounding, no damage; a DUCK-held pilot owns a
-	-- hard controlled descent - it may slam the deck but does not crash
-	if pilotLive and pilot:KeyDown( IN_JUMP ) then return end
-	if nv < FLIGHT.impactSpeed then
-		-- free roll-in (under safe-landing speed, or a gentle skid):
-		-- grounding hands the hull to engine physics; velocity is left
-		-- exactly as the solver left it after absorbing the contact
+	-- a GRAZING touch only. The old gate freed EVERYTHING while the climb
+	-- key was down - the report "smashed into buildings a couple of times
+	-- with no damage received, damage only showed up after flying for a
+	-- prolonged period" was THIS branch eating every hot arrival off a
+	-- hand still resting on the climb key; a real hit damages now even
+	-- jump-held (the powered-out grace keeps covering grazes)
+	local pilotJumps = pilotLive and pilot:KeyDown( IN_JUMP )
+	local pilotDucks = pilotLive and pilot:KeyDown( IN_DUCK )
+	if pilotJumps and nv < FLIGHT.impactSpeed then return end
+	if nv < gate then
+		-- free roll-in (under safe-landing speed for the surface, or a
+		-- gentle skid): grounding hands the hull to engine physics;
+		-- velocity is left exactly as the solver left it after absorbing
+		-- the contact
 		self.conLastImpact = now
 		self:SetGrounded( true )
 		return
 	end
 
-	if pilotLive and pilot:KeyDown( IN_DUCK ) then
+	-- a DUCK-held pilot owns a hard controlled descent to the DECK - it
+	-- may slam the gear plane but does not crash; the waiver is grazed-
+	-- scoped now (the old branch also waived hot wall smashes, which is
+	-- not a descent)
+	if pilotDucks and nv < FLIGHT.impactSpeed then
 		self.conLastImpact = now
 		self:SetGrounded( true )
 		return
@@ -1091,9 +1125,12 @@ function ENT:PhysicsCollide( data )
 	elseif upDot <= 0.7 then
 		mult = FLIGHT.impactTiltMult
 	end
-	local dmg = ( nv - FLIGHT.impactSpeed ) * FLIGHT.crashDmgPerU * mult
-	print( string.format( "[Contention] Heli impact: %.0f u/s normal (orientation %.1fx), %.0f damage.",
-		nv, mult, dmg ) )
+	-- wall hits pay the extra surface multiplier (their ask: building
+	-- brush impacts register but stay softer than a deck pancake)
+	if wall then mult = mult * FLIGHT.impactWallMult end
+	local dmg = ( nv - gate ) * FLIGHT.crashDmgPerU * mult
+	print( string.format( "[Contention] Heli impact: %.0f u/s vs %s (mult %.2fx), %.0f damage.",
+		nv, wall and "wall" or "deck", mult, dmg ) )
 	self:TakeDamage( dmg, self, self )
 	-- the funnel may have Exploded + removed the hull inside TakeDamage
 	if not IsValid( self ) then return end
