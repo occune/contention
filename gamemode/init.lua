@@ -22,6 +22,7 @@ include( "sv_gamemode.lua" )
 include( "sv_conquest.lua" )
 include( "sv_vehicles.lua" )
 include( "sv_vehicles_slam.lua" )
+include( "sv_vehicles_tau_mount.lua" )
 include( "sv_editor.lua" )
 include( "sv_bots.lua" )
 
