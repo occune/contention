@@ -509,6 +509,12 @@ function ENT:LaunchRocket( shooter )
 	rocket:SetAngles( dir:Angle() )
 	rocket:SetOwner( shooter ) -- credit + lets relations check the shooter
 	rocket:Spawn()
+	-- Seed AFTER Spawn: Lua-spawned rpg_missiles detonate at ZERO damage
+	-- until m_flDamage lands (the C++ CRPG seeding path never runs for
+	-- ents.Create - the same finding class the handheld RPG documented in
+	-- build 64, and the APC's own rockets were every bit as dead as the
+	-- heli's, quirk list #16)
+	rocket:SetSaveValue( "m_flDamage", 200 )
 	rocket:SetVelocity( dir * 3600 )
 	rocket:EmitSound( ROCKET_IGNITE, 90, math.random( 98, 106 ) )
 	self:EmitSound( ROCKET_WAV, 100, math.random( 92, 100 ) )

@@ -145,6 +145,17 @@ local BOMBFALL = "weapons/mortar/mortar_shell_incomming1.wav" -- (engine's missp
 -- garrysmod_dir.vpk (verified on this install). Same launcher the APC runs.
 local ROCKET_WAV = "Weapon_RPG.Single"
 local ROCKET_IGNITE = "Missile.Ignite"
+-- Detonation damage seed for the Lua-spawned rpg_missile. ents.Create
+-- bypasses C++ CRPG::CreateRocket, which is what seeds sk_plr_dmg_rpg, so a
+-- missile never handed m_flDamage detonates at ZERO damage - it burns
+-- nothing anywhere ("does no damage at all at any object", build 64 live
+-- report on the handheld SWEP; THE SAME seed rule governs the hull rigs:
+-- the quirk list's "Heli's RPG does not do any damage" (and the runner-up
+-- "no damage to the APC" chain, builds 91-94) was this one branch all
+-- along - the funnel, the blast carry and the toss all short-circuit on
+-- dmg <= 0 before any of them could act). 200 is the engine's own
+-- CMissile spawn default and matches the handheld RPG.
+local ROCKET_DAMAGE = 200
 
 -- Rocket muzzle, LOCAL to the hull, WELL clear of the physics mesh: parsed
 -- combine_helicopter.mdl hull extents end at x 409.5 (the mesh nose), and the
@@ -752,15 +763,21 @@ function ENT:Think()
 		end
 	end
 
-	-- Engine/rotor loop: starts when Pods[1] is occupied by a LIVE pilot;
+	-- Engine/rotor loop: starts when ANY live occupant is seated - the old
+	-- gate keyed only on the PILOT (live report, quirk list #25: a gunner
+	-- boarding a pilotless hull heard NOTHING, and the pilotless hull's
+	-- own spool-down had already parked the sound at Stop). The
+	-- gunner-only board now runs the same spool-up recovery the pilot's
+	-- does; a corpse pod still counts as nobody (not a live occupant);
 	-- on a bail it spools DOWN audibly - the pitch falls with the
 	-- remaining rotor lift (Frostbite: engine cutoff + spool-down) -
 	-- instead of cutting dead on the exit frame, and stops when the
-	-- decay finishes or the pilot dies (a corpse pod is not a pilot)
+	-- decay finishes or the last live occupant leaves.
+	local anyOccupant = pilotLive or ( IsValid( gunner ) and gunner:Alive() )
 	if not self.engineSound then
 		self.engineSound = CreateSound( self, ROTOR_SND )
 	end
-	if pilotLive then
+	if anyOccupant then
 		-- board audio follows the ROTOR's own spool-up clock - the same
 		-- window the climb authority uses. Build 91 live report: entering
 		-- a still-flying bailed hull played NOTHING - the sound object
@@ -860,6 +877,14 @@ function ENT:FireRocket( shooter )
 	rocket:SetAngles( dir:Angle() )
 	rocket:SetOwner( shooter ) -- credit + lets relations check the shooter
 	rocket:Spawn()
+	-- m_flDamage must land AFTER Spawn so an engine default can't clobber
+	-- it - the same seeded-after-spawn rule the handheld RPG documents
+	-- (build 64, Facepunch reproduction identical). Without the seed every
+	-- heli rocket detonated at ZERO damage: the funnel, the friendly-blast
+	-- carry and the toss all gate on dmg <= 0, so "heli RPG does no
+	-- damage" (quirk list #16 and the neutral-heli/APC chain) was THIS
+	-- branch, not a damage-routing failure
+	rocket:SetSaveValue( "m_flDamage", ROCKET_DAMAGE )
 	rocket:SetVelocity( dir * 3600 )
 	rocket:EmitSound( ROCKET_IGNITE, 90, math.random( 98, 106 ) )
 	self:EmitSound( ROCKET_WAV, 100, math.random( 92, 100 ) )
@@ -1112,20 +1137,6 @@ hook.Add( "EntityTakeDamage", "contention_heli_blasttoss", function( target, dmg
 	if dmg <= 0 then return end
 	local attacker = dmginfo:GetAttacker()
 	local st = CON.Vehicles.Live[ target ]
-	-- TEMP diagnostic (build 94, strip with the next fix commit): every
-	-- static path now applies damage, so the next live repro must say
-	-- WHICH branch ate the shot - hook arrival, attacker/team gate, or
-	-- the spawn grace.
-	print( string.format(
-		"[DBG94] blastcar %s live=%s dmg %.0f atk %s team %d vs owner %d grace %s",
-		target:GetClass(),
-		tostring( CON.Vehicles.IsLive( target ) ),
-		dmg,
-		IsValid( attacker ) and attacker:GetClass() or "null",
-		CON.IsPlayer( attacker ) and attacker:Team() or -1,
-		target:GetNWInt( "con_owner", 0 ),
-		( st and st.graceUntil and CurTime() < st.graceUntil ) and "ACTIVE"
-			or ( st and "off" or "nostate" ) ) )
 	if CON.IsPlayer( attacker ) and attacker:Team() == target:GetNWInt( "con_owner", 0 ) then
 		if st then
 			st.graceUntil = nil
