@@ -120,7 +120,7 @@ local FLIGHT = {
 	tipCap = 25,		-- deg: where the nose-over parks
 	tipFall = 140,		-- u/s of actual sink before the pendulum engages
 	passiveSpeed = 110,	-- u/s: ABOVE this an unmanned hull is a REAL rigidbody
-	impactSpeed = 300,	-- u/s: NORMAL impact speed under which contacts are free (the spec's ~6-8 m/s safe band ~= 315-420 u/s - 120 made a 244 nose-settle read as a crash and destroyed what should LAND)
+	impactSpeed = 340,	-- u/s: NORMAL impact speed under which contacts are free (the spec's ~6-8 m/s safe band = 315-420 u/s; 300 sat under it and charged damage to bumps the spec calls landings)
 	impactSkidMult = 1,	-- x: gear-first impact (hull up vs world up > 0.7)
 	impactTiltMult = 2.5,	-- x: nose / side / tilted impact (0..0.7)
 	impactFlopMult = 4,	-- x: upside-down impact (<= 0)
@@ -1078,24 +1078,26 @@ end
 -- Blast response (build 88, live "blast a parked hull hard - stays in
 -- place"): engine explosion impulses are mass-scaled against ~100kg
 -- props, so on a 2400 kg hull they read as pokes (the hull genuinely
--- did not move). DMG_BLAST hits on THIS hull get a real toss: the
--- impact force's direction turns into a blast-kick impulse applied AT
--- the damage position (torque included - real detonations tip as well
--- as shove). Kick scales with the damage dealt (u/s of toss per point,
--- capped), so a hard hit regularly sends the hull off its band.
--- Build 91 live report "heli RPG doesn't do any damage": the vehicle
--- funnel (contention_vehiclehealth) RETURNS TRUE on every live-vehicle
--- hit, which ends GMod's EntityTakeDamage chain on the spot - anything
--- registered after it (this hook, once) never ran for OWN-TEAM hits
--- (the funnel's friendly-fire gate) and randomly for enemy hits.
--- Registered here with a priority so it runs BEFORE the funnel, and
--- same-team blast damage is carried into CON.Vehicles.ApplyDamage by
--- this same gate the funnel would have honored (mirrored exactly, so
--- the funnel blocking the same hit again is impossible; ApplyDamage
--- self-honors the fresh-spawn grace)
+-- did not move). DMG_BLAST hits on a REGISTERED vehicle get a real
+-- toss: the impact force's direction turns into a blast-kick impulse
+-- applied AT the damage position (torque included - real detonations
+-- tip as well as shove). Kick scales with the damage dealt (u/s of
+-- toss per point, capped). Build 91 live report "heli RPG doesn't do
+-- any damage": the vehicle funnel (contention_vehiclehealth) RETURNS
+-- TRUE on every live-vehicle hit, which ends GMod's EntityTakeDamage
+-- chain on the spot - anything registered after it (this hook, once)
+-- never ran for OWN-TEAM hits (the funnel's friendly-fire gate) and
+-- sometimes not for enemy hits. Registered with a priority so it runs
+-- FIRST, and same-team blast damage is carried into CON.Vehicles.
+-- ApplyDamage by the exact mirror of the funnel's own gate (so the
+-- funnel can never apply the same hit twice; ApplyDamage self-honors
+-- the fresh-spawn grace). Build 92 report fixed the scope: the carry
+-- used to fire on the heli class only - "Heli RPG still does not
+-- damage towards OTHER vehicles" - so it now uses the registry
+-- (any registered hull: heli, APC, jeep)
 local HELI_BLAST_KICK_VPS = 1.5	-- u/s of toss per point of blast damage
 hook.Add( "EntityTakeDamage", "contention_heli_blasttoss", function( target, dmginfo )
-	if not IsValid( target ) or target:GetClass() ~= "contention_veh_heli" then return end
+	if not IsValid( target ) or not CON.Vehicles.IsLive( target ) then return end
 	if not dmginfo:IsDamageType( DMG_BLAST ) then return end
 	local phys = target:GetPhysicsObject()
 	if not IsValid( phys ) then return end
