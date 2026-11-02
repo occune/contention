@@ -194,6 +194,26 @@ if SERVER then
 -- Seat switching key map (shared with PlayerButtonDown below)
 local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] = 5 }
 
+-- EDJECTION no-collide book: keyed per ejecting player, parts = every
+-- solid of the rig the ejectee must slip through. Declared HERE so the
+-- Think's per-tick pre-arm (below) and the PlayerLeaveVehicle machinery
+-- (further down) share ONE book. HELI_EJECT_GRACE 1.4 covers a
+-- ballistic hull's descent past its ex-rider; the roadkill quirk stays
+-- real after the lapse
+local EJECT_GRACE = {}
+local HELI_EJECT_GRACE = 1.4
+
+local function RigParts( body, extra )
+	-- every solid of the hull rig: the hull + each pod, plus the
+	-- caller's extra (usually the seat the exit ran from)
+	local parts = { [body] = true }
+	for _, pod in ipairs( body.Pods or {} ) do
+		parts[ pod ] = true
+	end
+	if extra then parts[ extra ] = true end
+	return parts
+end
+
 -- Shared camera uplink: the shooter's CLIENT renders the crosshair its own
 -- orbit camera follows, so the server must learn the true aim from it.
 -- Networked vars written CLIENTSIDE do not reach the server (the build 24
@@ -282,6 +302,7 @@ function ENT:Initialize()
 	self.visRoll = 0
 	self.engineSound = nil
 	self.engineOn = false
+	self.conBoardT = nil -- last mount REQUEST stamp (the audio bridge reads it)
 	self.nextShot = 0
 	self.nextBomb = 0
 	self.nextRocket = 0
@@ -381,6 +402,9 @@ function ENT:Use( activator, caller )
 	end
 	local pod = self:GetFreeSeat()
 	if pod then
+		-- mount REQUEST stamp for the audio bridge (see the Think audio
+		-- block): our call is the earliest ownership point of a boarding
+		self.conBoardT = CurTime()
 		activator:EnterVehicle( pod )
 		return
 	end
@@ -487,6 +511,29 @@ function ENT:Think()
 	-- (IsOnFire), not the bare band fraction - a hull welded back above
 	-- 25% is extinguished and walks its limp off immediately
 	local burning = self:IsOnFire()
+
+	-- EJECTION GRACE KEPT WARM (build 99 live: the bail still collided -
+	-- the grant used to open ONLY when the engine's pod exit transaction
+	-- finished, leaving the first separation ticks ungraced). Every live
+	-- occupant refreshes the grant while seated: the pair is already
+	-- granted from the first seated tick, so whenever the unseat lands -
+	-- ours (the early KEY_E bail) or the engine's - the separation runs
+	-- graced, with no transaction-timing window left. Rules refresh only
+	-- at a grant's birth (a seated pair's rules were already flipped on
+	-- that grant); every other tick the expiry alone extends
+	for _, pod in ipairs( self.Pods or {} ) do
+		local occ = IsValid( pod ) and pod:GetDriver() or nil
+		if IsValid( occ ) and occ:Alive() then
+			local g = EJECT_GRACE[ occ ]
+			if not g then
+				EJECT_GRACE[ occ ] = { expiry = now + HELI_EJECT_GRACE, parts = RigParts( self ) }
+				occ:CollisionRulesChanged()
+				self:CollisionRulesChanged()
+			else
+				g.expiry = now + HELI_EJECT_GRACE
+			end
+		end
+	end
 
 	-- PILOT TRANSITIONS (bail / board). The bail starts the spool-down
 	-- clock (lift decays over FLIGHT.spoolDown). The spool-UP window
@@ -851,7 +898,18 @@ function ENT:Think()
 	-- restarted the audio): the loop survives a 0.6s occupancy gap; the
 	-- conOccupiedUntil stamp itself now lives in the transitions block
 	-- above, shared with the rotor spool-up rule
-	local audioLive = anyOccupant or now < ( self.conOccupiedUntil or 0 ) + 0.6
+	-- MOUNT-REQUEST bridge (build 99 live: "newly respawned heli still
+	-- sometimes do not produce engine sounds when entering the pilot
+	-- seat"): seating is ours, and the Use handler's con_board stamp is
+	-- OUR earliest truth of a request, but the engine transaction behind
+	-- the seat can lag (the SDK pod class is transactional by design: it
+	-- carries enter/exit anim machinery), so GetDriver can be late. The
+	-- stamp feeds the same 0.6s bridge the seat swap rides; a mount that
+	-- never lands decays out through the existing Stop branch (a fresh
+	-- hull has no bail record, lift reads 0, the loop stops itself)
+	local audioLive = anyOccupant
+		or now < ( self.conOccupiedUntil or 0 ) + 0.6
+		or ( self.conBoardT and now < self.conBoardT + 0.6 )
 	if not self.engineSound then
 		self.engineSound = CreateSound( self, ROTOR_SND )
 	end
@@ -1007,6 +1065,29 @@ end
 -- leaving the vehicle (exit + re-enter in the same tick; the orbit camera is
 -- anchored to the hull, so the swap is visually seamless).
 hook.Add( "PlayerButtonDown", "contention_heli_seatkeys", function( ply, button )
+	-- EARLY BAIL (build 99 live: "still present... could that be because
+	-- pods actually have eject animations that take time?"): the SDK
+	-- source (vehicle_prisoner_pod.cpp) finds the class's exit gate, NOT
+	-- an animation: CanExitVehicle demands GetLocalAngularVelocity() be
+	-- EXACTLY zero, and this hull is SetAngles'd every tick, so a
+	-- turning hull denies the engine's USE-exit press after press until
+	-- a no-rotation tick happens to land (the deny path even plays the
+	-- use-deny sound; a burning hull with the limp wobble could be
+	-- denied indefinitely). The bail is OURS now: player:ExitVehicle()
+	-- is the direct driver release - the seat keys already prove it
+	-- bypasses the gate (their swaps unseat instantly at speed) -
+	-- and PlayerLeaveVehicle keeps doing repositioning + inheritance +
+	-- the pre-warmed grace. The engine's own same-tick USE-exit is
+	-- idempotent once the seat is empty.
+	if button == KEY_E then
+		local seat = ply:GetVehicle()
+		local body = IsValid( seat ) and seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
+		if IsValid( body ) and body:GetClass() == "contention_veh_heli" then
+			ply:ExitVehicle()
+			return
+		end
+	end
+
 	local idx = SEAT_KEYS[ button ]
 	if not idx then return end
 	local seat = ply:GetVehicle()
@@ -1024,21 +1105,17 @@ hook.Add( "PlayerButtonDown", "contention_heli_seatkeys", function( ply, button 
 	ply:EnterVehicle( target )
 end )
 
--- EDJECTION (Frostbite model): the graced pair can't collide for
--- HELI_EJECT_GRACE seconds after a bail - rules only refresh on an
--- explicit CollisionRulesChanged, hence the calls on both ends at
--- grace open and expiry (report: "after i bail i can see heli bumping
--- into me midair and stopping consecutively"). Build 98 recalibrated
--- the window: the old 0.4s WAS the "half a second" of the live report
--- "bailing out still stops the heli and takes half a second" - at
--- expiry the ballistic hull, which out-falls its ex-rider, promptly
--- caught him again and stalled on him midair. Now 1.4s: a hull at any
--- realistic bail speed is far gone before the window closes. The
--- roadkill quirk stays real after the lapse. parts lists EVERY solid
--- of the rig the ejectee must slip through (the old {hull, seat} pair
--- left the other pod solid to the ejectee)
-local EJECT_GRACE = {}
-local HELI_EJECT_GRACE = 1.4
+-- EDJECTION (Frostbite model): the grace book (EJECT_GRACE /
+-- HELI_EJECT_GRACE, shared with the Think pre-arm) makes the ejected
+-- pair no-collide for HELI_EJECT_GRACE seconds after a bail - rules
+-- only refresh on an explicit CollisionRulesChanged, hence the calls at
+-- grace open, at expiry, and at the Think pre-arm's grant birth
+-- (report: "after i bail i can see heli bumping into me midair and
+-- stopping consecutively"; build 99 live: the grant is now also
+-- PRE-WARMED for every seated occupant, so the unseat lands inside an
+-- already-graced pair whatever the transaction timing is). The
+-- roadkill quirk stays real after the lapse; parts (RigParts) lists
+-- every solid of the rig the ejectee must slip through
 hook.Add( "ShouldCollide", "contention_heli_eject_grace", function( a, b )
 	local g = EJECT_GRACE[ a ] or EJECT_GRACE[ b ]
 	if not g or g.expiry <= CurTime() then return end
@@ -1096,21 +1173,22 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 		if IsValid( vphys ) then hullVel = vphys:GetVelocity() end
 	end
 
-	-- grace open: this pair stops colliding from the bail frame itself.
-	-- FULL RIG parts: hull + this seat + every other pod aboard - the
-	-- old {hull, seat} pair left the second pod solid on the ejectee
-	local parts = { [body] = true, [vehicle] = true }
-	for _, pod in ipairs( body.Pods or {} ) do
-		parts[ pod ] = true
-	end
-	EJECT_GRACE[ ply ] = { expiry = CurTime() + HELI_EJECT_GRACE, parts = parts }
+	-- grace open: this pair stops colliding from the bail frame itself
+	-- (usually already pre-warmed by the Think loop - this path stays
+	-- authoritative, re-stamping the grant with the FULL RIG parts:
+	-- hull + this seat + every other pod aboard; the old {hull, seat}
+	-- pair left the second pod solid on the ejectee)
+	EJECT_GRACE[ ply ] = { expiry = CurTime() + HELI_EJECT_GRACE, parts = RigParts( body, vehicle ) }
 	ply:CollisionRulesChanged()
 	body:CollisionRulesChanged()
 	-- grace close: flip the rules back for both ends (the seat or the
-	-- hull may have died meanwhile - Explode tears hulls away fast)
+	-- hull may have died meanwhile - Explode tears hulls away fast).
+	-- Seated ex-riders are skipped, never torn down: if this timer
+	-- fires while a rider re-seated within the window, their
+	-- pre-warmed grant must survive
 	timer.Simple( HELI_EJECT_GRACE, function()
-		EJECT_GRACE[ ply ] = nil
 		if not IsValid( ply ) or ply:InVehicle() then return end
+		EJECT_GRACE[ ply ] = nil
 		ply:CollisionRulesChanged()
 		if IsValid( body ) then body:CollisionRulesChanged() end
 	end )
