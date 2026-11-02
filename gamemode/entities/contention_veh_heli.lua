@@ -126,7 +126,7 @@ local FLIGHT = {
 	-- normal's up-fraction separates the two surfaces (a wall side
 	-- reads |n.z| < 0.5, a deck reads near 1)
 	impactWallSpeed = 240,	-- u/s: wall-brush free-landing band (below the deck 340: walls charge damage sooner)
-	impactWallMult = 0.55,	-- x: wall-hit damage multiplier on top of the attitude multiplier (brush hits bite, they do not vaporize)
+	impactWallMult = 0.28,	-- x: wall-hit damage multiplier on top of the attitude multiplier (build 96 calibration from the receipt: two full-speed wall smashes were a kill; a 640 face now pays ~450 of 1000, mid ~260)
 	impactSkidMult = 1,	-- x: gear-first impact (hull up vs world up > 0.7)
 	impactTiltMult = 2.5,	-- x: nose / side / tilted impact (0..0.7)
 	impactFlopMult = 4,	-- x: upside-down impact (<= 0)
@@ -473,26 +473,37 @@ function ENT:Think()
 	local pilotLive = IsValid( pilot ) and pilot:Alive() or false
 
 	-- PILOT TRANSITIONS (bail / board). The bail starts the spool-down
-	-- clock (lift decays over FLIGHT.spoolDown); boarding re-arms the
-	-- spool-up window (climb returns over FLIGHT.spoolUp) and re-seats
-	-- the chase onto the REAL pose - the engine may have rotated the
-	-- hull while it was physical (spool state, blast, uneven deck)
-	if pilotLive and not self.conHadPilot then
+	-- clock (lift decays over FLIGHT.spoolDown). The spool-UP window
+	-- re-arms ONLY on a genuinely fresh board: the rotor is a HULL
+	-- state, not a seat state - a seat swap (build 96 live: pilot ->
+	-- gunner -> pilot restarted the audio AND dead-legged the climb)
+	-- crosses a 1-tick vacancy and must not re-stamp; only a vacancy
+	-- of 0.6s+ (the conOccupiedUntil stamp) reads as a fresh rotor.
+	-- The board branch still re-seats the chase onto the REAL pose -
+	-- the engine may have rotated the hull while it ran bare
+	-- (spool state, blast, uneven deck)
+	local anyOccupant = pilotLive or ( IsValid( gunner ) and gunner:Alive() )
+	if anyOccupant and not self.conHadOccupant
+		and now > ( self.conOccupiedUntil or 0 ) + 0.6 then
 		self.conSpoolUp = now + FLIGHT.spoolUp
 		self.conBailT = nil
 		self.aimYaw = self:GetAngles().yaw
 		self.aimPitch = math.Clamp( math.NormalizeAngle( self:GetAngles().pitch ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
+	end
+	if anyOccupant then
+		self.conOccupiedUntil = now
 	elseif not pilotLive and self.conHadPilot then
 		self.conBailT = now
 	end
 	self.conHadPilot = pilotLive
+	self.conHadOccupant = anyOccupant
 
 	-- abandonment cleanup (Frostbite post-crash rules): a FLOWN hull
 	-- standing empty (both seats) and on its gear for FLIGHT.abandonTime
 	-- is destroyed so its spawner's respawn cycle continues. Fresh
 	-- spawnmarker hulls never start it (conHadPilot gate) and anyone in
 	-- either seat keeps it alive
-	local bothEmpty = not pilotLive and not ( IsValid( gunner ) and gunner:Alive() )
+	local bothEmpty = not anyOccupant
 	-- flown-ness reads conHadPilot OR the bail clock: on the tick a pilot
 	-- DIES the aliveness flag has already flipped (the transition block
 	-- above) - conBailT carries the "was flown" truth for the sniped
@@ -779,12 +790,10 @@ function ENT:Think()
 	-- remaining rotor lift (Frostbite: engine cutoff + spool-down) -
 	-- instead of cutting dead on the exit frame, and stops when the
 	-- decay finishes or the last live occupant leaves.
-	local anyOccupant = pilotLive or ( IsValid( gunner ) and gunner:Alive() )
-	-- seat-change bridge (build 95 live report: pilot -> gunner -> pilot
-	-- restarted the audio): the seat swap lands one tick AFTER the exit,
-	-- so a single empty tick decayed the pitch and re-board snapped it
-	-- back - the loop now survives a 0.6s occupancy gap untouched
-	if anyOccupant then self.conOccupiedUntil = now end
+	-- seat-change bridge (build 95 live: pilot -> gunner -> pilot
+	-- restarted the audio): the loop survives a 0.6s occupancy gap; the
+	-- conOccupiedUntil stamp itself now lives in the transitions block
+	-- above, shared with the rotor spool-up rule
 	local audioLive = anyOccupant or now < ( self.conOccupiedUntil or 0 ) + 0.6
 	if not self.engineSound then
 		self.engineSound = CreateSound( self, ROTOR_SND )
@@ -798,7 +807,11 @@ function ENT:Think()
 		-- after the full Stop() was the only path that restored pitch
 		local boardFactor = 1
 		if self.conSpoolUp and now < self.conSpoolUp then
-			boardFactor = math.Clamp( 1 - ( self.conSpoolUp - now ) / FLIGHT.spoolUp, 0.05, 1 )
+			-- audible spool floor 0.3 (build 96 live: fresh boards read
+			-- as "no audio at all" - the 0.05 floor kept them near-silent
+			-- for the whole 3s ramp; the CLIMB authority keeps its own
+			-- full 0->1 window untouched)
+			boardFactor = 0.3 + 0.7 * math.Clamp( 1 - ( self.conSpoolUp - now ) / FLIGHT.spoolUp, 0, 1 )
 		end
 		if not self.engineOn then
 			self.engineSound:Play()
@@ -1204,6 +1217,32 @@ hook.Add( "EntityTakeDamage", "contention_heli_blasttoss", function( target, dmg
 	if dir:LengthSqr() <= 0 then dir = Vector( 0, 0, 1 ) else dir:Normalize() end
 	local dv = math.min( HELI_BLAST_KICK_VPS * dmg, 200 )
 	phys:ApplyForceOffset( dir * ( phys:GetMass() * dv ), dmginfo:GetDamagePosition() )
+end, 100 )
+
+-- Quirk #11 direct guarantee (build 96 live: a wall-smash hull exploded
+-- and the PILOT WALKED AWAY, quirk 11 exists precisely so this cannot
+-- happen). The hull's death sweep (funnel-side, sv_vehicles) clears the
+-- registry and re-hurts its riders through the same EntityTakeDamage
+-- chain with THE HULL AS THE ATTACKER and con_vhp already stamped 0 -
+-- which link dropped that 10000-dmg call was never pinned (the
+-- gamemode's own PlayerShouldTakeDamage rules statically allow a
+-- vehicle attacker). The kill is pinned
+-- here instead, at the head of the chain, judged by the one marker the
+-- sweep cannot fail to leave: hull class + hull hp at 0 + a player
+-- target. A live hull's own contact damage lands on the VEHICLE, never
+-- on a player, so this cannot false-fire on healthy hulls.
+hook.Add( "EntityTakeDamage", "contention_heli_riderdeath", function( target, dmginfo )
+	if not SERVER or not IsValid( target ) or not target:IsPlayer() then return end
+	local att = dmginfo:GetAttacker()
+	if not IsValid( att ) or att:GetClass() ~= "contention_veh_heli" then return end
+	if att:GetNWFloat( "con_vhp", -1 ) > 0 then return end
+	if dmginfo:GetDamage() < 1000 then return end
+	-- the sweep fires per rider; Kill() is deterministic regardless of
+	-- what any downstream channel does with the damage. Priority 100:
+	-- same head-of-chain placement the blast hook argues for - a hook
+	-- that returns true for the rider before us eats this call sight
+	-- unseen
+	target:Kill()
 end, 100 )
 
 function ENT:OnRemove()
