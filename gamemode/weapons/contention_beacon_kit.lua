@@ -62,8 +62,10 @@ function SWEP:PrimaryAttack()
 	beacon:SetupForPlayer( ply )
 
 	ply:EmitSound( "Weapon_PhysCannon.Pickup", 80 )
-	CON.ChatAll( CON.TeamName( ply:Team() ) .. " planted a squad beacon! Watch for new spawns." )
-
+	-- quirk list #22: the plant broadcast WAS global (CON.ChatAll to the
+	-- whole server) - the quirk's own text orders removal when it turns
+	-- out global, and it is; only the placer's private confirmation (the
+	-- "Respawn beacon deployed" line from SetupForPlayer) remains.
 	ply:StripWeapon( "contention_beacon_kit" )
 end
 
