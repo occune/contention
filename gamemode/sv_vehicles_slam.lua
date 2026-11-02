@@ -41,31 +41,38 @@
 --     kill to any survivor AFTER the remove's eject emptied the seat,
 --     when damage lands on the player proper.
 --
--- FIRST-PASS CURVE (a receipt-calibration round in the build 95 pattern is
--- expected): full-throttle wall slams should carve a real, visible chunk
--- and leave the hull limping - not dead. The 240 wall gate pays
--- 6 hp per u/s through a per-type armor weight (apc 1.0, jeep 0.3): an
--- APC ramming a building flat-out (~300 u/s) reads 360 of its 1500, and
--- the buggy's same raw line lands at a third of that weight against 700.
--- Send console receipts and the curve gets retuned like the heli's was.
+-- FIRST-PASS CURVE, TUNED (build 102 receipts, all three matched the book
+-- to the point - the mechanism is proven, the constants were wrong for a
+-- GROUND envelope): (804-240)x6x1.0 = 3384, (702-240)x6x0.3 = 831,
+-- (584-240)x6 = 2066 - both reads gibbed, and the RECEIPTS explain why:
+-- ground hulls operate at 584-804 u/s, INSIDE the heli's 240 gate, so the
+-- heli-speed curve was a guaranteed kill at cruise. Re-calibrated to that
+-- band: gate 500, 2.5 hp per u/s, armor back to 1.0/1.0 (the hp tiers
+-- alone scale the fractions - the buggy dies at >= ~780 u/s, the APC at
+-- >= ~1040). Expected reads on the SAME three receipts under the new
+-- curve: apc 804 -> 760 of 1500 (51%, heavy limp), jeep 702 -> 505 of 700
+-- (72%, near-death - one more ends it), apc 584 -> 210 of 1500 (14%, a
+-- real chip). More receipts and this curve keeps rounding off.
 --
 -- THE HELI IS SKIPPED: it already interjects EVERY
 -- world contact with its own script (grounding + damage); a second book
 -- here would double-charge every heli hit.
 
 local SLAM = {
-	wallGate  = 240,	-- u/s: wall arrivals under this are free roll-ins
-	floorGate = 320,	-- u/s: floor contact branch (landings, curbs)
-	dmgPerU   = 6,		-- hp per u/s of normal impact beyond the gate
+	wallGate  = 500,	-- u/s: receipt-set for the GROUND band (build 102
+						-- live: the hulls ram at 584/702/804 u/s - the heli's
+						-- 240 gate sat inside their CRUISE, so every wall
+						-- was a death); a head-on beyond this pays 2.5/u/s
+	floorGate = 400,	-- u/s: floor contact branch (landings, curbs)
+	dmgPerU   = 2.5,	-- hp per u/s of normal impact beyond the gate
 	armor = {
-		-- per-type weight on the shared curve (build 101 live: the jeep
-		-- "explodes immediately, too aggressive" - an ABSOLUTE curve is
-		-- unjust between a 1500-hp armored rig and a 700-hp buggy: one
-		-- ~600 u/s ram was 2256 raw points against 700). 0.3 makes a
-		-- full-tilt buggy wall pancake a ~650-point limp, not a gib,
-		-- while the armored APC stays at full receipt weight
+		-- per-type weight on the shared curve. The receipts RE-WEIGHTED
+		-- this from the blind first pass (jeep was 0.3): ground hulls all
+		-- live the same 584-804 u/s band, so the hp tiers alone scale the
+		-- fractions and both read 1.0 - the buggy dies at >= ~780 u/s
+		-- rams, the APC at >= ~1040 (the tank, doing its job)
 		apc  = 1.0,
-		jeep = 0.3,
+		jeep = 1.0,
 	},
 	floorMult = 0.4,	-- landings pay less than a standing wall slam
 	flopMult  = 2.0,	-- a flipped (roof-first) hull pays double
