@@ -760,11 +760,23 @@ function ENT:Think()
 	if not self.engineSound then
 		self.engineSound = CreateSound( self, ROTOR_SND )
 	end
-	if pilotLive and not self.engineOn then
-		self.engineSound:Play()
-		self.engineSound:ChangePitch( 100, 0 ) -- a re-board restart restores run pitch
-		self.engineOn = true
-	elseif self.engineOn and not pilotLive then
+	if pilotLive then
+		-- board audio follows the ROTOR's own spool-up clock - the same
+		-- window the climb authority uses. Build 91 live report: entering
+		-- a still-flying bailed hull played NOTHING - the sound object
+		-- was alive at its spooled-down pitch (about 40, near-silent)
+		-- with no branch to recover it, and a re-board that arrives
+		-- after the full Stop() was the only path that restored pitch
+		local boardFactor = 1
+		if self.conSpoolUp and now < self.conSpoolUp then
+			boardFactor = math.Clamp( 1 - ( self.conSpoolUp - now ) / FLIGHT.spoolUp, 0.05, 1 )
+		end
+		if not self.engineOn then
+			self.engineSound:Play()
+			self.engineOn = true
+		end
+		self.engineSound:ChangePitch( 40 + 60 * boardFactor, 0 )
+	elseif self.engineOn then
 		if lift > 0 then
 			self.engineSound:ChangePitch( 40 + 60 * lift, 0 )
 		else
@@ -940,7 +952,26 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 	if not exitSpot then return end
 
 	local seatPos = vehicle:GetPos()
-	local desired = body:LocalToWorld( exitSpot.pos )
+	-- The offsets live in the HULL'S LOCAL frame: a pitched or rolled
+	-- hull ROTATES that frame, and the world spot can land half-inside
+	-- the collision mesh (live build 91 report: "i feel like the hull
+	-- collides with me for a sec" - the 0.4s no-collide grace then hides
+	-- the overlap until expiry, and the solver POPS the rider out at
+	-- grace close instead). Widen the spot along the planar axis it
+	-- already leans outside of, by a player capsule radius + slack:
+	-- outside in the ROTATED local frame is provably outside the
+	-- rotated hull at ANY attitude (the OBB's faces rotate with it)
+	local lv = Vector( exitSpot.pos.x, exitSpot.pos.y, exitSpot.pos.z )
+	local mins, maxs = body:OBBMins(), body:OBBMaxs()
+	local pad = 18
+	local exX = lv.x >= 0 and ( lv.x - maxs.x ) or ( mins.x - lv.x )
+	local exY = lv.y >= 0 and ( lv.y - maxs.y ) or ( mins.y - lv.y )
+	if exY >= exX then
+		lv.y = lv.y >= 0 and ( maxs.y + pad ) or ( mins.y - pad )
+	else
+		lv.x = lv.x >= 0 and ( maxs.x + pad ) or ( mins.x - pad )
+	end
+	local desired = body:LocalToWorld( lv )
 	-- trace so walls and other hull geometry never block the exit
 	local tr = util.TraceLine( { start = seatPos, endpos = desired, filter = { body, vehicle }, mask = MASK_SOLID } )
 	local pos = tr.Hit and ( tr.HitPos - tr.Normal * 18 ) or desired
@@ -1051,9 +1082,17 @@ end
 -- impact force's direction turns into a blast-kick impulse applied AT
 -- the damage position (torque included - real detonations tip as well
 -- as shove). Kick scales with the damage dealt (u/s of toss per point,
--- capped), so a hard hit regularly sends the hull off its band and the
--- mapped-arrival rules decide the landing: a violent knock can end in
--- a crash-landing by the same book.
+-- capped), so a hard hit regularly sends the hull off its band.
+-- Build 91 live report "heli RPG doesn't do any damage": the vehicle
+-- funnel (contention_vehiclehealth) RETURNS TRUE on every live-vehicle
+-- hit, which ends GMod's EntityTakeDamage chain on the spot - anything
+-- registered after it (this hook, once) never ran for OWN-TEAM hits
+-- (the funnel's friendly-fire gate) and randomly for enemy hits.
+-- Registered here with a priority so it runs BEFORE the funnel, and
+-- same-team blast damage is carried into CON.Vehicles.ApplyDamage by
+-- this same gate the funnel would have honored (mirrored exactly, so
+-- the funnel blocking the same hit again is impossible; ApplyDamage
+-- self-honors the fresh-spawn grace)
 local HELI_BLAST_KICK_VPS = 1.5	-- u/s of toss per point of blast damage
 hook.Add( "EntityTakeDamage", "contention_heli_blasttoss", function( target, dmginfo )
 	if not IsValid( target ) or target:GetClass() ~= "contention_veh_heli" then return end
@@ -1062,11 +1101,15 @@ hook.Add( "EntityTakeDamage", "contention_heli_blasttoss", function( target, dmg
 	if not IsValid( phys ) then return end
 	local dmg = dmginfo:GetDamage()
 	if dmg <= 0 then return end
+	local attacker = dmginfo:GetAttacker()
+	if CON.IsPlayer( attacker ) and attacker:Team() == target:GetNWInt( "con_owner", 0 ) then
+		CON.Vehicles.ApplyDamage( target, dmginfo )
+	end
 	local dir = dmginfo:GetDamageForce()
 	if dir:LengthSqr() <= 0 then dir = Vector( 0, 0, 1 ) else dir:Normalize() end
 	local dv = math.min( HELI_BLAST_KICK_VPS * dmg, 200 )
 	phys:ApplyForceOffset( dir * ( phys:GetMass() * dv ), dmginfo:GetDamagePosition() )
-end )
+end, 100 )
 
 function ENT:OnRemove()
 	-- out-of-band removal backstop (quirk #11): the system's own teardowns
