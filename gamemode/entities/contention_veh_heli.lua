@@ -681,7 +681,29 @@ function ENT:Think()
 				-- keeps the authored glide until the blade dies
 				local speed = vel:Length()
 
-				if speed > FLIGHT.passiveSpeed then
+				-- PASSIVE vs GLIDE split (build 97 live: "swapping seats
+				-- from pilot to gunner at top speed immediately rotates
+				-- the hull into the free falling", and "after doing that
+				-- for a couple of times makes the hull wiggle again"):
+				-- the raw rigidbody hand-off runs for a GENUINELY
+				-- ABANDONED hull only - no live occupant left in either
+				-- seat. A swap leaves an occupant aboard (the gunner
+				-- seat), and handing THAT hull to the engine made a
+				-- 2400 kg fuselage under gravity with no steering tumble
+				-- on the exit tick; every return trip then re-entered
+				-- from a ballistic gap and snapped the chase's stale
+				-- pre-swap setpoint onto the tumbled real pose - snap
+				-- and fight each round trip, exactly the returning
+				-- wiggle. Health was probed as a suspect and is
+				-- UNCOUPLED: con_vhp feeds the burn band (Ignite/
+				-- Extinguish + funnel bleed), the rider-death gate and
+				-- prints only - no physics reader anywhere. An occupied
+				-- hull rides the authored spool-down glide below
+				-- instead: gravity off, drag decay, ramping sink - the
+				-- same gentle book a hover bail gets - so re-boarding
+				-- the pilot seat finds an untumbled, still-authored
+				-- hull (no angle snap; the climb clock stays hot)
+				if speed > FLIGHT.passiveSpeed and not anyOccupant then
 					-- PASSIVE: beyond rotor flight speed this is a plain
 					-- rigidbody the ENGINE arbitrates - gravity ON, zero
 					-- authoring (targetVel stays nil, which skips the
