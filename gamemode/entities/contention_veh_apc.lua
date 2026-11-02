@@ -478,11 +478,23 @@ function ENT:FireTurret( shooter )
 			-- bullet's real hitpos, Normal = the fire dir; the 4th
 			-- bool skips the prediction filter (util.Effect's
 			-- own note recommends it when dispatching from the server)
+			--
+			-- Scale IS the travel speed for this effect (the client
+			-- TracerCallback reads m_flScale as the bullet velocity,
+			-- fx_tracer.cpp; SDK vehicle_jeep.cpp feeds its own
+			-- cannon tracer 6500 through UTIL_Tracer the same way).
+			-- Unset it defaults to 5000 u/s - at this turret's 0.14s
+			-- cadence and typical ranges the streak lives
+			-- 0.2-0.6s and 3-4 crawlers stack on screen (quirk 24,
+			-- live: "every shot, persist, move really slow"). 12000
+			-- lands the streak in 0.08-0.2s: one fast autocannon
+			-- read, damage already hitscan-instant
 			local fx = EffectData()
 			fx:SetStart( src )
 			fx:SetOrigin( tr.HitPos )
 			fx:SetNormal( dir:GetNormalized() )
 			fx:SetEntity( body )
+			fx:SetScale( 12000 )
 			util.Effect( "Tracer", fx, true, true )
 			if not isEnemyOf( tr.Entity, shooter, self ) then return { damage = false } end
 		end,
