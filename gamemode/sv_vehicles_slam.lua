@@ -31,24 +31,42 @@
 --     slammed hull rides the exact health/NW/console book, honors the
 --     2s fresh-spawn grace it re-checks below, and Explodes itself at
 --     zero hp like every other damage channel.
+--   * RIDER NET: the funnel's own driver sweep deals its 10000-point kill
+--     to the driver WHILE THE DRIVER IS SEATED - engine vehicles channel
+--     occupant damage through the vehicle itself (the SDK's occupant
+--     damage routing), so that kill can be re-deposited into the hull
+--     being torn down and the driver pops out ALIVE (build 101 live on
+--     the jeep). The seat book below knows every boarding of a con
+--     vehicle body, and the ContentionVehicleDestroyed net re-serves the
+--     kill to any survivor AFTER the remove's eject emptied the seat,
+--     when damage lands on the player proper.
 --
 -- FIRST-PASS CURVE (a receipt-calibration round in the build 95 pattern is
 -- expected): full-throttle wall slams should carve a real, visible chunk
--- and leave the hull limping - not dead. At the 240 wall gate with
--- 6 hp per u/s, an APC ramming a building flat-out (~300 u/s) pays 360 of
--- its 1500, and the same absolute line against the 700-hp jeep reads just
--- over half its health. Send console receipts and the curve gets retuned
--- like the heli's was.
+-- and leave the hull limping - not dead. The 240 wall gate pays
+-- 6 hp per u/s through a per-type armor weight (apc 1.0, jeep 0.3): an
+-- APC ramming a building flat-out (~300 u/s) reads 360 of its 1500, and
+-- the buggy's same raw line lands at a third of that weight against 700.
+-- Send console receipts and the curve gets retuned like the heli's was.
 --
--- THE HELI IS SKIPPED: it already interjects EVERY world contact with its
--- own script (grounding + damage); a second book here would double-charge
--- every heli hit.
+-- THE HELI IS SKIPPED: it already interjects EVERY
+-- world contact with its own script (grounding + damage); a second book
+-- here would double-charge every heli hit.
 
 local SLAM = {
 	wallGate  = 240,	-- u/s: wall arrivals under this are free roll-ins
 	floorGate = 320,	-- u/s: floor contact branch (landings, curbs)
 	dmgPerU   = 6,		-- hp per u/s of normal impact beyond the gate
-	wallMult  = 1.0,	-- the named slam: a wall punch pays in full
+	armor = {
+		-- per-type weight on the shared curve (build 101 live: the jeep
+		-- "explodes immediately, too aggressive" - an ABSOLUTE curve is
+		-- unjust between a 1500-hp armored rig and a 700-hp buggy: one
+		-- ~600 u/s ram was 2256 raw points against 700). 0.3 makes a
+		-- full-tilt buggy wall pancake a ~650-point limp, not a gib,
+		-- while the armored APC stays at full receipt weight
+		apc  = 1.0,
+		jeep = 0.3,
+	},
 	floorMult = 0.4,	-- landings pay less than a standing wall slam
 	flopMult  = 2.0,	-- a flipped (roof-first) hull pays double
 	deafness  = 0.1,	-- s: multi-contact bursts read as one paid hit
@@ -61,7 +79,7 @@ hook.Add( "EntityRemoved", "contention_veh_slam_deaf", function( ent )
 	DEAF[ ent ] = nil
 end )
 
-local function SlamBook( ent, data )
+local function SlamBook( ent, data, body )
 	if not CON.Vehicles.IsLive( ent ) then return end
 	if not data.HitEntity:IsWorld() then return end
 
@@ -84,13 +102,16 @@ local function SlamBook( ent, data )
 
 	-- paid: stamp the burst window NOW, before any damage work
 	DEAF[ ent ] = now + SLAM.deafness
+	-- attitude reads off the BODY that touched (the registry entity of a
+	-- composed rig is an inert stub parented to it)
 	local mult = 1
-	if ent:GetUp().z < 0 then mult = SLAM.flopMult end
-	mult = mult * ( wall and SLAM.wallMult or SLAM.floorMult )
-	local dmg = ( nv - gate ) * SLAM.dmgPerU * mult
+	if body:GetUp().z < 0 then mult = SLAM.flopMult end
+	if not wall then mult = mult * SLAM.floorMult end
+	local armor = SLAM.armor[ ent:GetNWString( "con_vehtype", "?" ) ] or 1
+	local dmg = ( nv - gate ) * SLAM.dmgPerU * mult * armor
 	print( string.format(
-		"[Contention] %s impact: %.0f u/s vs %s (mult %.2fx), %.0f damage.",
-		ent:GetNWString( "con_vehtype", "?" ), nv, wall and "wall" or "floor", mult, dmg ) )
+		"[Contention] %s impact: %.0f u/s vs %s (mult %.2fx, armor %.2fx), %.0f damage.",
+		ent:GetNWString( "con_vehtype", "?" ), nv, wall and "wall" or "floor", mult, armor, dmg ) )
 	-- through the engine path so the funnel owns health, prints, effect
 	-- and the explode-at-zero: never a direct registry-st.hp write
 	ent:TakeDamage( dmg, ent, ent )
@@ -98,7 +119,83 @@ end
 
 hook.Add( "ContentionVehicleSpawned", "contention_veh_slam", function( ent, vehKey )
 	if not IsValid( ent ) or vehKey == "heli" then return end
-	ent:AddCallback( "PhysicsCollide", function( _, data )
-		SlamBook( ent, data )
+	-- THE SOLID I CONTACT: the registry entity is a bookkeeping STUB for
+	-- composed rigs - the APC's stub is SOLID_NONE and not solid at all
+	-- (Initialize), so a callback hung ONLY on it can never fire (build
+	-- 101 live: "no damage at all"). The touching tree is the engine body
+	-- the stub spawned and parents (self.engine), which walkers below
+	-- hang the same book on; single-body rigs (the jeep) register under
+	-- the registry entity itself
+	local bodies = { ent }
+	if IsValid( ent.engine ) then
+		bodies[ #bodies + 1 ] = ent.engine
+	end
+	for _, body in ipairs( bodies ) do
+		body:AddCallback( "PhysicsCollide", function( _, data )
+			SlamBook( ent, data, body )
+		end )
+	end
+end )
+
+-- RIDER NET (see header): books every boarding of a con-vehicle body by
+-- PLAYER identity, and re-serves the kill to survivors after the
+-- registry's own sweep - the funnel's kill deals its 10000 points to the
+-- driver WHILE THE DRIVER IS SEATED, and engine vehicles route seated
+-- occupant damage through the vehicle itself, so that kill can vanish
+-- into the hull being torn down (build 101 live: "the jeep explodes...
+-- also does not kill the driver")
+local OCCUPANTS = {}
+local function SeatBody( veh )
+	-- resolve the boarding to its REGISTRY entity through the con_vehicle
+	-- NW that the pods and engine bodies carry; direct engine seats (the
+	-- jeep) fall back to the seat itself, which IS the registry entity
+	local body = veh.GetNWEntity and veh:GetNWEntity( "con_vehicle" ) or nil
+	return IsValid( body ) and body or veh
+end
+hook.Add( "PlayerEnteredVehicle", "contention_veh_slam_seat", function( ply, veh )
+	if IsValid( veh ) then
+		OCCUPANTS[ ply ] = SeatBody( veh )
+	end
+end )
+hook.Add( "PlayerLeaveVehicle", "contention_veh_slam_seat", function( ply, veh )
+	if not IsValid( veh ) then return end
+	if OCCUPANTS[ ply ] ~= SeatBody( veh ) then return end
+	-- hold the booking one tick before stamping it out: the seat swap
+	-- (leave + enter in the same tick) must not walk away with a dead
+	-- book, and the destroy-eject (the engine empties the seat while the
+	-- hull is being torn down) must NOT clear it before the rider net's
+	-- sweep runs - the remove and that hook fire on the SAME tick, this
+	-- timer only lands on the next
+	timer.Simple( 0, function()
+		if not IsValid( ply ) then return end
+		if ply:InVehicle() then
+			-- re-book from ground truth: same-tick swaps and the router's
+			-- occasional missing PlayerEnteredVehicle both heal here
+			local seat = ply:GetVehicle()
+			if IsValid( seat ) then
+				OCCUPANTS[ ply ] = SeatBody( seat )
+			end
+			return
+		end
+		OCCUPANTS[ ply ] = nil
 	end )
+end )
+hook.Add( "ContentionVehicleDestroyed", "contention_veh_slam_ridernet", function( veh )
+	-- the hull is ALREADY removed when this fires: match the booking by
+	-- identity and serve the kill to survivors - they are unseated now,
+	-- so the damage lands on the player proper instead of forwarding
+	-- into the dead hull's engine health
+	local served = 0
+	for ply, body in pairs( OCCUPANTS ) do
+		if body == veh and IsValid( ply ) and ply:Alive() then
+			OCCUPANTS[ ply ] = nil
+			served = served + 1
+			CON.Damage( ply, 10000, veh, veh, DMG_BLAST )
+		end
+	end
+	if served > 0 then
+		print( string.format(
+			"[Contention] Rider net: served the 10000-point kill to %d survivor(s) of a destroyed vehicle (the funnel's sweep missed them).",
+			served ) )
+	end
 end )
