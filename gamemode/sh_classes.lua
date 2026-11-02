@@ -8,9 +8,14 @@ CON.Classes = {
 		speeds = { walk = 160, run = 290 },
 		health = 100,
 		armor = 25,
+		-- Resistance classes wear the REBEL citizen family (models/player/
+		-- group03, HL2's "Rebel" type; quirk list #21 - the old group01
+		-- selection was the plain City 17 citizen look). Assault also
+		-- carries the medkit, so it takes group03m (the rebel-MEDIC
+		-- variant: cross present in HL2's retail palette).
 		model = {
 			[CON.TEAM_COMBINE] = "models/player/combine_soldier.mdl",
-			[CON.TEAM_RESISTANCE] = "models/player/group01/male_07.mdl",
+			[CON.TEAM_RESISTANCE] = "models/player/group03m/male_07.mdl",
 		},
 		loadout = {
 			[CON.TEAM_COMBINE] = { "contention_smg", "weapon_pistol", "weapon_medkit", "contention_stim", "weapon_frag" },
@@ -27,7 +32,7 @@ CON.Classes = {
 		armor = 50,
 		model = {
 			[CON.TEAM_COMBINE] = "models/player/combine_soldier.mdl",
-			[CON.TEAM_RESISTANCE] = "models/player/group01/male_02.mdl",
+			[CON.TEAM_RESISTANCE] = "models/player/group03/male_02.mdl",
 		},
 		loadout = {
 			[CON.TEAM_COMBINE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_gunship_smoke", "weapon_frag" },
@@ -47,7 +52,7 @@ CON.Classes = {
 		armor = 25,
 		model = {
 			[CON.TEAM_COMBINE] = "models/player/combine_soldier.mdl",
-			[CON.TEAM_RESISTANCE] = "models/player/group01/male_03.mdl",
+			[CON.TEAM_RESISTANCE] = "models/player/group03/male_03.mdl",
 		},
 		loadout = {
 			[CON.TEAM_COMBINE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_welder", "contention_rpg", "weapon_frag" },
@@ -64,7 +69,7 @@ CON.Classes = {
 		armor = 0,
 		model = {
 			[CON.TEAM_COMBINE] = "models/player/combine_soldier_prisonguard.mdl",
-			[CON.TEAM_RESISTANCE] = "models/player/group01/male_06.mdl",
+			[CON.TEAM_RESISTANCE] = "models/player/group03/male_06.mdl",
 		},
 		loadout = {
 			[CON.TEAM_COMBINE] = { "contention_sniper", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
