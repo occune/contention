@@ -88,7 +88,8 @@ local HEAT = {}
 
 hook.Add( "ContentionVehicleSpawned", "contention_tau_heat_seed", function( ent, vehKey )
 	if vehKey ~= "jeep" or not IsValid( ent ) then return end
-	HEAT[ ent ] = { probe = nil, heat = 0, locked = 0, armed = true, pad = false }
+	HEAT[ ent ] = { probe = nil, heat = 0, locked = 0, armed = true, pad = false,
+		diagUsed = false, diagUntil = 0, diagNext = 0 }
 end )
 
 hook.Add( "EntityRemoved", "contention_tau_heat_state", function( ent )
@@ -134,6 +135,32 @@ hook.Add( "Think", "contention_tau_heat_gate", function()
 		local now = CurTime()
 		local save = veh.GetSaveTable and veh:GetSaveTable() or nil
 		local field = save and save.m_flCannonTime or nil
+
+		-- DIAGNOSTIC WINDOW (build 113): the probe proved the field EXISTS,
+		-- but the no-lock tickets say heat never accumulates - and the
+		-- detector can only be debugged in values, not words. The driver's
+		-- first LMB hold opens a 1-second window printing 8 samples: the raw
+		-- m_flCannonTime number, its RESIDUE against now, and the gauge.
+		--_possible readings: residue ~+0.2 jumping per shot - the route is
+		-- sound and the bug is in my logic; field static - this fork's
+		-- cannon does not write through this field (route dead); a
+		-- non-comparable clock (relative time) - one conversion revives.
+		local driver = veh:GetDriver()
+		if not st.diagUsed and IsValid( driver ) and driver:KeyDown( IN_ATTACK ) then
+			st.diagUsed = true
+			st.diagUntil = now + 1
+			st.diagNext = 0
+			print( "[Contention] tau heat diag window open (1s, 8 samples):" )
+		end
+		if st.diagUsed and now < st.diagUntil and now >= st.diagNext then
+			st.diagNext = now + 0.125
+			local residue = ( field ~= nil ) and ( field - now ) or 0
+			print( string.format( "[Contention] tau heat diag: now=%.2f field=%s residue=%+.2f heat=%.2f",
+				now,
+				field ~= nil and string.format( "%.2f", field ) or "nil",
+				residue,
+				st.heat ) )
+		end
 
 		-- vent service: the penalty expired - gauge resets EMPTY, pad lifts
 		if st.locked ~= 0 and now >= st.locked then
