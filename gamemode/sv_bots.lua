@@ -108,7 +108,7 @@ function CON.Bots.Sync()
 	local gen = CON.Bots.syncGen
 
 	-- prune dead handles
-	for bot, state in pairs( CON.Bots.bots ) do
+	for bot in pairs( CON.Bots.bots ) do
 		if not IsValid( bot ) then CON.Bots.bots[ bot ] = nil end
 	end
 	for _, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
@@ -555,7 +555,7 @@ function CON.Bots.RingSlot( cp, entIndex )
 	return base
 end
 
--- Behavior update (heavy, 0.2s cadence) -------------------------------------
+-- Behavior update (heavy, 0.25s cadence) -------------------------------------
 function CON.Bots.UpdateBehavior( ply, state )
 	if not ply:Alive() then
 		state.target = nil
@@ -586,10 +586,6 @@ function CON.Bots.UpdateBehavior( ply, state )
 					state.kitSwapAt = CurTime() + 1.2
 				end
 			elseif ply:HasWeapon( "contention_beacon_kit" ) and math.random( 3 ) == 1 then
-				local haveBeacon = nil
-				for _, b in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
-					if b:GetNWInt( "con_owner", 0 ) == myTeam then haveBeacon = b end
-				end
 				ply:SelectWeapon( "contention_beacon_kit" )
 				state.fireKit = true
 				state.kitSwapAt = CurTime() + 1.2
@@ -633,7 +629,7 @@ function CON.Bots.Drive( ply, cmd )
 
 	-- prune dead/removed targets immediately: a corpse is a perfectly valid
 	-- entity, so without this a bot keeps firing at a death spot until the
-	-- (0.2s cadence) behavior pass gets around to replacing the target
+	-- (0.25s cadence) behavior pass gets around to replacing the target
 	if state.target and not IsValid( state.target ) then state.target = nil end
 	if state.target and state.target:IsPlayer() and not state.target:Alive() then state.target = nil end
 
@@ -686,6 +682,14 @@ function CON.Bots.Drive( ply, cmd )
 	-- movement toward path
 	local moveTarget = nil
 	local jumpLeg = false
+	-- the waypoint-advance body is byte-identical for both arrival triggers
+	-- (climb legs advance when nearly overhead, walk legs at 76u) - one
+	-- closure keeps the two copies from drifting apart
+	local function advanceWaypoint()
+		state.pathAt = math.min( state.pathAt + 1, #state.path )
+		moveTarget = state.path[ state.pathAt ]
+		jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
+	end
 	if state.path and state.pathAt <= #state.path then
 		moveTarget = state.path[ state.pathAt ]
 		jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
@@ -901,7 +905,7 @@ end
 -- Heavy behavioral tick -----------------------------------------------------
 hook.Add( "Think", "contention_botthink", function()
 	local now = CurTime()
-	for bot, state in pairs( CON.Bots.bots ) do
+	for bot in pairs( CON.Bots.bots ) do
 		if not IsValid( bot ) then
 			CON.Bots.bots[ bot ] = nil
 		else

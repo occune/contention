@@ -48,6 +48,20 @@ function CON.Explosion( pos, radius, dmgMax, attacker, inflictor )
 	end
 end
 
+-- The consumable kit tools (turret, ammo, beacon, gunship call, headcrab
+-- shell, medkit) all open with identical viewmodel handling; one pair of
+-- helpers keeps the copies aligned. KitDeploy returns the Deploy flag.
+function CON.KitInit( swep )
+	swep:SetHoldType( swep.HoldType )
+end
+
+function CON.KitDeploy( swep )
+	swep:SetHoldType( swep.HoldType )
+	swep:SendWeaponAnim( ACT_VM_DRAW )
+	swep:SetNextPrimaryFire( CurTime() + 0.3 )
+	return true
+end
+
 -- pushes a colorized beam to clients (used for tau cannon / tracer lines)
 if SERVER then
 	-- registered later in sv_gamemode via util.AddNetworkString
@@ -80,6 +94,114 @@ if SERVER then
 	end
 end
 
+	-- The kits' place/deliver ray is one shape: an eye-origin trace down the
+	-- player's aim with the kit excluded. reach is the range, mask the trace
+	-- mask (MASK_SOLID at every current call site).
+	function CON.TraceAim( ply, reach, mask )
+		return util.TraceLine( {
+			start = ply:GetShootPos(),
+			endpos = ply:GetShootPos() + ply:GetAimVector() * reach,
+			filter = ply,
+			mask = mask,
+		} )
+	end
+
+	-- Team gate carrying the shared Combine-only chat copy.
+	function CON.RequireTeam( ply, teamId, why )
+		if ply:Team() == teamId then return true end
+		CON.Chat( ply, why )
+		return false
+	end
+
+	-- Vehicle seat combat, shared by the heli and APC hulls. Weapons aim
+	-- through the seat's CLIENT-uploaded camera angle (seat.con_aim, see
+	-- CON.VehicleOrbitView in the CLIENT block) and fall back to the
+	-- replicated eye vector - the server's own view of the shooter is the
+	-- hull-composed pointer (build 23/24 probes), which is why guessing the
+	-- aim here cannot be trusted and the upload is the real channel.
+	function CON.SeatCrosshairDir( shooter )
+		local seat = shooter:GetVehicle()
+		if IsValid( seat ) and seat.con_aim then
+			return seat.con_aim:Forward()
+		end
+		return shooter:GetAimVector()
+	end
+
+	-- Damage gate for hull-fired shots: alive, not the hull itself, not the
+	-- shooter, not the hull's own rider pods, and not the vehicle team's
+	-- players (neutral = owner 0 = hurt everyone).
+	function CON.SeatIsEnemyOf( victim, shooter, body )
+		if not IsValid( victim ) then return false end
+		if victim == body then return false end
+		if victim == shooter then return false end
+		-- own rider pods: never damage them (the hull is friendly to its seats)
+		if victim.GetNWEntity then
+			local seatOf = victim:GetNWEntity( "con_vehicle" )
+			if IsValid( seatOf ) and seatOf == body then return false end
+		end
+		-- same team as the vehicle owner (neutral = owner 0 = hurt everyone)
+		local ownerTeam = body:GetNWInt( "con_owner", 0 )
+		if ownerTeam ~= 0 and victim:IsPlayer() and victim:Team() == ownerTeam then
+			return false
+		end
+		return true
+	end
+end
+
 function CON.Clamp01( n )
 	return math.Clamp( n, 0, 1 )
+end
+
+if CLIENT then
+	-- Shared third-person vehicle orbit (heli + APC): every occupant's
+	-- camera sits behind their mouse-aim angles, anchored to the hull
+	-- center with an anti-clip trace; mouse look spins the seat's eye
+	-- angles and this view follows. The smoothed angle this client renders
+	-- is the uplink the server's weapons aim with (CON.SeatCrosshairDir) -
+	-- vars written clientside do not reach the server (the build 24 probe
+	-- read 0.0 0.0 back), hence it travels over net. Sends only when the
+	-- smoothed view changed: an idle mouse sends nothing. defDist and
+	-- defHeight are the hull's orbit defaults (overridable via its
+	-- CamDistance/CamHeight fields).
+	local camSmooth = {}
+
+	function CON.VehicleOrbitView( ply, class, defDist, defHeight )
+		local seat = ply:GetVehicle()
+		if not IsValid( seat ) then return nil end
+		local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
+		if not IsValid( body ) or body:GetClass() ~= class then return nil end
+
+		local aim = ply:EyeAngles()
+		aim = Angle( math.Clamp( aim.p, -58, 62 ), aim.y, 0 )
+		local id = body:EntIndex()
+		local sm = camSmooth[ id ] or aim
+		sm = LerpAngle( math.min( FrameTime() * 8, 1 ), sm, aim )
+		sm.r = 0
+		camSmooth[ id ] = sm
+
+		if not seat.conAimSent
+			or math.abs( sm.p - seat.conAimSent.p ) > 0.3
+			or math.abs( math.NormalizeAngle( sm.y - seat.conAimSent.y ) ) > 0.3 then
+			seat.conAimSent = Angle( sm.p, sm.y, sm.r )
+			net.Start( "contention_setvehaim" )
+			net.WriteAngle( sm )
+			net.SendToServer()
+		end
+
+		local pivot = body:WorldSpaceCenter()
+		local dist = body.CamDistance or defDist
+		local desired = pivot - sm:Forward() * dist + Vector( 0, 0, body.CamHeight or defHeight )
+
+		local tr = util.TraceLine( { start = pivot, endpos = desired, filter = { body, seat }, mask = MASK_SOLID_BRUSHONLY } )
+		if tr.Hit then
+			desired = tr.HitPos - sm:Forward() * 12
+		end
+
+		return { origin = desired, angles = sm, fov = fov }
+	end
+
+	-- camera cache cleanup when a hull is removed (one hook for every hull)
+	hook.Add( "EntityRemoved", "contention_veh_camclean", function( ent )
+		camSmooth[ ent:EntIndex() ] = nil
+	end )
 end

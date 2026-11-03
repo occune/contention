@@ -20,15 +20,12 @@ SWEP.Secondary = { ClipSize = -1, Delay = 0.3 }
 SWEP.MedTotal = 60 -- total points per kit
 
 function SWEP:Initialize()
-	self:SetHoldType( self.HoldType )
+	CON.KitInit( self )
 	if SERVER then self:SetNWInt( "con_med", self.MedTotal ) end
 end
 
 function SWEP:Deploy()
-	self:SetHoldType( self.HoldType )
-	self:SendWeaponAnim( ACT_VM_DRAW )
-	self:SetNextPrimaryFire( CurTime() + 0.3 )
-	return true
+	return CON.KitDeploy( self )
 end
 
 function SWEP:PrimaryAttack()

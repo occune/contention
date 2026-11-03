@@ -630,6 +630,23 @@ function CON.GiveLoadout( ply )
 	if primary then ply:SelectWeapon( primary ) end
 end
 
+-- Shared NPC-vs-vehicle relation sweep: turret, air support and the headcrab
+-- swarm all grant the same rule shape (owner 0 hulls get one disposition,
+-- owned ones match-or-hate, priority 90, self excluded). One sweep keeps the
+-- copies from drifting; each caller passes its own owner-0 disposition.
+function CON.RelateNPCToVehicles( ent, teamId, neutralDisp )
+	for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
+		if other ~= ent then
+			local otherOwner = other.GetNWInt and other:GetNWInt( "con_owner", 0 ) or 0
+			if otherOwner == 0 then
+				ent:AddEntityRelationship( other, neutralDisp, 90 )
+			else
+				ent:AddEntityRelationship( other, otherOwner == teamId and D_LI or D_HT, 90 )
+			end
+		end
+	end
+end
+
 -- Support turret -------------------------------------------------------------
 -- The deployable is the REAL HL2 floor turret (npc_turret_floor) and fights
 -- with its own AI; these hooks only keep team relationships fresh (players,
@@ -644,21 +661,12 @@ function CON.TurretRelations()
 					t:AddEntityRelationship( ply, ply:Team() == teamId and D_LI or D_HT, 99 )
 				end
 			end
-			-- vehicles are prop-based scripted ents; relationships apply the
-			-- same way the gunship module handles them. NEUTRAL vehicles
-			-- (owner 0, e.g. an unteammed helicopter marker) must NOT read
-			-- D_HT or every deployed turret blasts parked unclaimed helis
-			-- (live report: "bots attack it (its neutral)").
-			for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
-				if other ~= t then
-					local otherOwner = other:GetNWInt( "con_owner", 0 )
-					if otherOwner == 0 then
-						t:AddEntityRelationship( other, D_NU, 90 )
-					else
-						t:AddEntityRelationship( other, otherOwner == teamId and D_LI or D_HT, 90 )
-					end
-				end
-			end
+			-- vehicles are prop-based scripted ents; the shared sweep covers
+			-- them. NEUTRAL vehicles (owner 0, e.g. an unteammed helicopter
+			-- marker) must NOT read D_HT or every deployed turret blasts
+			-- parked unclaimed helis (live report: "bots attack it (its
+			-- neutral)") - the sweep's D_NU argument carries that lesson
+			CON.RelateNPCToVehicles( t, teamId, D_NU )
 		end
 	end
 end
@@ -904,7 +912,7 @@ function GM:CanPlayerSuicide( ply )
 end
 
 -- Client -> server receivers ------------------------------------------------
-net.Receive( "con_class", function( len, ply )
+net.Receive( "con_class", function( _, ply )
 	local id = net.ReadString()
 	if not CON.GetClass( id ) then return end
 	local changed = ply.conClass ~= id
@@ -922,7 +930,7 @@ net.Receive( "con_class", function( len, ply )
 	end
 end )
 
-net.Receive( "con_prim", function( len, ply )
+net.Receive( "con_prim", function( _, ply )
 	local id = net.ReadString()
 	local c = CON.GetClass( ply.conClass or "assault" )
 	if not c or not c.primaries or not table.HasValue( c.primaries, id ) then return end
@@ -965,7 +973,7 @@ net.Receive( "con_spawnlist", function( _, ply )
 	CON.SendSpawnList( ply )
 end )
 
-net.Receive( "con_spawn_sel", function( len, ply )
+net.Receive( "con_spawn_sel", function( _, ply )
 	local idx = net.ReadUInt( 13 )
 	local sp = ( idx ~= 0 ) and Entity( idx ) or nil
 	if not IsValid( sp ) then return end
@@ -982,7 +990,7 @@ net.Receive( "con_spawn_sel", function( len, ply )
 	end
 end )
 
-net.Receive( "con_team", function( len, ply )
+net.Receive( "con_team", function( _, ply )
 	local teamId = net.ReadUInt( 3 )
 	if not CON.IsCombatTeam( teamId ) then return end
 	if CON.Round.state == 2 then return end
@@ -997,7 +1005,7 @@ net.Receive( "con_team", function( len, ply )
 	CON.Chat( ply, "Team switched. You will respawn on " .. CON.TeamName( teamId ) .. "." )
 end )
 
-net.Receive( "con_deploy", function( len, ply )
+net.Receive( "con_deploy", function( _, ply )
 	if CON.Round.state == 2 then return end
 	if not ply:Alive() then
 		ply.conReady = true

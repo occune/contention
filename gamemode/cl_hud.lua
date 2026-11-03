@@ -71,6 +71,23 @@ local function relColor( owner, myTeam, a )
 	return Color( 255, 90, 90, a or 255 )
 end
 
+-- The shared meter slot: one 280-wide dark backing with a 276-wide inner
+-- fill inset 2px each side. Only y/tall vary per gauge; the vehicle HP,
+-- tau charge and gun heat gauges draw backing+fill in one call, while
+-- the welder bar's fill lives inside a multi-state branch and uses the
+-- backing alone. The caller keeps its own width expression (some gauges
+-- ceil, some don't).
+local function meterBacking( w, y, tall )
+	surface.SetDrawColor( 20, 20, 20, 180 )
+	surface.DrawRect( w / 2 - 140, y, 280, tall )
+end
+
+local function drawMeter( w, y, tall, fillW, fr, fg, fb, fa )
+	meterBacking( w, y, tall )
+	surface.SetDrawColor( fr, fg, fb, fa )
+	surface.DrawRect( w / 2 - 138, y + 2, fillW, tall - 4 )
+end
+
 -- Flag letter: point names read "Point A", "Point B", ... so the flag
 -- letter is the name's final character.
 local function captureLetter( cp )
@@ -176,7 +193,7 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		local owner = cp:GetNWInt( "con_owner", 0 )
 		local contested = cp:GetNWBool( "con_contested", false )
 		local col = teamColor( owner, 255 )
-		local x = startX + 0
+		local x = startX
 		startX = startX + 26
 		surface.SetDrawColor( 10, 10, 10, 200 )
 		surface.DrawRect( x, 46, 22, 22 )
@@ -359,19 +376,13 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		local hp = body:GetNWFloat( "con_vhp", 0 )
 		local maxhp = body:GetNWFloat( "con_vhpmax", 1 )
 		if hp > 0 or body:GetClass() ~= "prop_vehicle_jeep" then
-			surface.SetDrawColor( 20, 20, 20, 180 )
-			surface.DrawRect( w / 2 - 140, h - 108, 280, 20 )
-			surface.SetDrawColor( 90, 190, 255, 230 )
-			surface.DrawRect( w / 2 - 138, h - 106, 276 * math.Clamp( hp / math.max( maxhp, 1 ), 0, 1 ), 16 )
+			drawMeter( w, h - 108, 20, 276 * math.Clamp( hp / math.max( maxhp, 1 ), 0, 1 ), 90, 190, 255, 230 )
 			draw.SimpleText( "VEHICLE " .. tostring( math.ceil( hp ) ) .. " / " .. tostring( math.ceil( maxhp ) ), "DermaDefault", w / 2, h - 98, Color( 255, 255, 255 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 		end
 
 		if body:GetNWBool( "con_tau", false ) then
 			local charge = body:GetNWFloat( "con_taucharge", 0 )
-			surface.SetDrawColor( 20, 20, 20, 180 )
-			surface.DrawRect( w / 2 - 140, h - 82, 280, 14 )
-			surface.SetDrawColor( 130 + 120 * charge, 210, 255, 200 )
-			surface.DrawRect( w / 2 - 138, h - 80, 276 * charge, 10 )
+			drawMeter( w, h - 82, 14, 276 * charge, 130 + 120 * charge, 210, 255, 200 )
 		end
 
 		-- gun heat bar (BF4-style, request: "a heat bar for both APC and
@@ -382,13 +393,10 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		-- no gun (pilot/passenger seats here stay silent).
 		local heat = seat:GetNWFloat( "con_veheat", -1 )
 		if heat >= 0 then
-			surface.SetDrawColor( 20, 20, 20, 180 )
-			surface.DrawRect( w / 2 - 140, h - 66, 280, 14 )
 			if seat:GetNWBool( "con_veheatlocked", false ) then
 				-- venting: solid red slot, pulsing, with the state inside
 				local flash = 100 + 155 * ( 0.5 + 0.5 * math.sin( CurTime() * 12 ) )
-				surface.SetDrawColor( 255, 60, 40, flash )
-				surface.DrawRect( w / 2 - 138, h - 64, 276, 10 )
+				drawMeter( w, h - 66, 14, 276, 255, 60, 40, flash )
 				draw.SimpleText( "OVERHEAT - VENTING", "DermaDefaultBold", w / 2, h - 59,
 					Color( 255, 190, 180 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 			else
@@ -400,8 +408,7 @@ hook.Add( "HUDPaint", "contention_hud", function()
 				else
 					r, g = 255, 200 - 160 * ( frac - 0.6 ) / 0.4
 				end
-				surface.SetDrawColor( r, g, 60, 230 )
-				surface.DrawRect( w / 2 - 138, h - 64, math.ceil( 276 * frac ), 10 )
+				drawMeter( w, h - 66, 14, math.ceil( 276 * frac ), r, g, 60, 230 )
 			end
 		end
 	else
@@ -488,8 +495,10 @@ hook.Add( "HUDPaint", "contention_welder_hud", function()
 		owner = target:GetNWInt( "con_owner", 0 )
 	end
 
-	surface.SetDrawColor( 20, 20, 20, 180 )
-	surface.DrawRect( w / 2 - 140, h - 108, 280, 20 )
+	-- same meter slot as the in-vehicle bars: unconditional backing first
+	-- (the cooldown states draw their own text over it), the fill only in
+	-- the repair branch below
+	meterBacking( w, h - 108, 20 )
 
 	if cooling then
 		-- WELD COOLDOWN: the between-session tool rest, with its own

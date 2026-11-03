@@ -6,8 +6,6 @@ ENT.Type = "anim"
 ENT.PrintName = "Vehicle Spawn"
 ENT.Spawnable = false
 
-ENT.Model = "models/editor/angles_dummy.mdl"
-
 if SERVER then
 
 function ENT:Initialize()

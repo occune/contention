@@ -84,7 +84,7 @@ local function processCapture( cp )
 		end
 	else
 		if progress > 0 then
-			local decayscale = cp:GetNWFloat( "con_decayscale", 1/28 )
+			local decayscale = cp:GetNWFloat( "con_decayscale", 1 / 28 )
 			progress = math.max( 0, progress - decayscale * 0.2 )
 			cp:SetNWFloat( "con_progress", progress )
 			if progress == 0 then
@@ -177,21 +177,9 @@ timer.Create( "contention_airsupport_relations", 4, 0, function()
 					end
 				end
 			end
-			for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
-				if other ~= ent then
-					local otherOwner = other.GetNWInt and other:GetNWInt( "con_owner", 0 ) or 0
-					-- neutral vehicles are not prey for either side's air
-					-- support (matches the turret relation loop below);
-					-- the old binary read marked owner 0 as D_HT
-					if otherOwner == 0 then
-						ent:AddEntityRelationship( other, D_NT, 90 )
-					elseif otherOwner == entry.team then
-						ent:AddEntityRelationship( other, D_LI, 90 )
-					else
-						ent:AddEntityRelationship( other, D_HT, 90 )
-					end
-				end
-			end
+			-- neutral vehicles are not prey for air support: the old binary
+			-- read marked owner 0 as D_HT; the sweep's D_NT carries the fix
+			CON.RelateNPCToVehicles( ent, entry.team, D_NT )
 		end
 	end
 end )
@@ -265,22 +253,17 @@ local function SwarmRelations( ent, teamId, feral )
 			ent:AddEntityRelationship( ply, relative, 99 )
 		end
 	end
-	for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
-		if other ~= ent then
-			local otherOwner = other.GetNWInt and other:GetNWInt( "con_owner", 0 ) or 0
-			local relative
-			if feral then
-				-- the feral tail eats everything biological or wheeled
-				relative = D_HT
-			elseif otherOwner == 0 then
-				-- neutral-vehicle exemption: the turret's earned lesson
-				-- ("bots attack it (its neutral)") applies to crabs too
-				relative = D_NU
-			else
-				relative = otherOwner == teamId and D_LI or D_HT
+	if feral then
+		-- the feral tail eats everything biological or wheeled
+		for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
+			if other ~= ent then
+				ent:AddEntityRelationship( other, D_HT, 90 )
 			end
-			ent:AddEntityRelationship( other, relative, 90 )
 		end
+	else
+		-- neutral-vehicle exemption: the turret's earned lesson
+		-- ("bots attack it (its neutral)") applies to crabs too
+		CON.RelateNPCToVehicles( ent, teamId, D_NU )
 	end
 end
 

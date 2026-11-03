@@ -17,14 +17,11 @@ SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
 function SWEP:Initialize()
-	self:SetHoldType( self.HoldType )
+	CON.KitInit( self )
 end
 
 function SWEP:Deploy()
-	self:SetHoldType( self.HoldType )
-	self:SendWeaponAnim( ACT_VM_DRAW )
-	self:SetNextPrimaryFire( CurTime() + 0.3 )
-	return true
+	return CON.KitDeploy( self )
 end
 
 if SERVER then
@@ -34,17 +31,9 @@ function SWEP:PrimaryAttack()
 	if not IsValid( ply ) or not ply:Alive() then return end
 	self:SetNextPrimaryFire( CurTime() + 1.2 )
 
-	if ply:Team() ~= CON.TEAM_COMBINE then
-		CON.Chat( ply, "This gear is Combine-only." )
-		return
-	end
+	if not CON.RequireTeam( ply, CON.TEAM_COMBINE, "This gear is Combine-only." ) then return end
 
-	local tr = util.TraceLine( {
-		start = ply:GetShootPos(),
-		endpos = ply:GetShootPos() + ply:GetAimVector() * 4000,
-		filter = ply,
-		mask = MASK_SOLID,
-	} )
+	local tr = CON.TraceAim( ply, 4000, MASK_SOLID )
 
 	local pos = tr.Hit and tr.HitPos or ply:GetShootPos() + ply:GetAimVector() * 2000
 

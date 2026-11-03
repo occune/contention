@@ -14,14 +14,11 @@ SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
 function SWEP:Initialize()
-	self:SetHoldType( self.HoldType )
+	CON.KitInit( self )
 end
 
 function SWEP:Deploy()
-	self:SetHoldType( self.HoldType )
-	self:SendWeaponAnim( ACT_VM_DRAW )
-	self:SetNextPrimaryFire( CurTime() + 0.3 )
-	return true
+	return CON.KitDeploy( self )
 end
 
 if SERVER then
@@ -39,12 +36,7 @@ function SWEP:PrimaryAttack()
 		return
 	end
 
-	local tr = util.TraceLine( {
-		start = ply:GetShootPos(),
-		endpos = ply:GetShootPos() + ply:GetAimVector() * PLACE_RANGE,
-		filter = ply,
-		mask = MASK_SOLID,
-	} )
+	local tr = CON.TraceAim( ply, PLACE_RANGE, MASK_SOLID )
 	if not tr.Hit then
 		CON.Chat( ply, "Aim at the ground within reach to deploy." )
 		return
@@ -79,7 +71,7 @@ function SWEP:PrimaryAttack()
 	ply:SetNWInt( "con_turrets", ply:GetNWInt( "con_turrets", 0 ) + 1 )
 	ply:EmitSound( "Weapon_PhysCannon.Pickup", 80 )
 
-	StripKit( ply )
+	ply:StripWeapon( "contention_turret_kit" )
 	CON.Chat( ply, "Turret deployed." )
 end
 
@@ -87,12 +79,6 @@ function SWEP:SecondaryAttack()
 	local ply = self:GetOwner()
 	if IsValid( ply ) then
 		CON.Chat( ply, "Turrets: " .. ply:GetNWInt( "con_turrets", 0 ) .. "/" .. CON.GetConfig( "MaxTurretsPerPlayer", 2 ) )
-	end
-end
-
-function StripKit( ply )
-	if IsValid( ply ) then
-		ply:StripWeapon( "contention_turret_kit" )
 	end
 end
 

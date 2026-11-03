@@ -36,10 +36,6 @@ local function canEdit( ply )
 	return game.SinglePlayer() or ply:IsListenServerHost() or ply:IsAdmin()
 end
 
-function CON.Editor.CanEdit( ply )
-	return canEdit( ply )
-end
-
 -- Factory -------------------------------------------------------------------
 local function renumberPoints()
 	local flags = CON.FlagNames
@@ -188,9 +184,6 @@ function CON.Editor.Save()
 	local enc = function( v )
 		return { x = v.x, y = v.y, z = v.z }
 	end
-	local angEnc = function( a )
-		return { p = a.pitch, y = a.yaw, r = a.roll }
-	end
 
 	local capture = {}
 	for _, e in ipairs( CON.Register.capture ) do
@@ -260,7 +253,7 @@ function CON.Editor.Wipe( noPrint )
 end
 
 -- Net plumbing --------------------------------------------------------------
-net.Receive( "con_editor_perm", function( len, ply )
+net.Receive( "con_editor_perm", function( _, ply )
 	net.Start( "con_editor_perm_res" )
 	net.WriteBool( canEdit( ply ) )
 	net.Send( ply )
@@ -289,9 +282,17 @@ function CON.EditorEndSession( ply )
 	ply:DrawShadow( true )
 end
 
-net.Receive( "con_editor", function( len, ply )
+net.Receive( "con_editor", function( _, ply )
 	if not canEdit( ply ) then return end
 	local op = net.ReadUInt( 8 )
+
+	-- every success branch ends the same way: the placer's own line plus
+	-- both refresh rebroadcasts (deploy spawn list + editor map view)
+	local function confirmed( msg )
+		CON.Chat( ply, msg )
+		CON.BroadcastSpawnList()
+		CON.Editor.Broadcast()
+	end
 
 	-- flycam session: the editor's body freezes while their camera flies
 	if op == OP.SESSION then
@@ -357,9 +358,7 @@ net.Receive( "con_editor", function( len, ply )
 		if pos then
 			local e = CON.Editor.CreateCapture( pos )
 			if IsValid( e ) then
-				CON.Chat( ply, "Capture point placed." )
-				CON.BroadcastSpawnList()
-				CON.Editor.Broadcast()
+				confirmed( "Capture point placed." )
 			else
 				CON.Chat( ply, "Capture point failed to create (see console)." )
 			end
@@ -370,9 +369,7 @@ net.Receive( "con_editor", function( len, ply )
 		if pos then
 			local e = CON.Editor.CreateSpawn( pos, clampTeam( teamId ) )
 			if IsValid( e ) then
-				CON.Chat( ply, "Spawn point placed." )
-				CON.BroadcastSpawnList()
-				CON.Editor.Broadcast()
+				confirmed( "Spawn point placed." )
 			else
 				CON.Chat( ply, "Spawn point failed to create (see console)." )
 			end
@@ -385,9 +382,7 @@ net.Receive( "con_editor", function( len, ply )
 			if not CON.Vehicles.GetDef( veh ) then veh = "jeep" end
 			local e = CON.Editor.CreateVehicle( pos, veh, clampTeam( teamId ) )
 			if IsValid( e ) then
-				CON.Chat( ply, "Vehicle spawn placed (" .. veh .. ")." )
-				CON.BroadcastSpawnList()
-				CON.Editor.Broadcast()
+				confirmed( "Vehicle spawn placed (" .. veh .. ")." )
 			else
 				CON.Chat( ply, "Vehicle spawn failed to create (see console)." )
 			end
@@ -396,9 +391,7 @@ net.Receive( "con_editor", function( len, ply )
 		local e = readMarker()
 		if IsValid( e ) then
 			e:Remove()
-			CON.Chat( ply, "Removed." )
-			CON.BroadcastSpawnList()
-			CON.Editor.Broadcast()
+			confirmed( "Removed." )
 		end
 	elseif op == OP.MOVE then
 		local e = readMarker()
@@ -408,9 +401,7 @@ net.Receive( "con_editor", function( len, ply )
 			e:SetPos( pos )
 			e:SetAngles( angle_zero )
 			if e.ReassignLink then e:ReassignLink() end
-			CON.Chat( ply, "Moved." )
-			CON.BroadcastSpawnList()
-			CON.Editor.Broadcast()
+			confirmed( "Moved." )
 		end
 	elseif op == OP.ADJ_RADIUS then
 		local e = readMarker( true )
@@ -468,14 +459,10 @@ net.Receive( "con_editor", function( len, ply )
 		end
 	elseif op == OP.LOAD then
 		CON.Editor.LoadMapData()
-		CON.Chat( ply, "Attempted to load map data (see console for result)." )
-		CON.BroadcastSpawnList()
-		CON.Editor.Broadcast()
+		confirmed( "Attempted to load map data (see console for result)." )
 	elseif op == OP.WIPE then
 		CON.Editor.Wipe()
-		CON.Chat( ply, "All placements cleared (unsaved)." )
-		CON.BroadcastSpawnList()
-		CON.Editor.Broadcast()
+		confirmed( "All placements cleared (unsaved)." )
 	elseif op == OP.RENUMBER then
 		for _, cp in ipairs( CON.Register.capture ) do
 			if IsValid( cp ) then cp:SetNWString( "con_name", "" ) end

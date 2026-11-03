@@ -24,7 +24,6 @@ function ENT:Initialize()
 	self:SetNWFloat( "con_decayscale", 1 / CON.GetConfig( "CaptureDecayTime", 28 ) )
 
 	self.progressTeam = 0
-	self.nameIndex = 0
 
 	CON.RegisterCapture( self )
 end

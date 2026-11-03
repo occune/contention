@@ -164,7 +164,6 @@ function CON.Deploy.Build()
 		net.Start( "con_spawnlist" )
 		net.SendToServer()
 	end
-	self.refresh = refresh
 	refresh()
 
 	local refreshBtn = right:Add( "DButton" )

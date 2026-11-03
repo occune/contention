@@ -80,6 +80,12 @@ local function startSession()
 	CON.EditorClient.Build()
 end
 
+-- The editor's inline warning line: one colorized chat shape used by the
+-- crosshair guards (performTool) and the host/admin gate.
+local function editorWarn( msg )
+	chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, msg )
+end
+
 -- Tool execution at the crosshair --------------------------------------------
 local function performTool()
 	local ec = CON.EditorClient
@@ -106,14 +112,14 @@ local function performTool()
 		net.WriteVector( fwd )
 	elseif ec.tool == "delete" then
 		if not ec.selIdx then
-			chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Nothing under the crosshair to delete." )
+			editorWarn( "Nothing under the crosshair to delete." )
 			return
 		end
 		net.WriteUInt( 4, 8 )
 		net.WriteUInt( ec.selIdx, 13 )
 	elseif ec.tool == "move" then
 		if not ec.selIdx then
-			chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Nothing under the crosshair to move." )
+			editorWarn( "Nothing under the crosshair to move." )
 			return
 		end
 		net.WriteUInt( 5, 8 )
@@ -122,10 +128,11 @@ local function performTool()
 		net.WriteVector( fwd )
 	elseif ec.tool == "radiusPlus" or ec.tool == "radiusMinus" or ec.tool == "timePlus" or ec.tool == "timeMinus" then
 		if not ec.selIdx or ec.selKind ~= 1 then
-			chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Crosshair-select a capture point first (large sphere)." )
+			editorWarn( "Crosshair-select a capture point first (large sphere)." )
 			return
 		end
-		local op = ( ec.tool == "radiusPlus" and 6 ) or ( ec.tool == "radiusMinus" and 6 or ( ec.tool == "timePlus" and 7 or 7 ) )
+		-- op is 6 for the radius pair, 7 for the time pair
+		local op = ( ec.tool == "radiusPlus" or ec.tool == "radiusMinus" ) and 6 or 7
 		net.WriteUInt( op, 8 )
 		net.WriteUInt( ec.selIdx, 13 )
 		net.WriteBool( ( ec.tool == "radiusPlus" or ec.tool == "timePlus" ) )
@@ -311,7 +318,7 @@ end
 net.Receive( "con_editor_perm_res", function()
 	local allowed = net.ReadBool()
 	if not allowed then
-		chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "The in-game editor is host/admin only in this configuration." )
+		editorWarn( "The in-game editor is host/admin only in this configuration." )
 		return
 	end
 	startSession()

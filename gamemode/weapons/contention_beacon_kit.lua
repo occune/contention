@@ -14,14 +14,11 @@ SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
 function SWEP:Initialize()
-	self:SetHoldType( self.HoldType )
+	CON.KitInit( self )
 end
 
 function SWEP:Deploy()
-	self:SetHoldType( self.HoldType )
-	self:SendWeaponAnim( ACT_VM_DRAW )
-	self:SetNextPrimaryFire( CurTime() + 0.3 )
-	return true
+	return CON.KitDeploy( self )
 end
 
 if SERVER then
@@ -33,12 +30,7 @@ function SWEP:PrimaryAttack()
 	if not IsValid( ply ) or not ply:Alive() then return end
 	self:SetNextPrimaryFire( CurTime() + 1.0 )
 
-	local tr = util.TraceLine( {
-		start = ply:GetShootPos(),
-		endpos = ply:GetShootPos() + ply:GetAimVector() * PLACE_RANGE,
-		filter = ply,
-		mask = MASK_SOLID,
-	} )
+	local tr = CON.TraceAim( ply, PLACE_RANGE, MASK_SOLID )
 	if not tr.Hit then
 		CON.Chat( ply, "Aim at the ground within reach to place the beacon." )
 		return

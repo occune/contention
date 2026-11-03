@@ -191,8 +191,10 @@ local ROCKET_GATE = 0.4 -- dot( aim, hull nose ) floor (about 66 degrees off the
 
 if SERVER then
 
--- Seat switching key map (shared with PlayerButtonDown below)
-local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] = 5 }
+-- Seat switching key map (shared with PlayerButtonDown below). Two keys:
+-- this hull has exactly two pods (pilot + gunner); Pods[3..5] never exist,
+-- so the old 1-5 map's extra keys were guarded no-ops.
+local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2 }
 
 -- EDJECTION no-collide book: keyed per ejecting player, parts = every
 -- solid of the rig the ejectee must slip through. Declared HERE so the
@@ -226,35 +228,6 @@ end
 if not CONTENTION_VEH_AIM_REGISTERED then
 	CONTENTION_VEH_AIM_REGISTERED = true
 	util.AddNetworkString( "contention_setvehaim" )
-end
-
--- Weapons aim through the uploaded CLIENT camera angle. Fallback: the
--- replicated eye angle - the server's own view of the shooter is the
--- hull-composed pointer (build 23/24 probes), which is why guessing the
--- aim here cannot be trusted and the upload is the real channel.
-local function crosshairDir( shooter )
-	local seat = shooter:GetVehicle()
-	if IsValid( seat ) and seat.con_aim then
-		return seat.con_aim:Forward()
-	end
-	return shooter:GetAimVector()
-end
-
-local function isEnemyOf( victim, shooter, body )
-	if not IsValid( victim ) then return false end
-	if victim == body then return false end
-	if victim == shooter then return false end
-	-- own rider pods: never damage them (the hull is friendly to its seats)
-	if victim.GetNWEntity then
-		local seatOf = victim:GetNWEntity( "con_vehicle" )
-		if IsValid( seatOf ) and seatOf == body then return false end
-	end
-	-- same team as the vehicle owner (neutral = owner 0 = hurt everyone)
-	local ownerTeam = body:GetNWInt( "con_owner", 0 )
-	if ownerTeam ~= 0 and victim:IsPlayer() and victim:Team() == ownerTeam then
-		return false
-	end
-	return true
 end
 
 -- Trace filter that also excludes the hull's own (parented) seat pods, which
@@ -364,7 +337,9 @@ end
 local SEAT_ROLES = { "pilot", "gunner" }
 
 function ENT:CreateSeats()
-	self.Pods = {}
+	-- Initialize already allocated self.Pods (and the .seats alias) and
+	-- this is called exactly once, so no re-zero pass (matches the APC's
+	-- CreateSeats shape).
 	for i, spot in ipairs( self.SeatOffsets ) do
 		self:CreateSeat( spot.pos, spot.ang, i, SEAT_ROLES[ i ] or "passenger" )
 	end
@@ -972,7 +947,7 @@ function ENT:Think()
 end
 
 function ENT:FireCannon( shooter )
-	local dir = crosshairDir( shooter )
+	local dir = CON.SeatCrosshairDir( shooter )
 	if dir:Length() < 0.05 then return end
 	local src = self:LocalToWorld( Vector( 130, 0, -8 ) )
 	self.cannonSwap = not self.cannonSwap
@@ -991,13 +966,13 @@ function ENT:FireCannon( shooter )
 		Distance = 7000,
 		TracerName = "AR2Tracer",
 		Callback = function( _, tr )
-			if not isEnemyOf( tr.Entity, shooter, self ) then return { damage = false } end
+			if not CON.SeatIsEnemyOf( tr.Entity, shooter, self ) then return { damage = false } end
 		end,
 	} )
 end
 
 function ENT:FireRocket( shooter )
-	local dir = crosshairDir( shooter )
+	local dir = CON.SeatCrosshairDir( shooter )
 	dir:Normalize()
 	-- Gate FIRST, before any side effects: rear-arc attempts cost no
 	-- cooldown (the ROCKET_GATE note holds the geometry).
@@ -1418,55 +1393,11 @@ function ENT:Draw()
 	self:DrawModel()
 end
 
--- Third-person orbit for EVERY occupant (pilot and gunner): the camera sits
--- behind the player's mouse-aim angles, anchored to the hull center, with an
--- anti-clip trace; mouse look spins the seat's eye angles and this view
--- follows.
-local camSmooth = {}
-
+-- Third-person orbit for every occupant (pilot and gunner): the shared
+-- CON.VehicleOrbitView (sh_util CLIENT block) carries the camera, the
+-- anti-clip trace and the con_aim uplink.
 hook.Add( "CalcView", "contention_heli_3rdperson", function( ply, pos, ang, fov )
-	local seat = ply:GetVehicle()
-	if not IsValid( seat ) then return end
-	local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
-	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
-
-	local aim = ply:EyeAngles()
-	aim = Angle( math.Clamp( aim.p, -58, 62 ), aim.y, 0 )
-	local id = body:EntIndex()
-	local sm = camSmooth[ id ] or aim
-	sm = LerpAngle( math.min( FrameTime() * 8, 1 ), sm, aim )
-	sm.r = 0
-	camSmooth[ id ] = sm
-
-	-- Upload the angle this seat's client actually renders: the SERVER's
-	-- weapons/flight aim with it (crosshairDir / the flight chase). This
-	-- travels over net because vars written clientside don't reach the
-	-- server. Sends only when the smoothed view changed - an idle mouse
-	-- sends nothing.
-	if not seat.conAimSent
-		or math.abs( sm.p - seat.conAimSent.p ) > 0.3
-		or math.abs( math.NormalizeAngle( sm.y - seat.conAimSent.y ) ) > 0.3 then
-		seat.conAimSent = Angle( sm.p, sm.y, sm.r )
-		net.Start( "contention_setvehaim" )
-		net.WriteAngle( sm )
-		net.SendToServer()
-	end
-
-	local pivot = body:WorldSpaceCenter()
-	local dist = body.CamDistance or 280
-	local desired = pivot - sm:Forward() * dist + Vector( 0, 0, body.CamHeight or 46 )
-
-	local tr = util.TraceLine( { start = pivot, endpos = desired, filter = { body, seat }, mask = MASK_SOLID_BRUSHONLY } )
-	if tr.Hit then
-		desired = tr.HitPos - sm:Forward() * 12
-	end
-
-	return { origin = desired, angles = sm, fov = fov }
-end )
-
--- camera cache cleanup when a hull is removed
-hook.Add( "EntityRemoved", "contention_heli_camclean", function( ent )
-	camSmooth[ ent:EntIndex() ] = nil
+	return CON.VehicleOrbitView( ply, "contention_veh_heli", 280, 46 )
 end )
 
 end -- CLIENT

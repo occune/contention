@@ -223,31 +223,6 @@ net.Receive( "contention_setvehaim", function( _, ply )
 	end
 end )
 
-local function crosshairDir( shooter )
-	local seat = shooter:GetVehicle()
-	if IsValid( seat ) and seat.con_aim then
-		return seat.con_aim:Forward()
-	end
-	return shooter:GetAimVector()
-end
-
-local function isEnemyOf( victim, shooter, body )
-	if not IsValid( victim ) then return false end
-	if victim == body then return false end
-	if victim == shooter then return false end
-	-- own rider pods: never damage them (the hull is friendly to its seats)
-	if victim.GetNWEntity then
-		local seatOf = victim:GetNWEntity( "con_vehicle" )
-		if IsValid( seatOf ) and seatOf == body then return false end
-	end
-	-- same team as the vehicle owner (neutral = owner 0 = hurt everyone)
-	local ownerTeam = body:GetNWInt( "con_owner", 0 )
-	if ownerTeam ~= 0 and victim:IsPlayer() and victim:Team() == ownerTeam then
-		return false
-	end
-	return true
-end
-
 function ENT:Initialize()
 	self.Pods = {}
 	self.seats = self.Pods -- legacy alias: sv_vehicles' mount router reads .seats
@@ -516,7 +491,7 @@ end
 
 function ENT:FireTurret( shooter )
 	local body = IsValid( self.engine ) and self.engine or self
-	local dir = crosshairDir( shooter )
+	local dir = CON.SeatCrosshairDir( shooter )
 	if dir:Length() < 0.05 then return end
 
 	-- birth law: verified turret spot + the fixed arm along the beam
@@ -573,7 +548,7 @@ function ENT:FireTurret( shooter )
 			fx:SetEntity( body )
 			fx:SetScale( 12000 )
 			util.Effect( "Tracer", fx, true, true )
-			if not isEnemyOf( tr.Entity, shooter, self ) then return { damage = false } end
+			if not CON.SeatIsEnemyOf( tr.Entity, shooter, self ) then return { damage = false } end
 		end,
 	} )
 end
@@ -584,7 +559,7 @@ function ENT:LaunchRocket( shooter )
 	-- (attachments are not dependable server-side on this rig)
 	local src = body:LocalToWorld( ROCKET_MUZZLE )
 
-	local dir = crosshairDir( shooter )
+	local dir = CON.SeatCrosshairDir( shooter )
 	dir:Normalize()
 
 	-- Dumb-fire HL2 rocket: spawn, aim, launch. The engine class handles the
@@ -838,57 +813,11 @@ hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
 	end
 end )
 
--- Third-person orbit for EVERY occupant (engine driver + passengers): the
--- camera sits behind the player's mouse-aim angles, anchored to the hull
--- stub (parented to, and co-located with, the engine body), with an
--- anti-clip trace; mouse look spins the seat's eye angles and this view
--- follows. The seat's con_aim uplink below is what the SERVER aims hull
--- weapons with - see the note in the SERVER block.
-local camSmooth = {}
-
+-- Third-person orbit for every occupant (engine driver + passengers): the
+-- shared CON.VehicleOrbitView (sh_util CLIENT block) carries the camera,
+-- the anti-clip trace and the con_aim uplink.
 hook.Add( "CalcView", "contention_apc_3rdperson", function( ply, pos, ang, fov )
-	local seat = ply:GetVehicle()
-	if not IsValid( seat ) then return end
-	local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
-	if not IsValid( body ) or body:GetClass() ~= "contention_veh_apc" then return end
-
-	local aim = ply:EyeAngles()
-	aim = Angle( math.Clamp( aim.p, -58, 62 ), aim.y, 0 )
-	local id = body:EntIndex()
-	local sm = camSmooth[ id ] or aim
-	sm = LerpAngle( math.min( FrameTime() * 8, 1 ), sm, aim )
-	sm.r = 0
-	camSmooth[ id ] = sm
-
-	-- Upload the angle this seat's client actually renders: the SERVER's
-	-- weapons aim with it (crosshairDir, see the shared note in the SERVER
-	-- block). GMod networked vars written clientside do NOT reach the
-	-- server (build 24 probe proved it), so this travels over net. Sends
-	-- only when the smoothed view changed - an idle mouse sends nothing.
-	if not seat.conAimSent
-		or math.abs( sm.p - seat.conAimSent.p ) > 0.3
-		or math.abs( math.NormalizeAngle( sm.y - seat.conAimSent.y ) ) > 0.3 then
-		seat.conAimSent = Angle( sm.p, sm.y, sm.r )
-		net.Start( "contention_setvehaim" )
-		net.WriteAngle( sm )
-		net.SendToServer()
-	end
-
-	local pivot = body:WorldSpaceCenter()
-	local dist = body.CamDistance or 250
-	local desired = pivot - sm:Forward() * dist + Vector( 0, 0, body.CamHeight or 62 )
-
-	local tr = util.TraceLine( { start = pivot, endpos = desired, filter = { body, seat }, mask = MASK_SOLID_BRUSHONLY } )
-	if tr.Hit then
-		desired = tr.HitPos - sm:Forward() * 12
-	end
-
-	return { origin = desired, angles = sm, fov = fov }
-end )
-
--- camera cache cleanup when a hull is removed
-hook.Add( "EntityRemoved", "contention_apc_camclean", function( ent )
-	camSmooth[ ent:EntIndex() ] = nil
+	return CON.VehicleOrbitView( ply, "contention_veh_apc", 250, 62 )
 end )
 
 end -- CLIENT
