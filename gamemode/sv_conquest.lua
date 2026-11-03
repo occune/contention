@@ -216,6 +216,9 @@ local SWARM_FERAL_LIFE = 120	-- seconds the feral tail lasts, then the swarm dis
 local SWARM_MAX_ALIVE = 16	-- global cap of tracked crabs (flood guard)
 local SHELL_IMPACT_DAMAGE = 100	-- detonation blast damage (engine DMG_BLAST)
 local SHELL_IMPACT_RADIUS = 350	-- detonation blast radius
+local SHELL_FLIGHT_TIME = 1.6	-- FlightTime KV (the parabola's clock)
+local SHELL_LAUNCH_HEIGHT = 1400	-- launch point: height above the mark
+local SHELL_LAUNCH_OFFSET = 600	-- launch point: horizontal offset out
 local SHELL_SCAN_RADIUS = 900	-- crab tag surface, distance out from the mark
 local SHELL_SCAN_WINDOW = 40	-- seconds the sign-on window stays open
 
@@ -299,6 +302,29 @@ hook.Add( "Think", "contention_swarm_signon", function()
 				local class = ent:GetClass() or ""
 				if ent:IsNPC() and class:find( "npc_headcrab", 1, true )
 					and ent.GetNWInt and ent:GetNWInt( "con_owner", 0 ) == 0 then
+					-- the 117 receipts said it plain: 5 crabs signed but
+					-- ZERO became visible - the source parents each birth
+					-- at the hull's headcrab attachment and the crawl-out
+					-- leaves them pinned INSIDE the landed shell. If a
+					-- birth is still parented, eject: unparent and snap
+					-- to a ground ring right around the hull (the source
+					-- sets SF_NPC_FALL_TO_GROUND at birth, so any
+					-- overshoot settles itself)
+					local parent = ent.GetParent and ent:GetParent() or nil
+					if IsValid( parent ) then
+						ent:SetParent( nil )
+						local bearing = math.rad( math.random( 0, 359 ) )
+						local spot = entry.at + Vector(
+							math.cos( bearing ) * 90, math.sin( bearing ) * 90, 0 )
+						local eject = util.TraceLine( {
+							start = spot + Vector( 0, 0, 256 ),
+							endpos = spot + Vector( 0, 0, -256 ),
+							mask = MASK_SOLID_BRUSHONLY,
+						} )
+						ent:SetPos( eject.HitPos + Vector( 0, 0, 8 ) )
+						print( "[Contention] crab ejected from the canister hull ("
+							.. class .. ") - pinned-crawl receipt." )
+					end
 					ent:SetNWInt( "con_owner", entry.team )
 					ent:SetNWEntity( "con_caller", entry.caller )
 					CON.Swarm.active[ #CON.Swarm.active + 1 ] = { ent = ent,
@@ -334,16 +360,44 @@ function CON.Swarm.SpawnShell( caller, targetPos )
 
 	local team = IsValid( caller ) and caller:Team() or CON.TEAM_COMBINE
 
+	-- THE LAUNCH POINT (the 117 receipts, decoded by the shared class):
+	-- without LaunchPositionName, InitInWorld never receives
+	-- bLaunchedFromWithinWorld = true, FlightSpeed/FlightTime stay at the
+	-- constructor's zeros, the flight start collapses onto the mark and
+	-- DidImpact() answers true on the FIRST tick - "spawns immediately,
+	-- wrong model, no flight", line by line. The named-point route is
+	-- what the vanilla maps use. The horizontal offset below is
+	-- load-bearing: a launch directly above the mark zeroes the
+	-- parabola's horizontal speed and hands the arrival-angle math a
+	-- divide-by-zero.
+	local bearing = math.rad( math.random( 0, 359 ) )
+	local launchPos = targetPos + Vector(
+		math.cos( bearing ) * SHELL_LAUNCH_OFFSET,
+		math.sin( bearing ) * SHELL_LAUNCH_OFFSET, SHELL_LAUNCH_HEIGHT )
+
+	local src = ents.Create( "info_target" )
+	if not IsValid( src ) then
+		print( "[Contention] headcrab shell: info_target ABSENT - standing down." )
+		shell:Remove()
+		return nil
+	end
+
+	local launchName = "con_shellsrc_" .. src:EntIndex()
+	src:SetPos( launchPos )
+	src:SetKeyValue( "targetname", launchName )
+	src:Spawn()
+
 	shell:SetPos( targetPos )
-	-- pitch 90 = forward straight UP: the source raycasts along the
-	-- entity's own forward to find the sky entry, so THIS angle choice
-	-- is the drop column's guarantee
-	shell:SetAngles( Angle( 90, math.random( 0, 359 ), 0 ) )
-	-- spawnflags: SF_LAND_AT_INITIAL_POSITION only - the source's Spawn()
-	-- then uses our origin as the impact point verbatim; both
-	-- wait-for-input flags deliberately skipped so the canon flow
-	-- (auto-open, auto-crabs) runs untouched
+	-- Source pitch is inverted: -90's forward is straight UP, so
+	-- vecImpactDirection (-forward) is DOWN - the canister arrives
+	-- DIVING, which is the shelling look
+	shell:SetAngles( Angle( -90, math.random( 0, 359 ), 0 ) )
+	-- spawnflags: SF_LAND_AT_INITIAL_POSITION only; both wait-for-input
+	-- flags deliberately skipped so the canon flow (auto-open,
+	-- auto-crabs) runs untouched
 	shell:SetKeyValue( "spawnflags", "8192" )
+	shell:SetKeyValue( "LaunchPositionName", launchName )
+	shell:SetKeyValue( "FlightTime", tostring( SHELL_FLIGHT_TIME ) )
 	shell:SetKeyValue( "HeadcrabType", tostring( SWARM_CRAB_TYPE ) )
 	shell:SetKeyValue( "HeadcrabCount", tostring( SWARM_HEADCRABS ) )
 	shell:SetKeyValue( "Damage", tostring( SHELL_IMPACT_DAMAGE ) )
@@ -351,10 +405,14 @@ function CON.Swarm.SpawnShell( caller, targetPos )
 	shell:Spawn()
 
 	-- our only bookkeeping on the engine entity: the team pointer for
-	-- contact bookkeeping and the cleanup class sweep's scoping
+	-- ownership bookkeeping and the cleanup class sweep's scoping
 	shell:SetNWInt( "con_owner", team )
 	shell:SetNWEntity( "con_caller", caller )
 	shell:Fire( "FireCanister" )
+
+	-- the launch point's name resolved inside FireCanister the same tick
+	-- (the shared state was copied then) - transient scaffolding, gone
+	src:Remove()
 
 	-- the sign-on window: engine crabs surface 1-2s apart (the source's
 	-- SpawnHeadcrabThink cadence), so the per-frame collector tags each
