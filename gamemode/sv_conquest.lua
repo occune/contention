@@ -216,10 +216,8 @@ local SWARM_FERAL_LIFE = 120	-- seconds the feral tail lasts, then the swarm dis
 local SWARM_MAX_ALIVE = 16	-- global cap of tracked crabs (flood guard)
 local SHELL_IMPACT_DAMAGE = 100	-- detonation blast damage (engine DMG_BLAST)
 local SHELL_IMPACT_RADIUS = 350	-- detonation blast radius
-local SHELL_FLIGHT_TIME = 1.6	-- FlightTime KV (the parabola/diving clock)
+local SHELL_FLIGHT_TIME = 1.6	-- FlightTime KV (the dive clock)
 local SHELL_FLIGHT_SPEED = 900	-- FlightSpeed KV: 1.6 * 900 = the 1440u dive column
-local SHELL_LAUNCH_HEIGHT = 1400	-- launch point: height above the mark
-local SHELL_LAUNCH_OFFSET = 600	-- launch point: horizontal offset out
 local SHELL_SCAN_RADIUS = 900	-- crab tag surface, distance out from the mark
 local SHELL_SCAN_WINDOW = 40	-- seconds the sign-on window stays open
 
@@ -361,66 +359,29 @@ function CON.Swarm.SpawnShell( caller, targetPos )
 
 	local team = IsValid( caller ) and caller:Team() or CON.TEAM_COMBINE
 
-	-- THE LAUNCH ROUTES (118's engine warning decoded): without a
-	-- launch point, FlightTime/FlightSpeed stay at the constructor's
-	-- zeros and DidImpact() explodes the shell on its first think tick
-	-- - the "spawns immediately" report. WITH a named launch point the
-	-- shared class computes the true slanted parabola; but the engine's
-	-- own receipt proved GMod may not register the name at all
-	-- ("could not find an entity matching LaunchPositionName", then
-	-- SUB_Remove mid-fire - the launch sound played, nothing flew).
-	-- BOTH routes land the shell exactly on the mark:
-	--   parabola via the named info_target (source's canon route), or
-	--   a straight FlightSpeed*FlightTime dive: start = impact +
-	--   delta*FT*FS, velocity = straight down along the entity's
-	--   -forward (pitch -90), landing back on the mark verbatim.
-	-- The name is VERIFIED via the same query class the engine runs
-	-- (FindEntityByName) before LaunchPositionName is ever trusted;
-	-- a verified-fail falls back to the KV flight with its own receipt
-	-- - never a silent degradation.
-	local bearing = math.rad( math.random( 0, 359 ) )
-	local launchPos = targetPos + Vector(
-		math.cos( bearing ) * SHELL_LAUNCH_OFFSET,
-		math.sin( bearing ) * SHELL_LAUNCH_OFFSET, SHELL_LAUNCH_HEIGHT )
-
-	local src = ents.Create( "info_target" )
-	local launchName = nil
-	if IsValid( src ) then
-		launchName = "con_shellsrc_" .. src:EntIndex()
-		src:SetPos( launchPos )
-		src:SetKeyValue( "targetname", launchName )
-		src:Spawn()
-		if src.SetName ~= nil then
-			-- GMod's direct name binding, if this build carries it
-			src:SetName( launchName )
-		end
-		if #ents.FindByName( launchName, "info_target" ) == 0 then
-			print( "[Contention] headcrab shell: targetname did not register ("
-				.. launchName .. ") - KV flight route instead." )
-			src:Remove()
-			src, launchName = nil, nil
-		end
-	else
-		print( "[Contention] headcrab shell: info_target ABSENT - KV flight route instead." )
-	end
-
+	-- THE FLIGHT COLUMN (two boots of receipts against the named route:
+	-- 117/119's engine warning "could not find an entity matching
+	-- LaunchPositionName" repeats even when GMod's Lua-side name check
+	-- passes - the Lua name registry and the engine's FindEntityByName
+	-- do not agree, so the named launch point is retired entirely).
+	-- The KV flight is the source's OTHER route: with FlightSpeed /
+	-- FlightTime KVs the shared class computes
+	--   start = impact + delta * FT * FS   (1440u along -forward),
+	-- GetPositionAtTime moves it straight DOWN at FlightSpeed for
+	-- FlightTime, and Detonate/SetLanded both stamp
+	-- m_vecImpactPosition - the hull lands on the mark verbatim, then
+	-- opens and rains crabs on the engine's own cadence.
 	shell:SetPos( targetPos )
 	-- Source pitch is inverted: -90's forward is straight UP, so
-	-- vecImpactDirection (-forward) is DOWN - the canister arrives
-	-- DIVING, which is the shelling look
+	-- -forward (the flight direction and the start offset axis) is
+	-- DOWN - a pure vertical dive column over the mark
 	shell:SetAngles( Angle( -90, math.random( 0, 359 ), 0 ) )
 	-- spawnflags: SF_LAND_AT_INITIAL_POSITION only; both wait-for-input
 	-- flags deliberately skipped so the canon flow (auto-open,
 	-- auto-crabs) runs untouched
 	shell:SetKeyValue( "spawnflags", "8192" )
-	-- the FLIGHT CLOCKS, needed by both routes: with the launch point
-	-- the shared class re-derives speed into a parabola; on the KV
-	-- route they run the straight dive column
 	shell:SetKeyValue( "FlightSpeed", tostring( SHELL_FLIGHT_SPEED ) )
 	shell:SetKeyValue( "FlightTime", tostring( SHELL_FLIGHT_TIME ) )
-	if launchName ~= nil then
-		shell:SetKeyValue( "LaunchPositionName", launchName )
-	end
 	shell:SetKeyValue( "HeadcrabType", tostring( SWARM_CRAB_TYPE ) )
 	shell:SetKeyValue( "HeadcrabCount", tostring( SWARM_HEADCRABS ) )
 	shell:SetKeyValue( "Damage", tostring( SHELL_IMPACT_DAMAGE ) )
@@ -432,10 +393,6 @@ function CON.Swarm.SpawnShell( caller, targetPos )
 	shell:SetNWInt( "con_owner", team )
 	shell:SetNWEntity( "con_caller", caller )
 	shell:Fire( "FireCanister" )
-
-	-- the launch point's name resolved inside FireCanister the same tick
-	-- (the shared state was copied then) - transient scaffolding, gone
-	if IsValid( src ) then src:Remove() end
 
 	-- the sign-on window: engine crabs surface 1-2s apart (the source's
 	-- SpawnHeadcrabThink cadence), so the per-frame collector tags each
