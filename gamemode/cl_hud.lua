@@ -373,6 +373,37 @@ hook.Add( "HUDPaint", "contention_hud", function()
 			surface.SetDrawColor( 130 + 120 * charge, 210, 255, 200 )
 			surface.DrawRect( w / 2 - 138, h - 80, 276 * charge, 10 )
 		end
+
+		-- gun heat bar (BF4-style, request: "a heat bar for both APC and
+		-- Jeep akin to a Welding Tool one"): the server books a quantized
+		-- 0-1 gauge + lock flag onto the seat that fires (jeep hull, APC
+		-- gunner pod - nothing else), so this read needs no binding
+		-- beyond the seat itself. Negative default = this seat carries
+		-- no gun (pilot/passenger seats here stay silent).
+		local heat = seat:GetNWFloat( "con_veheat", -1 )
+		if heat >= 0 then
+			surface.SetDrawColor( 20, 20, 20, 180 )
+			surface.DrawRect( w / 2 - 140, h - 66, 280, 14 )
+			if seat:GetNWBool( "con_veheatlocked", false ) then
+				-- venting: solid red slot, pulsing, with the state inside
+				local flash = 100 + 155 * ( 0.5 + 0.5 * math.sin( CurTime() * 12 ) )
+				surface.SetDrawColor( 255, 60, 40, flash )
+				surface.DrawRect( w / 2 - 138, h - 64, 276, 10 )
+				draw.SimpleText( "OVERHEAT - VENTING", "DermaDefaultBold", w / 2, h - 59,
+					Color( 255, 190, 180 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+			else
+				-- green -> amber -> red ramp (amber lands at 60%)
+				local frac = math.Clamp( heat, 0, 1 )
+				local r, g
+				if frac < 0.6 then
+					r, g = 90 + 165 * frac / 0.6, 200
+				else
+					r, g = 255, 200 - 160 * ( frac - 0.6 ) / 0.4
+				end
+				surface.SetDrawColor( r, g, 60, 230 )
+				surface.DrawRect( w / 2 - 138, h - 64, math.ceil( 276 * frac ), 10 )
+			end
+		end
 	else
 		local wep = lp:GetActiveWeapon()
 		if IsValid( wep ) then

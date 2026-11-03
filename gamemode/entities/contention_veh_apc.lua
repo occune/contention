@@ -448,6 +448,14 @@ function ENT:Think()
 	if gunOcc ~= self.lastGunOccupied then
 		self.lastGunOccupied = gunOcc
 		body:SetNWBool( "con_gunoccupied", gunOcc )
+		-- heat-bar hygiene: the departing gunner's pod would otherwise
+		-- keep its last book, and the NEXT gunner's first eye-frames
+		-- would read a stale gauge - the mirror clears on the transition
+		if not gunOcc and IsValid( self.heatBookedPod ) then
+			self.heatBookedPod:SetNWFloat( "con_veheat", -1 )
+			self.heatBookedPod:SetNWBool( "con_veheatlocked", false )
+		end
+		self.heatBookedPod = nil
 		print( "[Contention] APC gunner seat " .. ( gunOcc and "occupied - turret follows the gunner." or "empty - turret parked." ) )
 	end
 	if not gunOcc then return true end
@@ -482,6 +490,25 @@ function ENT:Think()
 	if gunner:KeyDown( IN_ATTACK2 ) and now >= self.nextRocket then
 		self.nextRocket = now + 4.5
 		self:LaunchRocket( gunner )
+	end
+
+	-- NW HEAT BOOK (client bar): booked on the GUNNER'S OWN POD - their
+	-- client reads it off ply:GetVehicle(), so a pod-2 write stays
+	-- invisible to the pilot and the passengers (a hull-wide mirror
+	-- would dress a gun their seat never fires). This whole poll only
+	-- runs while pod 2 is occupied, so the book stops when it empties -
+	-- the exit transition above clears the stale mirror.
+	local pod = gunner:GetVehicle()
+	if IsValid( pod ) then
+		self.heatBookedPod = pod
+		local q = math.floor( self.turretHeat * 100 + 0.5 ) / 100
+		if pod:GetNWFloat( "con_veheat", -1 ) ~= q then
+			pod:SetNWFloat( "con_veheat", q )
+		end
+		local lock = self.turretLockedUntil > now
+		if pod:GetNWBool( "con_veheatlocked", false ) ~= lock then
+			pod:SetNWBool( "con_veheatlocked", lock )
+		end
 	end
 
 	return true

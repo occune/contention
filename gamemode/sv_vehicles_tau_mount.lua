@@ -109,6 +109,20 @@ end )
 -- running" ambiguity explicitly
 print( "[Contention] tau heat gauge mounted (build " .. ( CON and CON.BUILD or "?" ) .. ")" )
 
+-- NW HEAT BOOK (client heat bar): the gauge's server truth mirrored onto
+-- the hull itself - the driver's client reads it straight off
+-- ply:GetVehicle(), no cross-entity binding needed. Quantized 2-decimal
+-- and change-guarded, so idle frames cost no network traffic.
+local function bookHeat( veh, heat, locked )
+	local q = math.floor( heat * 100 + 0.5 ) / 100
+	if veh:GetNWFloat( "con_veheat", -1 ) ~= q then
+		veh:SetNWFloat( "con_veheat", q )
+	end
+	if veh:GetNWBool( "con_veheatlocked", false ) ~= locked then
+		veh:SetNWBool( "con_veheatlocked", locked )
+	end
+end
+
 hook.Add( "Think", "contention_tau_heat_gate", function()
 	for veh, st in pairs( HEAT ) do
 		if not IsValid( veh ) then
@@ -256,5 +270,12 @@ hook.Add( "Think", "contention_tau_heat_gate", function()
 			end
 			st.prevRel = field
 		end
+
+		-- NW book (client heat bar): at the loop bottom so the overheat
+		-- crossing books on the same tick it lands; the vent pad and the
+		-- pad lift above `continue` past here, but they only run AFTER a
+		-- crossing (already booked), so their stale-mirror window is one
+		-- invisible frame
+		bookHeat( veh, st.heat, st.locked > now )
 	end
 end )
