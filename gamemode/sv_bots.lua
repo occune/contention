@@ -703,15 +703,11 @@ function CON.Bots.Drive( ply, cmd )
 			-- Advance only when nearly overhead of the marker.
 			local dx, dy = moveTarget.x - pos.x, moveTarget.y - pos.y
 			if dx * dx + dy * dy < 56 * 56 and pos.z > moveTarget.z - 20 then
-				state.pathAt = math.min( state.pathAt + 1, #state.path )
-				moveTarget = state.path[ state.pathAt ]
-				jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
+				advanceWaypoint()
 			end
 		else
 			if pos:Distance( moveTarget ) < 76 then
-				state.pathAt = math.min( state.pathAt + 1, #state.path )
-				moveTarget = state.path[ state.pathAt ]
-				jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
+				advanceWaypoint()
 			end
 		end
 	end
@@ -905,7 +901,7 @@ end
 -- Heavy behavioral tick -----------------------------------------------------
 hook.Add( "Think", "contention_botthink", function()
 	local now = CurTime()
-	for bot in pairs( CON.Bots.bots ) do
+	for bot, state in pairs( CON.Bots.bots ) do
 		if not IsValid( bot ) then
 			CON.Bots.bots[ bot ] = nil
 		else
