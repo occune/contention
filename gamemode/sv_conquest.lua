@@ -1,4 +1,4 @@
--- Conquest helpers: flag resets and the Combine gunship air support module.
+-- Conquest helpers: flag resets, air support and the headcrab-shell swarm module.
 -- (Ticket bleed / win logic lives in sv_gamemode.lua, capture logic in the entity.)
 
 function CON.ResetFlags()
@@ -192,6 +192,207 @@ timer.Create( "contention_airsupport_relations", 4, 0, function()
 					end
 				end
 			end
+		end
+	end
+end )
+
+-- Headcrab shell swarm ------------------------------------------------------
+-- Quirk 1, receipt-driven design (user policy pick): a shell drops on the
+-- marked spot and bursts into REAL headcrab NPCs. Hybrid hostility: the
+-- swarm hunts the enemy side for a loyalty window, then goes FERAL on
+-- everyone. The delivery is scripted presentation (the arc is not canon
+-- gunplay - no quirk 8 territory); the crabs themselves are the engine's
+-- own and ride the same doctrine as the turret kit and the gunship:
+-- real NPC, con_owner bookkeeping, relation refreshers. Resistance
+-- zombification is a SEPARATE later slice (the user's call), not here.
+local SWARM_BURST = 5		-- crabs per shell
+local SWARM_MIX = { "npc_headcrab_fast", "npc_headcrab_fast", "npc_headcrab_fast", "npc_headcrab", "npc_headcrab_poison" }
+local SWARM_LOYALTY = 45	-- seconds chained to the caller's side
+local SWARM_FERAL_LIFE = 120	-- seconds the feral tail lasts, then the swarm disperses
+local SWARM_MAX_ALIVE = 16	-- global cap of tracked crabs (flood guard)
+local SHELL_DROP_HEIGHT = 1400	-- spawn altitude above the mark
+local SHELL_FALL_SPEED = 1600	-- scripted descent speed, u/s (deterministic, no bounce)
+
+local SHELL_MODELS = {
+	"models/props_combine/headcrabcannister01.mdl",		-- the real thing
+	"models/Combine_Helicopter/helicopter_bomb01.mdl",	-- always-shipped fallback
+}
+local SHELL_MODEL = nil	-- memoized one-time probe result
+
+CON.Swarm = { active = {}, falling = {} }
+
+function CON.Swarm.Cleanup()
+	for _, entry in ipairs( CON.Swarm.active ) do
+		if IsValid( entry.ent ) then entry.ent:Remove() end
+	end
+	for _, entry in ipairs( CON.Swarm.falling ) do
+		if IsValid( entry.prop ) then entry.prop:Remove() end
+	end
+	CON.Swarm.active = {}
+	CON.Swarm.falling = {}
+end
+
+function CON.Swarm.CountAlive()
+	for i = #CON.Swarm.active, 1, -1 do
+		if not IsValid( CON.Swarm.active[ i ].ent ) then
+			table.remove( CON.Swarm.active, i )
+		end
+	end
+	return #CON.Swarm.active
+end
+
+-- the relations sweep (loyal AND feral states), called at spawn / flip as
+-- well as by the refresher timer - a flip must not wait 4s to become real,
+-- and neither may the first impression
+local function SwarmRelations( ent, teamId, feral )
+	for _, ply in ipairs( player.GetAll() ) do
+		if CON.IsCombatTeam( ply:Team() ) then
+			local relative = feral and D_HT or ( ply:Team() == teamId and D_LI or D_HT )
+			ent:AddEntityRelationship( ply, relative, 99 )
+		end
+	end
+	for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
+		if other ~= ent then
+			local otherOwner = other.GetNWInt and other:GetNWInt( "con_owner", 0 ) or 0
+			local relative
+			if feral then
+				-- the feral tail eats everything biological or wheeled
+				relative = D_HT
+			elseif otherOwner == 0 then
+				-- neutral-vehicle exemption: the turret's earned lesson
+				-- ("bots attack it (its neutral)") applies to crabs too
+				relative = D_NU
+			else
+				relative = otherOwner == teamId and D_LI or D_HT
+			end
+			ent:AddEntityRelationship( other, relative, 90 )
+		end
+	end
+end
+
+function CON.Swarm.Burst( entry )
+	local at = entry.pos + Vector( 0, 0, 10 )
+
+	-- impact reads: the shell's detonation, felt in the stamp zone
+	util.ScreenShake( at, 4, 60, 1.2, 900 )
+	sound.Play( "environment/explosions/explode_4.wav", at, 100, 76, 1 )
+
+	for i = 1, SWARM_BURST do
+		local ptype = SWARM_MIX[ i ]
+		local crab = ents.Create( ptype )
+		if not IsValid( crab ) then continue end
+
+		-- a jittered ring around the impact point
+		local a = math.rad( ( i - 1 ) * ( 360 / SWARM_BURST ) + math.random( -20, 20 ) )
+		crab:SetPos( at + Vector( math.cos( a ) * 60, math.sin( a ) * 60, 24 ) )
+
+		crab:SetNWInt( "con_owner", entry.team )
+		crab:SetNWEntity( "con_caller", entry.caller )
+		crab:Spawn()
+		crab:Activate()
+
+		CON.Swarm.active[ #CON.Swarm.active + 1 ] = { ent = crab,
+			expires = CurTime() + SWARM_LOYALTY, feral = false, team = entry.team }
+		SwarmRelations( crab, entry.team, false )
+	end
+
+	local name = IsValid( entry.caller ) and entry.caller:Nick() or "The Combine"
+	CON.ChatAll( name .. " called a headcrab shell - the swarm hunts for " .. SWARM_LOYALTY .. " seconds!" )
+	print( "[Contention] headcrab shell burst: " .. SWARM_BURST .. " crabs, loyalty " .. SWARM_LOYALTY .. "s." )
+end
+
+function CON.Swarm.SpawnShell( caller, targetPos )
+	if CON.Swarm.CountAlive() + SWARM_BURST > SWARM_MAX_ALIVE then
+		CON.Chat( caller, "Shell swarm saturated - wait for the crabs to die off." )
+		return nil
+	end
+
+	-- one-time model probe (receipt-style): the real canister first, the
+	-- always-shipped heli bomb behind it; an invisible shell beats a
+	-- silent error chain
+	if SHELL_MODEL == nil then
+		for _, m in ipairs( SHELL_MODELS ) do
+			if file.Exists( m, "GAME" ) then
+				SHELL_MODEL = m
+				break
+			end
+		end
+		SHELL_MODEL = SHELL_MODEL or "error"
+		print( "[Contention] headcrab shell model: "
+			.. ( SHELL_MODEL ~= "error" and SHELL_MODEL or "NO candidate found - shell falls invisible" ) )
+	end
+
+	local shell = ents.Create( "prop_dynamic_override" )
+	if not IsValid( shell ) then return nil end
+
+	local team = IsValid( caller ) and caller:Team() or CON.TEAM_COMBINE
+	local entry = { prop = shell, pos = Vector( targetPos ),
+		land = targetPos.z + 40, team = team, caller = caller }
+
+	shell:SetPos( targetPos + Vector( 0, 0, SHELL_DROP_HEIGHT ) )
+	shell:SetAngles( Angle( 0, math.random( 0, 359 ), 0 ) )
+	if SHELL_MODEL ~= "error" then shell:SetModel( SHELL_MODEL ) end
+	shell:Spawn()
+	shell:SetSolid( SOLID_NONE )
+	shell:DrawShadow( true )
+
+	CON.Swarm.falling[ #CON.Swarm.falling + 1 ] = entry
+	return shell
+end
+
+-- shell descent: one Think hop for the whole module, iterates nothing
+-- when no shell is falling
+hook.Add( "Think", "contention_shell_drift", function()
+	local dt = FrameTime()
+	for i = #CON.Swarm.falling, 1, -1 do
+		local entry = CON.Swarm.falling[ i ]
+		local prop = entry.prop
+		if not IsValid( prop ) then
+			-- shell died mid-air (admin cleanup, entity limit) - the crabs
+			-- are the feature, not the hoop: burst at the mark anyway
+			table.remove( CON.Swarm.falling, i )
+			CON.Swarm.Burst( entry )
+		else
+			local pos = prop:GetPos()
+			pos.z = pos.z - SHELL_FALL_SPEED * dt
+			prop:SetPos( pos )
+			if pos.z <= entry.land then
+				table.remove( CON.Swarm.falling, i )
+				prop:Remove()
+				CON.Swarm.Burst( entry )
+			end
+		end
+	end
+end )
+
+-- lifecycle: the loyalty window ends in a feral flip, the feral tail in a
+-- dispersal; flips apply relations IMMEDIATELY (the 4s timer exists only
+-- to keep them fresh under team churn)
+hook.Add( "Think", "contention_swarm_lifecycle", function()
+	local now = CurTime()
+	for i = #CON.Swarm.active, 1, -1 do
+		local entry = CON.Swarm.active[ i ]
+		if not IsValid( entry.ent ) then
+			table.remove( CON.Swarm.active, i )
+		elseif now >= entry.expires then
+			if not entry.feral then
+				entry.feral = true
+				entry.expires = now + SWARM_FERAL_LIFE
+				SwarmRelations( entry.ent, entry.team, true )
+				print( "[Contention] headcrab swarm gone feral - it hunts everyone now." )
+			else
+				entry.ent:Remove()
+				table.remove( CON.Swarm.active, i )
+			end
+		end
+	end
+end )
+
+timer.Create( "contention_swarm_relations", 4, 0, function()
+	for _, entry in ipairs( CON.Swarm.active ) do
+		local ent = entry.ent
+		if IsValid( ent ) and ent.IsNPC and ent:IsNPC() then
+			SwarmRelations( ent, entry.team, entry.feral )
 		end
 	end
 end )

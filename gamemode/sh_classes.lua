@@ -26,7 +26,7 @@ CON.Classes = {
 	support = {
 		id = "support",
 		name = "Support",
-		desc = "AR2 with a deployable turret. Squads bulk ammo; Combine can call a gunship air strike and Resistance carries an RPG.",
+		desc = "AR2 with a deployable turret. Squads bulk ammo; Combine can call an air strike or a headcrab shell swarm, and Resistance carries an RPG.",
 		speeds = { walk = 155, run = 275 },
 		health = 100,
 		armor = 50,
@@ -35,7 +35,7 @@ CON.Classes = {
 			[CON.TEAM_RESISTANCE] = "models/player/group03/male_02.mdl",
 		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_gunship_smoke", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_gunship_smoke", "contention_headcrab_shell", "weapon_frag" },
 			[CON.TEAM_RESISTANCE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_ammo_kit", "contention_rpg", "weapon_frag" },
 		},
 	},

@@ -85,6 +85,11 @@ function CON.CleanupDynamic()
 	if CON.AirSupport and CON.AirSupport.Cleanup then
 		CON.AirSupport.Cleanup()
 	end
+	-- same owed to the headcrab swarm: tracked crabs and falling shells
+	-- both die with the round, nothing feral carries over
+	if CON.Swarm and CON.Swarm.Cleanup then
+		CON.Swarm.Cleanup()
+	end
 end
 
 function CON.StartRound()
