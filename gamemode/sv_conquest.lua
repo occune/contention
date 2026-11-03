@@ -290,28 +290,147 @@ end
 -- born and tagged, zero ever left the hull). This SDK version keeps no
 -- handles to born crabs on the canister, so the one intact route is to
 -- REFUND the birth: remove the pinned crab and raise a fresh native crab
--- of the same class at the hull's edge - every crab behavior after that
--- is the engine's, as usual, and the spawn path is the crash-free one the
--- round has run since build 116.
+-- of the same class - every crab behavior after that is the engine's,
+-- as usual, and the spawn path is the crash-free one from build 116.
+--
+-- THE WALK-OUT (the user's ask at 121: make the refund LOOK like the
+-- canon crawl): the replacement crab is parented at the hull's own
+-- headcrab attachment (the engine birth's exact perch) and plays the
+-- model's ACTUAL canister-crawl sequence - the animation itself is NOT
+-- the crasher, the canister SCHEDULE was; our crab never runs that
+-- schedule, so parking its AI (NPC_STATE_SCRIPT) and replaying the walk
+-- never touches the guarded derefs. One-time probe reads the model's
+-- sequences and prints them (no name survives the build without a
+-- receipt); the lifecycle Think drives the cycle from Lua because 117
+-- proved engine frame-advance stalls mid-crawl on this install, and
+-- releases the crab to the ground ring on cycle completion - or by the
+-- stall guard, which lands every outcome in the OLD refund behavior.
+local SHELL_CRAWL_SLACK = 2.0	-- stall guard: sequence window + this many seconds
+local SHELL_CRAWL_ATT = "headcrab"	-- the hull's crab attachment (the source's own)
+local SHELL_CRAWL = nil	-- one-time probe result: list of sequence names, or false
+
+-- reads the crab model's sequence list once and prints it whole: the
+-- canister walk-outs are activity-bound sequences named around
+-- "Canister*" on the stock models; if the shape or names disagree,
+-- THIS line is the receipt and the refunds just play without the walk
+local function ProbeCrawlSequences( crab )
+	local list = crab.GetSequenceList and crab:GetSequenceList() or nil
+	local found, seen, sample = {}, 0, {}
+	if istable( list ) then
+		for _, nm in pairs( list ) do
+			seen = seen + 1
+			if isstring( nm ) then
+				if nm:lower():find( "canis", 1, true ) then
+					found[ #found + 1 ] = nm
+				elseif #sample < 8 then
+					sample[ #sample + 1 ] = nm
+				end
+			end
+		end
+	end
+	print( "[Contention] crawl probe: " .. tostring( seen ) .. " sequences on "
+		.. tostring( crab:GetModel() ) .. " - "
+		.. ( #found > 0
+			and ( "matches: " .. table.concat( found, ", " ) )
+			or ( "none match 'canis'; sample: "
+				.. ( #sample > 0 and table.concat( sample, ", " ) or "unusable list" )
+				.. ". Refunds play without the walk-out." ) ) )
+	return ( #found > 0 ) and found or false
+end
+
+-- a refund crab's walk-out: released to the ground ring the moment the
+-- crawl sequence's cycle completes - or by the stall guard when it never
+-- advances - so a crab can never wedge inside the hull forever
+local function SwarmCrawlRelease( entry, now, dt )
+	local crab = entry.ent
+	if not IsValid( crab ) then return end
+
+	-- drive the cycle ourselves: without a schedule the engine may never
+	-- advance the pose (the 117 stall), so the walk is OUR clock
+	local cycle = crab.GetCycle and crab:GetCycle() or 0
+	if crab.SetCycle and entry.crawl.dur then
+		crab:SetCycle( math.min( 1, cycle + dt / entry.crawl.dur ) )
+	end
+	if cycle < 0.95 and now < entry.crawl.deadline then return end
+
+	local stalled = cycle < 0.95
+	crab:SetNPCState( NPC_STATE_IDLE )
+	crab:SetParent( nil )
+	crab:SetPos( entry.crawl.ground + Vector( 0, 0, 8 ) )
+	if entry.crawl.yaw then
+		crab:SetAngles( Angle( 0, entry.crawl.yaw, 0 ) )
+	end
+	entry.crawl = nil
+	print( stalled
+		and ( "[Contention] crawl-out stalled (" .. crab:GetClass()
+			.. ") - stall guard released the crab to the ground ring." )
+		or ( "[Contention] crab released from the hull after the crawl-out ("
+			.. crab:GetClass() .. ")." ) )
+end
+
 local function ReplacePinnedCrab( engineCrab, entry )
 	local class = engineCrab:GetClass() or "npc_headcrab"
-	local bearing = math.rad( math.random( 0, 359 ) )
+	local yaw = math.random( 0, 359 )
 	local spot = entry.at + Vector(
-		math.cos( bearing ) * 90, math.sin( bearing ) * 90, 0 )
+		math.cos( math.rad( yaw ) ) * 90, math.sin( math.rad( yaw ) ) * 90, 0 )
 	local ground = util.TraceLine( {
 		start = spot + Vector( 0, 0, 256 ),
 		endpos = spot + Vector( 0, 0, -256 ),
 		mask = MASK_SOLID_BRUSHONLY,
 	} )
 
+	-- the engine birth's parent IS the landed canister hull
+	local hull = engineCrab.GetParent and engineCrab:GetParent() or nil
+
 	local crab = ents.Create( class )
 	if not IsValid( crab ) then
 		print( "[Contention] canister crab (" .. class .. ") could not be refunded - the embryo is lost (shortage, not a crash)." )
 		return nil
 	end
-	crab:SetPos( ground.HitPos + Vector( 0, 0, 8 ) )
-	crab:Spawn()
-	crab:Activate()
+
+	-- the walk-out: born at the hatch, parented like the source's own
+	-- birth (local origin/angles zero), AI parked, real sequence played -
+	-- but OUR crab, never the canister schedule, so no guarded derefs
+	if IsValid( hull ) then
+		local attId = hull.LookupAttachment
+			and hull:LookupAttachment( SHELL_CRAWL_ATT ) or 0
+		if attId and attId > 0 then
+			if SHELL_CRAWL == nil then
+				SHELL_CRAWL = ProbeCrawlSequences( crab )
+			end
+			if istable( SHELL_CRAWL ) then
+				local seq = SHELL_CRAWL[ math.random( #SHELL_CRAWL ) ]
+				local seqId = crab.LookupSequence
+					and crab:LookupSequence( seq ) or 0
+				if seqId and seqId > 0 then
+					crab:SetPos( engineCrab:GetPos() )
+					crab:Spawn()
+					crab:Activate()
+					crab:SetParent( hull, attId )
+					crab:SetLocalOrigin( vector_origin )
+					crab:SetLocalAngles( angle_zero )
+					crab:SetNPCState( NPC_STATE_SCRIPT )
+					crab:ResetSequence( seqId )
+					entry.crawl = { ground = ground.HitPos, yaw = yaw,
+						dur = ( crab.SequenceDuration
+							and crab:SequenceDuration( seqId ) or 2.0 ),
+						deadline = CurTime()
+							+ ( crab.SequenceDuration
+								and crab:SequenceDuration( seqId ) or 2.0 )
+							+ SHELL_CRAWL_SLACK }
+					print( "[Contention] canister crab crawl-out playing ("
+						.. class .. "; sequence " .. seq .. ")." )
+				end
+			end
+		end
+	end
+
+	if not entry.crawl then
+		crab:SetPos( ground.HitPos + Vector( 0, 0, 8 ) )
+		crab:Spawn()
+		crab:Activate()
+	end
+
 	engineCrab:Remove()
 	print( "[Contention] canister crab replaced at the hull (" .. class
 		.. ") - pinned-crawl receipt." )
@@ -443,13 +562,18 @@ end
 
 -- lifecycle: the loyalty window ends in a feral flip, the feral tail in a
 -- dispersal; flips apply relations IMMEDIATELY (the 4s timer exists only
--- to keep them fresh under team churn)
+-- to keep them fresh under team churn). The walk-out tick also lives here:
+-- each currently-crawling crab gets its cycle advanced and is released to
+-- the ground ring when it completes (or the stall guard fires)
 hook.Add( "Think", "contention_swarm_lifecycle", function()
 	local now = CurTime()
+	local dt = FrameTime()
 	for i = #CON.Swarm.active, 1, -1 do
 		local entry = CON.Swarm.active[ i ]
 		if not IsValid( entry.ent ) then
 			table.remove( CON.Swarm.active, i )
+		elseif entry.crawl then
+			SwarmCrawlRelease( entry, now, dt )
 		elseif now >= entry.expires then
 			if not entry.feral then
 				entry.feral = true
