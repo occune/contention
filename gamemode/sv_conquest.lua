@@ -278,6 +278,46 @@ local function SwarmRelations( ent, teamId, feral )
 	end
 end
 
+-- the pinned-crawl REPLACEMENT. Source anatomy (npc_headcrab.cpp): the
+-- canister-born crab is parented mid-crawl at the hull's headcrab
+-- attachment inside "CrawlFromCanister", which adds FL_FLY and routes the
+-- crab into its canister schedule - and both BeginClimbFromCanister and
+-- JumpFromCanister read GetMoveParent() unguarded, so ANY unparenting
+-- during the crawl hands the crab's own AI a NULL parent pointer. That is
+-- build 120's exact fingerprint: one pinned-crawl line (23.84s) then a
+-- native crash outside every Lua frame - the engine crab's next think.
+-- The crawl also never completes on this install (build 117: five crabs
+-- born and tagged, zero ever left the hull). This SDK version keeps no
+-- handles to born crabs on the canister, so the one intact route is to
+-- REFUND the birth: remove the pinned crab and raise a fresh native crab
+-- of the same class at the hull's edge - every crab behavior after that
+-- is the engine's, as usual, and the spawn path is the crash-free one the
+-- round has run since build 116.
+local function ReplacePinnedCrab( engineCrab, entry )
+	local class = engineCrab:GetClass() or "npc_headcrab"
+	local bearing = math.rad( math.random( 0, 359 ) )
+	local spot = entry.at + Vector(
+		math.cos( bearing ) * 90, math.sin( bearing ) * 90, 0 )
+	local ground = util.TraceLine( {
+		start = spot + Vector( 0, 0, 256 ),
+		endpos = spot + Vector( 0, 0, -256 ),
+		mask = MASK_SOLID_BRUSHONLY,
+	} )
+
+	local crab = ents.Create( class )
+	if not IsValid( crab ) then
+		print( "[Contention] canister crab (" .. class .. ") could not be refunded - the embryo is lost (shortage, not a crash)." )
+		return nil
+	end
+	crab:SetPos( ground.HitPos + Vector( 0, 0, 8 ) )
+	crab:Spawn()
+	crab:Activate()
+	engineCrab:Remove()
+	print( "[Contention] canister crab replaced at the hull (" .. class
+		.. ") - pinned-crawl receipt." )
+	return crab
+end
+
 -- the SIGN-ON collector: per-frame while windows exist. The source's
 -- "do not really exist until they're released" is the exact wall our
 -- relations sweep could never climb - so each soil-surface crab is signed
@@ -301,35 +341,26 @@ hook.Add( "Think", "contention_swarm_signon", function()
 				local class = ent:GetClass() or ""
 				if ent:IsNPC() and class:find( "npc_headcrab", 1, true )
 					and ent.GetNWInt and ent:GetNWInt( "con_owner", 0 ) == 0 then
-					-- the 117 receipts said it plain: 5 crabs signed but
-					-- ZERO became visible - the source parents each birth
-					-- at the hull's headcrab attachment and the crawl-out
-					-- leaves them pinned INSIDE the landed shell. If a
-					-- birth is still parented, eject: unparent and snap
-					-- to a ground ring right around the hull (the source
-					-- sets SF_NPC_FALL_TO_GROUND at birth, so any
-					-- overshoot settles itself)
+					-- engine births parent mid-crawl at the hull's headcrab
+					-- attachment; on this install the crawl-out is a dead
+					-- leg (117: five tagged, none ever left the hull) and
+					-- unparenting during it crashes the game natively
+					-- (120: BeginClimbFromCanister/JumpFromCanister deref
+					-- GetMoveParent()). The birth is refunded instead -
+					-- see the replacement note above ReplacePinnedCrab.
 					local parent = ent.GetParent and ent:GetParent() or nil
+					local tagged = ent
 					if IsValid( parent ) then
-						ent:SetParent( nil )
-						local bearing = math.rad( math.random( 0, 359 ) )
-						local spot = entry.at + Vector(
-							math.cos( bearing ) * 90, math.sin( bearing ) * 90, 0 )
-						local eject = util.TraceLine( {
-							start = spot + Vector( 0, 0, 256 ),
-							endpos = spot + Vector( 0, 0, -256 ),
-							mask = MASK_SOLID_BRUSHONLY,
-						} )
-						ent:SetPos( eject.HitPos + Vector( 0, 0, 8 ) )
-						print( "[Contention] crab ejected from the canister hull ("
-							.. class .. ") - pinned-crawl receipt." )
+						tagged = ReplacePinnedCrab( ent, entry )
 					end
-					ent:SetNWInt( "con_owner", entry.team )
-					ent:SetNWEntity( "con_caller", entry.caller )
-					CON.Swarm.active[ #CON.Swarm.active + 1 ] = { ent = ent,
-						expires = CurTime() + SWARM_LOYALTY, feral = false, team = entry.team }
-					SwarmRelations( ent, entry.team, false )
-					entry.got = entry.got + 1
+					if tagged ~= nil then
+						tagged:SetNWInt( "con_owner", entry.team )
+						tagged:SetNWEntity( "con_caller", entry.caller )
+						CON.Swarm.active[ #CON.Swarm.active + 1 ] = { ent = tagged,
+							expires = CurTime() + SWARM_LOYALTY, feral = false, team = entry.team }
+						SwarmRelations( tagged, entry.team, false )
+						entry.got = entry.got + 1
+					end
 				end
 			end
 		end
