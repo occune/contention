@@ -210,7 +210,13 @@ end )
 -- onto the caller's team the frame it is born. Resistance
 -- zombification is a SEPARATE later slice (the user's call), not here.
 local SWARM_HEADCRABS = 5	-- canister payload: feeds the HeadcrabCount KV
-local SWARM_CRAB_TYPE = 0	-- HeadcrabType KV: 0 normal / 1 fast / 2 poison
+-- the HEADCRAB VARIANT ROLL (the user's ask at 122): each deployment
+-- rolls its own HeadcrabType KV - the engine canon is ONE type per
+-- canister (s_pHeadcrabClass[m_nHeadcrabType] is a whole-shell choice),
+-- so per-crab mixing is impossible; the roll is per pod, announced on
+-- the fired line. Weights may be receipt-tuned later (poison hits hard)
+local SWARM_CRAB_NAMES = { "normal", "fast", "poison" }	-- receipt wording per type
+local SWARM_CRAB_TYPES = { 0, 1, 2 }	-- HeadcrabType KV set: 0 normal / 1 fast / 2 poison
 local SWARM_LOYALTY = 45	-- seconds chained to the caller's side
 local SWARM_FERAL_LIFE = 120	-- seconds the feral tail lasts, then the swarm disperses
 local SWARM_MAX_ALIVE = 16	-- global cap of tracked crabs (flood guard)
@@ -307,13 +313,13 @@ end
 -- stall guard, which lands every outcome in the OLD refund behavior.
 local SHELL_CRAWL_SLACK = 2.0	-- stall guard: sequence window + this many seconds
 local SHELL_CRAWL_ATT = "headcrab"	-- the hull's crab attachment (the source's own)
-local SHELL_CRAWL = nil	-- one-time probe result: list of sequence names, or false
+local SHELL_CRAWL = {}	-- probe results keyed by the crab's model (variants differ)
 
--- reads the crab model's sequence list once and prints it whole: the
+-- reads a crab model's sequence list once and prints it whole: the
 -- canister walk-outs are activity-bound sequences named around
 -- "Canister*" on the stock models; if the shape or names disagree,
 -- THIS line is the receipt and the refunds just play without the walk
-local function ProbeCrawlSequences( crab )
+local function ProbeCrawlSequences( crab, model )
 	local list = crab.GetSequenceList and crab:GetSequenceList() or nil
 	local found, seen, sample = {}, 0, {}
 	if istable( list ) then
@@ -329,13 +335,13 @@ local function ProbeCrawlSequences( crab )
 		end
 	end
 	print( "[Contention] crawl probe: " .. tostring( seen ) .. " sequences on "
-		.. tostring( crab:GetModel() ) .. " - "
+		.. model .. " - "
 		.. ( #found > 0
 			and ( "matches: " .. table.concat( found, ", " ) )
 			or ( "none match 'canis'; sample: "
 				.. ( #sample > 0 and table.concat( sample, ", " ) or "unusable list" )
 				.. ". Refunds play without the walk-out." ) ) )
-	return ( #found > 0 ) and found or false
+	return found
 end
 
 -- a refund crab's walk-out: released to the ground ring the moment the
@@ -388,47 +394,46 @@ local function ReplacePinnedCrab( engineCrab, entry )
 		return nil
 	end
 
-	-- the walk-out: born at the hatch, parented like the source's own
-	-- birth (local origin/angles zero), AI parked, real sequence played -
-	-- but OUR crab, never the canister schedule, so no guarded derefs
+	-- the safe default FIRST: born at the ring, fully spawned. The probe
+	-- must run on a SPAWNED crab - a fresh create has no model, GetModel()
+	-- returns nil and GMod's tostring throws on nil ("value expected",
+	-- the 122 console receipt) - and the re-parent to the hatch below
+	-- happens on this same server frame, so no position pop is seen
+	crab:SetPos( ground.HitPos + Vector( 0, 0, 8 ) )
+	crab:Spawn()
+	crab:Activate()
+
+	-- the walk-out: re-parent to the hatch, park the AI, play the real
+	-- canister crawl; the probe is keyed by MODEL because the variant roll
+	-- sends normal/fast/poison crabs (different models) through here
 	if IsValid( hull ) then
 		local attId = hull.LookupAttachment
 			and hull:LookupAttachment( SHELL_CRAWL_ATT ) or 0
 		if attId and attId > 0 then
-			if SHELL_CRAWL == nil then
-				SHELL_CRAWL = ProbeCrawlSequences( crab )
+			local model = crab.GetModel and crab:GetModel() or "unknown"
+			if SHELL_CRAWL[ model ] == nil then
+				SHELL_CRAWL[ model ] = ProbeCrawlSequences( crab, model )
 			end
-			if istable( SHELL_CRAWL ) then
-				local seq = SHELL_CRAWL[ math.random( #SHELL_CRAWL ) ]
+			local pool = SHELL_CRAWL[ model ]
+			if istable( pool ) and #pool > 0 then
+				local seq = pool[ math.random( #pool ) ]
 				local seqId = crab.LookupSequence
 					and crab:LookupSequence( seq ) or 0
 				if seqId and seqId > 0 then
-					crab:SetPos( engineCrab:GetPos() )
-					crab:Spawn()
-					crab:Activate()
 					crab:SetParent( hull, attId )
 					crab:SetLocalOrigin( vector_origin )
 					crab:SetLocalAngles( angle_zero )
 					crab:SetNPCState( NPC_STATE_SCRIPT )
 					crab:ResetSequence( seqId )
-					entry.crawl = { ground = ground.HitPos, yaw = yaw,
-						dur = ( crab.SequenceDuration
-							and crab:SequenceDuration( seqId ) or 2.0 ),
-						deadline = CurTime()
-							+ ( crab.SequenceDuration
-								and crab:SequenceDuration( seqId ) or 2.0 )
-							+ SHELL_CRAWL_SLACK }
+					local dur = crab.SequenceDuration
+						and crab:SequenceDuration( seqId ) or 2.0
+					entry.crawl = { ground = ground.HitPos, yaw = yaw, dur = dur,
+						deadline = CurTime() + dur + SHELL_CRAWL_SLACK }
 					print( "[Contention] canister crab crawl-out playing ("
 						.. class .. "; sequence " .. seq .. ")." )
 				end
 			end
 		end
-	end
-
-	if not entry.crawl then
-		crab:SetPos( ground.HitPos + Vector( 0, 0, 8 ) )
-		crab:Spawn()
-		crab:Activate()
 	end
 
 	engineCrab:Remove()
@@ -530,9 +535,12 @@ function CON.Swarm.SpawnShell( caller, targetPos )
 	-- flags deliberately skipped so the canon flow (auto-open,
 	-- auto-crabs) runs untouched
 	shell:SetKeyValue( "spawnflags", "8192" )
+	-- the variant roll: one TYPE per canister (engine canon), rolled per
+	-- deployment - the fired line announces which one the engine carries
+	local crabType = math.random( #SWARM_CRAB_TYPES )
 	shell:SetKeyValue( "FlightSpeed", tostring( SHELL_FLIGHT_SPEED ) )
 	shell:SetKeyValue( "FlightTime", tostring( SHELL_FLIGHT_TIME ) )
-	shell:SetKeyValue( "HeadcrabType", tostring( SWARM_CRAB_TYPE ) )
+	shell:SetKeyValue( "HeadcrabType", tostring( SWARM_CRAB_TYPES[ crabType ] ) )
 	shell:SetKeyValue( "HeadcrabCount", tostring( SWARM_HEADCRABS ) )
 	shell:SetKeyValue( "Damage", tostring( SHELL_IMPACT_DAMAGE ) )
 	shell:SetKeyValue( "DamageRadius", tostring( SHELL_IMPACT_RADIUS ) )
@@ -555,7 +563,8 @@ function CON.Swarm.SpawnShell( caller, targetPos )
 	CON.ChatAll( name .. " called a headcrab shell - stay out of its column!" )
 	print( "[Contention] headcrab shell fired at ("
 		.. math.floor( targetPos.x ) .. ", " .. math.floor( targetPos.y ) .. ") by "
-		.. name .. " - expecting " .. SWARM_HEADCRABS .. " crabs, sign-on window "
+		.. name .. " - expecting " .. SWARM_HEADCRABS .. " "
+		.. SWARM_CRAB_NAMES[ crabType ] .. " crabs, sign-on window "
 		.. SHELL_SCAN_WINDOW .. "s." )
 	return shell
 end
