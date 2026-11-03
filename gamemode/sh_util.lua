@@ -92,7 +92,6 @@ if SERVER then
 			body:Extinguish()
 		end
 	end
-end
 
 	-- The kits' place/deliver ray is one shape: an eye-origin trace down the
 	-- player's aim with the kit excluded. reach is the range, mask the trace
