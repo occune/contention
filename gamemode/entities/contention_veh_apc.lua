@@ -99,9 +99,13 @@ local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 -- penalty). The 0.14s autocannon rate stays as the IN-BURST cadence -
 -- the gauge is the pacing across bursts:
 local TURRET_BURST_CADENCE = 0.14
-local TURRET_HEAT_PER_SHOT = 0.05	-- a 20-shot cold burst (~2.8s of spray)
+local TURRET_HEAT_PER_SHOT = 0.075	-- receipts: at the 0.14s cadence this
+-- RE-RETUNES to "locks in ~3.5s of sustained spray (~25 shots)" - the
+-- during-burst decay eats 0.25 gauge-per-second, so the per-shot value
+-- must pay it; the old 0.05 was too light (build 110 receipt: burst feel
+-- = "does not overheat at all" was pre-fixed by the jeep case)
 local TURRET_HEAT_DECAY = 0.25		-- gauge slots vented per second while unlocked
-local TURRET_VENT_LOCKOUT = 2.5		-- overheat penalty window, seconds
+local TURRET_VENT_LOCKOUT = 3.75	-- overheat penalty, seconds (receipt: +50%)
 
 -- Muzzles, LOCAL to the hull in the mesh's real frame - resolved with
 -- body:LocalToWorld, the same proven sync realm as the seat spots and
@@ -462,6 +466,7 @@ function ENT:Think()
 			self.turretHeat = 1
 			self.turretLockedUntil = now + TURRET_VENT_LOCKOUT
 			self:EmitSound( CANNON_WAVS[ 1 ], 80, 55 )
+			print( "[Contention] APC turret overheated - venting " .. TURRET_VENT_LOCKOUT .. "s." )
 		end
 	end
 	if gunner:KeyDown( IN_ATTACK2 ) and now >= self.nextRocket then

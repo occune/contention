@@ -76,9 +76,12 @@ end )
 -- that jeep - native pacing continues untouched, never faked - and the
 -- stand-down line itself becomes a receipt on record.
 
-local JEEP_HEAT_PER_SHOT = 0.07		-- ~14-shot cold burst at the native 0.2s cadence
+local JEEP_HEAT_PER_SHOT = 0.11		-- receipts: re-retuned - at the native
+-- 5-shots/s cadence this locks in ~3.3s of sustained spray (~17 shots);
+-- the during-burst decay eats 0.25 gauge/s, so the per-shot value pays
+-- it (build 110's 0.07 was too light - the spray read "never overheats")
 local JEEP_HEAT_DECAY = 0.25		-- gauge slots vented per second while unlocked
-local JEEP_VENT_LOCKOUT = 2.5		-- overheat penalty window, seconds
+local JEEP_VENT_LOCKOUT = 3.75		-- overheat penalty, seconds (receipt: +50%)
 local JEEP_CHARGED_WEIGHT = 2		-- charged releases cost this many shots' heat
 
 local HEAT = {}
@@ -106,6 +109,21 @@ hook.Add( "Think", "contention_tau_heat_gate", function()
 			print( "[Contention] tau heat: m_flCannonTime "
 				.. ( st.probe and "in the save table - heat gauge is live."
 					or "ABSENT - heat gauge stands down (native pacing continues intact)." ) )
+			if not st.probe and save then
+				-- the receipt the next route needs: whether this GMod fork
+				-- exposes ANY of the cannon class' fields at all
+				local found = {}
+				for k in pairs( save ) do
+					local lower = k:lower()
+					if lower:find( "cannon" ) or lower:find( "gun" ) or lower:find( "charge" )
+						or lower:find( "aim" ) or lower:find( "spin" ) then
+						found[ #found + 1 ] = k
+					end
+				end
+				print( "[Contention] tau heat: save-table survey (cannon-ish keys): "
+					.. ( #found > 0 and table.concat( found, ", " )
+						or "NONE - this fork exposes no cannon fields" ) )
+			end
 		end
 		if not st.probe then continue end
 
@@ -150,6 +168,7 @@ hook.Add( "Think", "contention_tau_heat_gate", function()
 					if st.heat >= 1 then
 						st.heat = 1
 						st.locked = now + JEEP_VENT_LOCKOUT
+						print( "[Contention] jeep tau overheated - venting " .. JEEP_VENT_LOCKOUT .. "s." )
 					end
 				end
 			else
