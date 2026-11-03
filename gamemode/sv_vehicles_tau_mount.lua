@@ -75,6 +75,15 @@ end )
 -- m_flCannonTime is absent on this install, the gauge STANDS DOWN for
 -- that jeep - native pacing continues untouched, never faked - and the
 -- stand-down line itself becomes a receipt on record.
+-- CLOCK RECEIPT (build 113 diag): the served value is an OFFSET from
+-- CurTime, not absolute time - it drains 1.0/s, jumps toward +0.2 at
+-- every native fire, and runs negative once firing stops. The first
+-- detector compared that +-0.5 offset against the ~10s absolute: it
+-- could never fire, which is the whole "does not overheat" story. The
+-- detector now works in offsets (a rising jump = one engine-fired shot;
+-- a +0.5-jump residue marks charged releases), and a one-time WRITE
+-- probe classifies the set side (clock-transformed vs raw-absolute) so
+-- the overheat pad lands the same +0.1 offset under either convention.
 
 local JEEP_HEAT_PER_SHOT = 0.11		-- receipts: re-retuned - at the native
 -- 5-shots/s cadence this locks in ~3.3s of sustained spray (~17 shots);
@@ -88,8 +97,8 @@ local HEAT = {}
 
 hook.Add( "ContentionVehicleSpawned", "contention_tau_heat_seed", function( ent, vehKey )
 	if vehKey ~= "jeep" or not IsValid( ent ) then return end
-	HEAT[ ent ] = { probe = nil, heat = 0, locked = 0, armed = true, pad = false,
-		diagUsed = false, diagUntil = 0, diagNext = 0 }
+	HEAT[ ent ] = { probe = nil, heat = 0, locked = 0, pad = false, prevRel = nil,
+		advisoryPrinted = false, writeProbe = nil, diagUsed = false, diagUntil = 0, diagNext = 0 }
 end )
 
 hook.Add( "EntityRemoved", "contention_tau_heat_state", function( ent )
@@ -132,19 +141,41 @@ hook.Add( "Think", "contention_tau_heat_gate", function()
 		end
 		if not st.probe then continue end
 
+		-- one-time WRITE-SEMANTICS probe (the clock receipt's other half):
+		-- the read side serves offsets from CurTime, but the SET side has
+		-- two possible forms. Write 0, read the field back: |rel| < 1 says
+		-- the write also transforms through the clock; a large negative
+		-- value says raw absolute assignment. The overheat pad needs the
+		-- right formula - guessing wrong would either book the pad as a
+		-- gate CLEAR (transformed written raw) or book a ~10s absolute as
+		-- the offset (raw written transformed).
+		if st.writeProbe == nil then
+			st.writeProbe = "unknown"
+			if veh.SetSaveValue ~= nil then
+				veh:SetSaveValue( "m_flCannonTime", 0 )
+				local save2 = veh.GetSaveTable and veh:GetSaveTable() or nil
+				local rel = save2 and save2.m_flCannonTime or nil
+				if rel ~= nil then
+					if rel > -1 and rel < 1 then
+						st.writeProbe = "clock-transformed"
+					else
+						st.writeProbe = "raw-absolute"
+					end
+				end
+			end
+			print( "[Contention] tau heat: write probe: " .. st.writeProbe
+				.. ( st.writeProbe == "unknown" and " - gauge advisory-only (no suppression possible)" or "" ) )
+		end
+
 		local now = CurTime()
 		local save = veh.GetSaveTable and veh:GetSaveTable() or nil
 		local field = save and save.m_flCannonTime or nil
 
-		-- DIAGNOSTIC WINDOW (build 113): the probe proved the field EXISTS,
-		-- but the no-lock tickets say heat never accumulates - and the
-		-- detector can only be debugged in values, not words. The driver's
-		-- first LMB hold opens a 1-second window printing 8 samples: the raw
-		-- m_flCannonTime number, its RESIDUE against now, and the gauge.
-		--_possible readings: residue ~+0.2 jumping per shot - the route is
-		-- sound and the bug is in my logic; field static - this fork's
-		-- cannon does not write through this field (route dead); a
-		-- non-comparable clock (relative time) - one conversion revives.
+		-- DIAGNOSTIC WINDOW (build 113 instrument, kept): the driver's first
+		-- LMB hold prints 8 samples of the served field value. The build-113
+		-- paste proved the served value IS the offset from CurTime (drains
+		-- 1/s, bumps +0.2 per shot, runs negative at rest), so the line now
+		-- reads it as such instead of an offset-vs-now mixup.
 		local driver = veh:GetDriver()
 		if not st.diagUsed and IsValid( driver ) and driver:KeyDown( IN_ATTACK ) then
 			st.diagUsed = true
@@ -154,11 +185,9 @@ hook.Add( "Think", "contention_tau_heat_gate", function()
 		end
 		if st.diagUsed and now < st.diagUntil and now >= st.diagNext then
 			st.diagNext = now + 0.125
-			local residue = ( field ~= nil ) and ( field - now ) or 0
-			print( string.format( "[Contention] tau heat diag: now=%.2f field=%s residue=%+.2f heat=%.2f",
+			print( string.format( "[Contention] tau heat diag: now=%.2f field(off)=%s heat=%.2f",
 				now,
 				field ~= nil and string.format( "%.2f", field ) or "nil",
-				residue,
 				st.heat ) )
 		end
 
@@ -169,42 +198,63 @@ hook.Add( "Think", "contention_tau_heat_gate", function()
 		end
 
 		if st.locked ~= 0 then
-			-- OVERHEAT: hold the engine's own gate shut for every tick
-			veh:SetSaveValue( "m_flCannonTime", now + 0.1 )
+			-- OVERHEAT: hold the engine's own gate shut for every tick - in
+			-- the served convention the fire-gate reads >0, so the pad value
+			-- depends on the write probe: transformed write is the 0.1 offset
+			-- itself, raw write is the absolute curtime + 0.1. Both land the
+			-- same +0.1 offset in the engine's read.
+			if st.writeProbe ~= "unknown" then
+				veh:SetSaveValue( "m_flCannonTime",
+					st.writeProbe == "clock-transformed" and 0.1 or now + 0.1 )
+			end
 			st.pad = true
 			continue
 		end
 
 		if st.pad then
-			-- pad lift: write 0 (in the past) so the native gate passes
+			-- pad lift: write 0 (clock-transformed: absolute = curtime, gate
+			-- passes; raw: absolute 0, gate passes) so the native gate runs
+			-- again, and drop the delta baseline so the lift write itself is
+			-- never counted as a shot
 			st.pad = false
 			veh:SetSaveValue( "m_flCannonTime", 0 )
+			st.prevRel = nil
 			continue
 		end
 
 		-- the BACKGROUND decay while the barrel is free
 		st.heat = math.max( 0, st.heat - JEEP_HEAT_DECAY * FrameTime() )
 
-		-- fire detector: the engine's own field crossing above CurTime is
-		-- a fired shot (every fire writes the field forward; the engine's
-		-- gate guarantees at most one event per edge)
-		if field ~= nil then
-			if field > now then
-				if st.armed then
-					st.armed = false
-					-- charged releases carry ~0.5 residue, normal ~0.2 - one
-					-- comparison weighs them apart
-					local weight = ( field - now > 0.3 ) and JEEP_CHARGED_WEIGHT or 1
-					st.heat = st.heat + JEEP_HEAT_PER_SHOT * weight
-					if st.heat >= 1 then
+		-- THE CLOCK FIX (receipt): the served value is the OFFSET from
+		-- CurTime - it drains 1.0/s between fires and JUMPS toward +0.2 at
+		-- each normal shot (or +0.5 for a charged release). A rising jump
+		-- above +0.1 is therefore one engine-fired shot; the jump's landing
+		-- height alone names it charged or normal. The old absolute compare
+		-- ("field > now", offset vs ~10s) never fired once - the entire
+		-- "does not overheat" run, line by line.
+		if field ~= nil and st.writeProbe ~= nil then
+			local dtJump = ( st.prevRel ~= nil ) and ( field - st.prevRel ) or 0
+			if dtJump > 0.1 then
+				-- charged releases land at ~+0.5, normal at ~+0.2
+				local weight = field > 0.3 and JEEP_CHARGED_WEIGHT or 1
+				st.heat = st.heat + JEEP_HEAT_PER_SHOT * weight
+				if st.heat >= 1 then
+					if st.writeProbe == "unknown" then
+						-- no suppression route - never fake a lock: cap the
+						-- gauge a hair under the trip and say so once
+						st.heat = 0.99
+						if not st.advisoryPrinted then
+							st.advisoryPrinted = true
+							print( "[Contention] tau heat: no write gate - gauge advisory-only (pacing untouched)" )
+						end
+					else
 						st.heat = 1
 						st.locked = now + JEEP_VENT_LOCKOUT
 						print( "[Contention] jeep tau overheated - venting " .. JEEP_VENT_LOCKOUT .. "s." )
 					end
 				end
-			else
-				st.armed = true
 			end
+			st.prevRel = field
 		end
 	end
 end )
