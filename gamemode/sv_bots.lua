@@ -150,7 +150,8 @@ end
 -- the previously abandoned capture point unless nothing else is available.
 function CON.Bots.GoalPoint( ply, state )
 	local myTeam = ply:Team()
-	local best, bestScore = nil, math.huge
+	local bestAttack, bestAttackScore = nil, math.huge
+	local bestHold, bestHoldScore = nil, math.huge
 	local bestAvoided, bestAvoidedScore = nil, math.huge
 	local pos = ply:GetPos()
 	local avoid, avoidUntil = nil, 0
@@ -165,24 +166,37 @@ function CON.Bots.GoalPoint( ply, state )
 			local progress = cp:GetNWFloat( "con_progress", 0 )
 			local score = cp:GetPos():Distance( pos )
 
-			-- prioritize points we do not own; contested captures get extra pull
-			if owner == myTeam and progress <= 0 then
-				score = score + 2600 -- defend farther away
+			-- goal priority is ownership STATE first, distance second: any
+			-- point not fully ours outranks holding owned ground. Live
+			-- report: five points placed, both teams' bots captured the one
+			-- nearest them and idled there forever - the old flat +2600
+			-- defend penalty is measured from the bots standing ON the
+			-- captured point, so every remaining point past ~2600u lost and
+			-- the whole squad froze on the first cap. Contest pulls stay:
+			-- a running fill bar (either side) wants finishers there, and
+			-- our ground being flipped is the most urgent read of all.
+			local hold = owner == myTeam and progress <= 0
+			if owner == myTeam and progress > 0 then
+				score = score * 0.5 -- our point is being flipped: backup
 			elseif owner ~= myTeam and progress > 0 then
-				score = score * 0.7
+				score = score * 0.7 -- a capture bar is running: finish it
 			end
 
 			if cp == avoid and CurTime() < avoidUntil then
 				if score < bestAvoidedScore then
 					bestAvoided, bestAvoidedScore = cp, score
 				end
-			elseif score < bestScore then
-				best, bestScore = cp, score
+			elseif hold then
+				if score < bestHoldScore then
+					bestHold, bestHoldScore = cp, score
+				end
+			elseif score < bestAttackScore then
+				bestAttack, bestAttackScore = cp, score
 			end
 		end
 	end
 
-	return best or bestAvoided
+	return bestAttack or bestHold or bestAvoided
 end
 
 -- Target selection ----------------------------------------------------------
