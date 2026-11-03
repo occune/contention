@@ -93,6 +93,16 @@ local CANNON_WAVS = { "weapons/airboat/airboat_gun_energy1.wav", "weapons/airboa
 local ROCKET_WAV = "Weapon_RPG.Single"	-- verified sound script name
 local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 
+-- BF4-style heat gauge (live idea, quoted: a hidden 0.0-to-1.0 internal
+-- heat gauge where every bullet adds a fixed heat value while a constant
+-- background decay vents it; hitting 1.0 locks the gun for the overheat
+-- penalty). The 0.14s autocannon rate stays as the IN-BURST cadence -
+-- the gauge is the pacing across bursts:
+local TURRET_BURST_CADENCE = 0.14
+local TURRET_HEAT_PER_SHOT = 0.05	-- a 20-shot cold burst (~2.8s of spray)
+local TURRET_HEAT_DECAY = 0.25		-- gauge slots vented per second while unlocked
+local TURRET_VENT_LOCKOUT = 2.5		-- overheat penalty window, seconds
+
 -- Muzzles, LOCAL to the hull in the mesh's real frame - resolved with
 -- body:LocalToWorld, the same proven sync realm as the seat spots and
 -- exit points (the live "shots are being shot from the 0, 0, 0" report:
@@ -235,6 +245,10 @@ function ENT:Initialize()
 	self.seats = self.Pods -- legacy alias: sv_vehicles' mount router reads .seats
 	self.nextShot = 0
 	self.nextRocket = 0
+	-- the BF4-style heat gauge (constants block at the top of this file);
+	-- turretLockedUntil 0 = barrel unlocked
+	self.turretHeat = 0
+	self.turretLockedUntil = 0
 	self.cannonSwap = false
 	self.engine = nil
 
@@ -425,9 +439,30 @@ function ENT:Think()
 	if not gunOcc then return true end
 
 	local now = CurTime()
-	if gunner:KeyDown( IN_ATTACK ) and now >= self.nextShot then
-		self.nextShot = now + 0.14
+
+	-- heat gauge service: while unlocked it vents at the background rate;
+	-- when the overheat penalty expires the gauge resets EMPTY (BF4: the
+	-- vent ends with a cold barrel, not a partial gauge)
+	if self.turretLockedUntil ~= 0 and now >= self.turretLockedUntil then
+		self.turretLockedUntil = 0
+		self.turretHeat = 0
+	end
+	if self.turretLockedUntil == 0 then
+		self.turretHeat = math.max( 0, self.turretHeat - TURRET_HEAT_DECAY * FrameTime() )
+	end
+
+	if gunner:KeyDown( IN_ATTACK ) and self.turretLockedUntil == 0 and now >= self.nextShot then
+		self.nextShot = now + TURRET_BURST_CADENCE
 		self:FireTurret( gunner )
+		-- every shot climbs the gauge; crossing 1.0 locks the barrel for
+		-- the overheat penalty (the cue: our own fire wav pitched far
+		-- down - a distinct vent hiss is a receipt ask if wanted)
+		self.turretHeat = self.turretHeat + TURRET_HEAT_PER_SHOT
+		if self.turretHeat >= 1 then
+			self.turretHeat = 1
+			self.turretLockedUntil = now + TURRET_VENT_LOCKOUT
+			self:EmitSound( CANNON_WAVS[ 1 ], 80, 55 )
+		end
 	end
 	if gunner:KeyDown( IN_ATTACK2 ) and now >= self.nextRocket then
 		self.nextRocket = now + 4.5

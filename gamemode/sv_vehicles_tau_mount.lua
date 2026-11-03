@@ -48,3 +48,113 @@ hook.Add( "PlayerEnteredVehicle", "contention_tau_mount_hint", function( ply, ve
 	ply.conTauHinted = true
 	ply:ChatPrint( "Tau cannon mounted: LEFT CLICK to fire, hold RIGHT CLICK to charge up, release to fire." )
 end )
+
+-- BF4-STYLE HEAT GAUGE (live idea, quoted: "hidden 0.0 to 1.0 internal
+-- heat gauge where every bullet adds a fixed heat value while a constant
+-- background decay subtracts heat per second. If the heat gauge hits
+-- 1.0 (100%), the weapon locks up and triggers an Overheat Penalty,
+-- forcing you to wait 2 to 3 seconds for the barrel to completely vent
+-- before firing again."). The APC turret carries the same gauge in its
+-- own file. The jeep's stream is the ENGINE'S cannon, so this gauge can
+-- only PACE it, never own it - it watches the engine's truth signal:
+-- m_flCannonTime, CPropJeep's own cannon timing field (vehicle_jeep.cpp:
+-- every FireCannon writes curtime + 0.2, every FireChargedCannon writes
+-- curtime + 0.5; DEFINE_FIELD( m_flCannonTime, FIELD_TIME ) in the
+-- DataDesc). A rising >CurTime edge on that field is an engine-FIRED
+-- shot - normal shots add heat, charged releases (their 0.5 residue)
+-- add the charged weight - the gauge decays in the background, and at
+-- 1.0 the barrel locks for the vent penalty while the SAME field is
+-- padded shut every tick (the engine's own gate reads > curtime and
+-- refuses to fire or to start a charge). The pad lifts at vent end
+-- (write 0 - in the past, so the gate passes) and the gauge resets
+-- empty. Nothing else about the weapon changes: aim, sounds, charge
+-- whine, wall penetration all stay engine-owned.
+-- FEASIBILITY PROBE: the old "m_bHasGun not in the save table" receipt
+-- came from a probe whose ent_setname step had already failed, so the
+-- field's presence is re-proven here ONCE per jeep, in print. If
+-- m_flCannonTime is absent on this install, the gauge STANDS DOWN for
+-- that jeep - native pacing continues untouched, never faked - and the
+-- stand-down line itself becomes a receipt on record.
+
+local JEEP_HEAT_PER_SHOT = 0.07		-- ~14-shot cold burst at the native 0.2s cadence
+local JEEP_HEAT_DECAY = 0.25		-- gauge slots vented per second while unlocked
+local JEEP_VENT_LOCKOUT = 2.5		-- overheat penalty window, seconds
+local JEEP_CHARGED_WEIGHT = 2		-- charged releases cost this many shots' heat
+
+local HEAT = {}
+
+hook.Add( "ContentionVehicleSpawned", "contention_tau_heat_seed", function( ent, vehKey )
+	if vehKey ~= "jeep" or not IsValid( ent ) then return end
+	HEAT[ ent ] = { probe = nil, heat = 0, locked = 0, armed = true, pad = false }
+end )
+
+hook.Add( "EntityRemoved", "contention_tau_heat_state", function( ent )
+	HEAT[ ent ] = nil
+end )
+
+hook.Add( "Think", "contention_tau_heat_gate", function()
+	for veh, st in pairs( HEAT ) do
+		if not IsValid( veh ) then
+			HEAT[ veh ] = nil
+			continue
+		end
+
+		-- one-time feasibility probe (see header)
+		if st.probe == nil then
+			local save = veh.GetSaveTable and veh:GetSaveTable() or nil
+			st.probe = save ~= nil and save.m_flCannonTime ~= nil or false
+			print( "[Contention] tau heat: m_flCannonTime "
+				.. ( st.probe and "in the save table - heat gauge is live."
+					or "ABSENT - heat gauge stands down (native pacing continues intact)." ) )
+		end
+		if not st.probe then continue end
+
+		local now = CurTime()
+		local save = veh.GetSaveTable and veh:GetSaveTable() or nil
+		local field = save and save.m_flCannonTime or nil
+
+		-- vent service: the penalty expired - gauge resets EMPTY, pad lifts
+		if st.locked ~= 0 and now >= st.locked then
+			st.locked = 0
+			st.heat = 0
+		end
+
+		if st.locked ~= 0 then
+			-- OVERHEAT: hold the engine's own gate shut for every tick
+			veh:SetSaveValue( "m_flCannonTime", now + 0.1 )
+			st.pad = true
+			continue
+		end
+
+		if st.pad then
+			-- pad lift: write 0 (in the past) so the native gate passes
+			st.pad = false
+			veh:SetSaveValue( "m_flCannonTime", 0 )
+			continue
+		end
+
+		-- the BACKGROUND decay while the barrel is free
+		st.heat = math.max( 0, st.heat - JEEP_HEAT_DECAY * FrameTime() )
+
+		-- fire detector: the engine's own field crossing above CurTime is
+		-- a fired shot (every fire writes the field forward; the engine's
+		-- gate guarantees at most one event per edge)
+		if field ~= nil then
+			if field > now then
+				if st.armed then
+					st.armed = false
+					-- charged releases carry ~0.5 residue, normal ~0.2 - one
+					-- comparison weighs them apart
+					local weight = ( field - now > 0.3 ) and JEEP_CHARGED_WEIGHT or 1
+					st.heat = st.heat + JEEP_HEAT_PER_SHOT * weight
+					if st.heat >= 1 then
+						st.heat = 1
+						st.locked = now + JEEP_VENT_LOCKOUT
+					end
+				end
+			else
+				st.armed = true
+			end
+		end
+	end
+end )
