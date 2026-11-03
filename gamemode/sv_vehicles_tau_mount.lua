@@ -95,6 +95,10 @@ hook.Add( "EntityRemoved", "contention_tau_heat_state", function( ent )
 	HEAT[ ent ] = nil
 end )
 
+-- VERSION BOOT PRINT (see the APC's twin note): kills "which build was
+-- running" ambiguity explicitly
+print( "[Contention] tau heat gauge mounted (build " .. ( CON and CON.BUILD or "?" ) .. ")" )
+
 hook.Add( "Think", "contention_tau_heat_gate", function()
 	for veh, st in pairs( HEAT ) do
 		if not IsValid( veh ) then

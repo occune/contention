@@ -107,6 +107,10 @@ local TURRET_HEAT_PER_SHOT = 0.075	-- receipts: at the 0.14s cadence this
 local TURRET_HEAT_DECAY = 0.25		-- gauge slots vented per second while unlocked
 local TURRET_VENT_LOCKOUT = 3.75	-- overheat penalty, seconds (receipt: +50%)
 
+-- VERSION BOOT PRINT: every load announces itself - the "which code was
+-- live" ambiguity died a build too late; these fillers make it explicit
+print( "[Contention] APC heat gauge mounted (build " .. ( CON and CON.BUILD or "?" ) .. ")" )
+
 -- Muzzles, LOCAL to the hull in the mesh's real frame - resolved with
 -- body:LocalToWorld, the same proven sync realm as the seat spots and
 -- exit points (the live "shots are being shot from the 0, 0, 0" report:
@@ -427,6 +431,12 @@ function ENT:Think()
 	-- hull AABB (see the muzzle cluster)
 	local gunner = self:GetOccupant( 2 )
 	local gunOcc = IsValid( gunner )
+	-- stale-entity armor: vehicles spawned by an older file version can
+	-- lack the gauge fields entirely (hot-reload ladders, old sessions);
+	-- the fields are built here at Initialize for every fresh spawn, but
+	-- a horse from before build 110 must not error the whole poll
+	if self.turretHeat == nil then self.turretHeat = 0 end
+	if self.turretLockedUntil == nil then self.turretLockedUntil = 0 end
 	-- occupancy beacon: the authoritative SERVER state mirrors to the
 	-- engine body for the CLIENT pose gate (change-guarded like the hp
 	-- mirror - a seated gunner costs zero extra traffic). The build 79
