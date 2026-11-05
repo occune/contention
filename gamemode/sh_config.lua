@@ -31,7 +31,7 @@ CON.Config = {
 
 	-- Capture points
 	CaptureRadius = 300,
-	CaptureTime = 14, -- seconds for a single player to flip
+	CaptureTime = 21, -- seconds for a single player to flip (14 -> 21, +50% per tester request)
 	CaptureMaxCappers = 3, -- extra cappers speed it up at half rate
 	CaptureDecayTime = 28, -- seconds for progress to drain away
 	CaptureLinkDist = 1400, -- spawn points bind to capture points within this distance

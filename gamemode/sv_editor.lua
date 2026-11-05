@@ -417,7 +417,7 @@ net.Receive( "con_editor", function( _, ply )
 		local e = readMarker( true )
 		local dir = net.ReadBool()
 		if IsValid( e ) then
-			local t = 1 / math.max( e:GetNWFloat( "con_capturespeed", 1 / 14 ), 0.02 )
+			local t = 1 / math.max( e:GetNWFloat( "con_capturespeed", 1 / CON.GetConfig( "CaptureTime", 14 ) ), 0.02 )
 			t = math.Clamp( t + ( dir and 2 or -2 ), 4, 120 )
 			e:SetNWFloat( "con_capturespeed", 1 / t )
 			CON.Chat( ply, "Capture time: " .. math.Round( t ) .. "s" )
