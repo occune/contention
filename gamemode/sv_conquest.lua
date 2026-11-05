@@ -114,9 +114,11 @@ end )
 -- client presence is PVS-driven, which is what silently zeroed the
 -- mid-round HUD enumeration ("Capture point UI is completely absent...").
 -- Snapshot carries what the HUD needs (position, flag letter, owner,
--- contested) plus a 2s heartbeat for cold joiners; live progress stays on
--- the entity - the burn bar and tick sound trigger only while INSIDE a
--- zone, where the marker is necessarily networked. Zone spheres in
+-- contested, capturing team, quantized progress) plus a 2s heartbeat for
+-- cold joiners. The burn bar and tick sound still read the entity LIVE -
+-- they only matter while INSIDE a zone, where the marker is necessarily
+-- networked - while the remote indicators (strip fill, diamond mini-bar)
+-- ride this snapshot. Zone spheres in
 -- cl_flags remain entity-based (pre-existing PVS behavior for WORLD
 -- visuals, unchanged by this).
 util.AddNetworkString( "con_caphud" )
@@ -136,6 +138,8 @@ timer.Create( "contention_caphud_sync", 0.5, 0, function()
 				owner = cp:GetNWInt( "con_owner", 0 ),
 				contested = cp:GetNWBool( "con_contested", false ),
 				byte = ch and string.byte( ch ) or 0,
+				capture = cp:GetNWInt( "con_capturing", 0 ),
+				progress = math.floor( math.Clamp( cp:GetNWFloat( "con_progress", 0 ), 0, 1 ) * 255 + 0.5 ),
 			} )
 		end
 	end
@@ -143,6 +147,7 @@ timer.Create( "contention_caphud_sync", 0.5, 0, function()
 	local parts = {}
 	for _, r in ipairs( rows ) do
 		table.insert( parts, r.byte .. "|" .. r.owner .. "|" .. ( r.contested and 1 or 0 )
+			.. "|" .. r.capture .. "|" .. r.progress
 			.. "|" .. r.x .. "," .. r.y .. "," .. r.z )
 	end
 	local cfg = table.concat( parts, "/" )
@@ -157,6 +162,8 @@ timer.Create( "contention_caphud_sync", 0.5, 0, function()
 			net.WriteUInt( r.owner, 5 )
 			net.WriteUInt( r.byte, 8 )
 			net.WriteBool( r.contested )
+			net.WriteUInt( r.capture, 8 )
+			net.WriteUInt( r.progress, 8 )
 		end
 		net.Broadcast()
 	end

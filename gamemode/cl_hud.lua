@@ -30,8 +30,9 @@ end )
 -- Capture HUD snapshot (server note in sv_conquest): capture points are
 -- invisible solid-none "point" markers whose client presence is PVS-driven,
 -- so part of the field can drop out of realm enumeration mid-round. The
--- strip and diamonds read this list; the burn bar / tick sound stay
--- entity-based because they matter only while standing inside a zone.
+-- strip, diamonds and their progress indicators read this list; the burn
+-- bar / tick sound stay entity-based because they matter only while
+-- standing inside a zone.
 CON.CaptureHud = {}
 net.Receive( "con_caphud", function()
 	local count = net.ReadUInt( 8 )
@@ -41,10 +42,14 @@ net.Receive( "con_caphud", function()
 		local owner = net.ReadUInt( 5 )
 		local byte = net.ReadUInt( 8 )
 		local contested = net.ReadBool()
+		local capture = net.ReadUInt( 8 )
+		local progress = net.ReadUInt( 8 ) / 255 -- quantized 0-255
 		table.insert( list, {
 			pos = pos,
 			owner = owner,
 			contested = contested,
+			capturing = capture,
+			progress = progress,
 			letter = byte > 0 and string.char( byte ) or "?",
 		} )
 	end
@@ -205,6 +210,7 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	end
 
 	-- flag strip
+	local myTeam = lp:Team() -- hoisted here: the strip progress fill is viewer-relative too
 	local points = CON.CaptureHud.list or {}
 	local startX = w / 2 - ( #points * 26 ) / 2
 	for _, item in ipairs( points ) do
@@ -219,6 +225,14 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		else
 			surface.SetDrawColor( col.r, col.g, col.b, 220 )
 			surface.DrawRect( x + 2, 48, 18, 18 )
+			-- capture progress: the working side's color rises from the tile
+			-- bottom, so a watched capture moves on the strip (the in-zone
+			-- burn bar is capper-only, the world halo is PVS-bound)
+			if item.progress > 0 then
+				local fh = math.max( 2, math.ceil( 14 * item.progress ) )
+				surface.SetDrawColor( relColor( item.capturing, myTeam, 235 ) )
+				surface.DrawRect( x + 5, 48 + 18 - fh, 12, fh )
+			end
 		end
 	end
 
@@ -231,7 +245,6 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	-- readable at any range. Sources the server snapshot (receive above):
 	-- point markers are PVS-bound in the client realm and the enumeration
 	-- zeroes out mid-round.
-	local myTeam = lp:Team()
 	if roundState ~= 2 then
 		for _, item in ipairs( CON.CaptureHud.list or {} ) do
 			local pos3 = item.pos + Vector( 0, 0, 118 )
@@ -273,6 +286,18 @@ hook.Add( "HUDPaint", "contention_hud", function()
 					local meters = math.floor( dist / 52.49 + 0.5 )
 					draw.SimpleText( meters .. "m", "DermaDefaultBold", x, y + size + 5,
 						Color( col.r, col.g, col.b, aimed and 60 or 220 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+
+					-- capture progress mini-bar under the meters: the burn bar
+					-- is capper-only and the world halo is PVS-bound - the
+					-- diamond rides the server snapshot everywhere
+					if item.progress > 0 then
+						local pw = math.max( 18, size * 1.4 )
+						local px, py = x - pw / 2, y + size + 19
+						surface.SetDrawColor( 10, 10, 10, 190 )
+						surface.DrawRect( px - 1, py - 1, pw + 2, 6 )
+						surface.SetDrawColor( relColor( item.capturing, myTeam, 235 ) )
+						surface.DrawRect( px, py, math.ceil( pw * item.progress ), 4 )
+					end
 				end
 			end
 		end
