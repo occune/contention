@@ -27,6 +27,30 @@ hook.Add( "PostDrawTranslucentRenderables", "contention_fx_beams", function( bDe
 	end
 end )
 
+-- Capture HUD snapshot (server note in sv_conquest): capture points are
+-- invisible solid-none "point" markers whose client presence is PVS-driven,
+-- so part of the field can drop out of realm enumeration mid-round. The
+-- strip and diamonds read this list; the burn bar / tick sound stay
+-- entity-based because they matter only while standing inside a zone.
+CON.CaptureHud = {}
+net.Receive( "con_caphud", function()
+	local count = net.ReadUInt( 8 )
+	local list = {}
+	for _ = 1, count do
+		local pos = net.ReadVector()
+		local owner = net.ReadUInt( 5 )
+		local byte = net.ReadUInt( 8 )
+		local contested = net.ReadBool()
+		table.insert( list, {
+			pos = pos,
+			owner = owner,
+			contested = contested,
+			letter = byte > 0 and string.char( byte ) or "?",
+		} )
+	end
+	CON.CaptureHud.list = list
+end )
+
 -- notices
 local notices = {}
 net.Receive( "con_notify", function()
@@ -181,23 +205,15 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	end
 
 	-- flag strip
-	local points = {}
-	for _, cp in ipairs( ents.FindByClass( "contention_capture_point" ) ) do
-		table.insert( points, { ent = cp } )
-	end
-	table.sort( points, function( a, b ) return a.ent:EntIndex() < b.ent:EntIndex() end )
-
+	local points = CON.CaptureHud.list or {}
 	local startX = w / 2 - ( #points * 26 ) / 2
 	for _, item in ipairs( points ) do
-		local cp = item.ent
-		local owner = cp:GetNWInt( "con_owner", 0 )
-		local contested = cp:GetNWBool( "con_contested", false )
-		local col = teamColor( owner, 255 )
+		local col = teamColor( item.owner, 255 )
 		local x = startX
 		startX = startX + 26
 		surface.SetDrawColor( 10, 10, 10, 200 )
 		surface.DrawRect( x, 46, 22, 22 )
-		if contested then
+		if item.contested then
 			surface.SetDrawColor( 255, 80, 80, 160 )
 			surface.DrawOutlinedRect( x, 46, 22, 22 )
 		else
@@ -212,51 +228,51 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	-- same flag reads differently from each side). A distance counter sits
 	-- underneath and fades out when you aim straight at the flag so it never
 	-- hides a target (ADS readability). Screen-space, so the icon stays
-	-- readable at any range.
+	-- readable at any range. Sources the server snapshot (receive above):
+	-- point markers are PVS-bound in the client realm and the enumeration
+	-- zeroes out mid-round.
 	local myTeam = lp:Team()
 	if roundState ~= 2 then
-		for _, cp in ipairs( ents.FindByClass( "contention_capture_point" ) ) do
-			if IsValid( cp ) then
-				local pos3 = cp:GetPos() + Vector( 0, 0, 118 )
-				local tocp = pos3 - EyePos()
-				local dist = tocp:Length()
-				if dist > 64 then
-					local scr = pos3:ToScreen()
-					if scr.visible then
-						local owner = cp:GetNWInt( "con_owner", 0 )
-						local contested = cp:GetNWBool( "con_contested", false )
-						local col
-						if contested then
-							-- flashing white: frozen fight over this flag
-							local pulse = math.min( 200 + 55 * math.abs( math.sin( CurTime() * 6 ) ), 255 )
-							col = Color( 255, 255, 255, pulse )
-						else
-							col = relColor( owner, myTeam, 230 )
-						end
-
-						-- contextual scaling: closer flags draw larger, capped
-						-- so the icon never swallows the world points nearby
-						local size = math.Clamp( 21000 / dist, 13, 30 )
-						local x, y = scr.x, scr.y
-						surface.SetDrawColor( col.r, col.g, col.b, col.a )
-						-- diamond outline; the second offset pass keeps the
-						-- one-pixel lines readable on bright scenes
-						for p = 0, 1 do
-							surface.DrawLine( x + p, y - size, x + size + p, y )
-							surface.DrawLine( x + size + p, y, x + p, y + size )
-							surface.DrawLine( x + p, y + size, x - size + p, y )
-							surface.DrawLine( x - size + p, y, x + p, y - size )
-						end
-
-						-- aimed-at detection: dot of view and flag direction;
-						-- texts dim (outline stays) when you sight the flag
-						local aimed = lp:EyeAngles():Forward():Dot( tocp:GetNormalized() ) > 0.9976
-						draw.SimpleText( captureLetter( cp ), "DermaDefaultBold", x, y,
-							Color( col.r, col.g, col.b, aimed and 120 or 255 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
-						local meters = math.floor( dist / 52.49 + 0.5 )
-						draw.SimpleText( meters .. "m", "DermaDefaultBold", x, y + size + 5,
-							Color( col.r, col.g, col.b, aimed and 60 or 220 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+		for _, item in ipairs( CON.CaptureHud.list or {} ) do
+			local pos3 = item.pos + Vector( 0, 0, 118 )
+			local tocp = pos3 - EyePos()
+			local dist = tocp:Length()
+			if dist > 64 then
+				local scr = pos3:ToScreen()
+				if scr.visible then
+					local owner = item.owner
+					local contested = item.contested
+					local col
+					if contested then
+						-- flashing white: frozen fight over this flag
+						local pulse = math.min( 200 + 55 * math.abs( math.sin( CurTime() * 6 ) ), 255 )
+						col = Color( 255, 255, 255, pulse )
+					else
+						col = relColor( owner, myTeam, 230 )
 					end
+
+					-- contextual scaling: closer flags draw larger, capped
+					-- so the icon never swallows the world points nearby
+					local size = math.Clamp( 21000 / dist, 13, 30 )
+					local x, y = scr.x, scr.y
+					surface.SetDrawColor( col.r, col.g, col.b, col.a )
+					-- diamond outline; the second offset pass keeps the
+					-- one-pixel lines readable on bright scenes
+					for p = 0, 1 do
+						surface.DrawLine( x + p, y - size, x + size + p, y )
+						surface.DrawLine( x + size + p, y, x + p, y + size )
+						surface.DrawLine( x + p, y + size, x - size + p, y )
+						surface.DrawLine( x - size + p, y, x + p, y - size )
+					end
+
+					-- aimed-at detection: dot of view and flag direction;
+					-- texts dim (outline stays) when you sight the flag
+					local aimed = lp:EyeAngles():Forward():Dot( tocp:GetNormalized() ) > 0.9976
+					draw.SimpleText( item.letter, "DermaDefaultBold", x, y,
+						Color( col.r, col.g, col.b, aimed and 120 or 255 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+					local meters = math.floor( dist / 52.49 + 0.5 )
+					draw.SimpleText( meters .. "m", "DermaDefaultBold", x, y + size + 5,
+						Color( col.r, col.g, col.b, aimed and 60 or 220 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
 				end
 			end
 		end
