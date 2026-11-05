@@ -104,6 +104,26 @@ timer.Create( "contention_capture", 0.2, 0, function()
 	end
 end )
 
+-- Always networked capture points --------------------------------------------
+-- Quirk 13 relapse, decoded: the capture UI enumerates the invisible
+-- "point" markers straight on the client realm (cl_hud flag strip +
+-- diamonds, cl_flags zone spheres, zoneTarget). Client ents.FindByClass
+-- only sees what the engine transmits, and transmission is PVS-driven -
+-- an invisible solid-none marker is culled the moment no player's PVS
+-- covers its origin, so mid-round city streets quietly hollowed the
+-- whole capture UI (live report: "Capture point UI is completely absent
+-- despite claimed to be implemented and fixed" - strip zero tiles while
+-- tickets/time kept drawing). Warmup never exposed the layer: everyone
+-- spawns beside the freshly placed points, inside their PVS. Pinning the
+-- origins through the engine's own every-frame visibility pass keeps the
+-- entities networked for all players - one native hook instead of a full
+-- HUD net snapshot.
+hook.Add( "SetupPlayerVisibility", "contention_capture_pvs", function( ply )
+	for _, cp in ipairs( CON.GetCapturePoints() ) do
+		if IsValid( cp ) then ply:AddOriginToPVS( cp:GetPos() ) end
+	end
+end )
+
 -- Air support ---------------------------------------------------------------
 CON.AirSupport = { active = {} }
 
