@@ -61,7 +61,12 @@ local rules = {
 	-- hold (warmup has live fire by design; the state == 1 hard gate in the
 	-- old validSpeaker muted every context there - tester receipt: frag
 	-- spawns resolved, zero audio, round never opened). Only throw opts in.
-	throw = { chance = 0.55, cooldown = 12, warmup = true },
+	-- failWindow: Try banks rule.cooldown on failed rolls to keep the scan
+	-- brute-force-proof, but throw events arrive in bursts (a 3-frag
+	-- volley) - a full 12s refusal bank would mute the whole burst behind
+	-- one unlucky roll. Real events retry after the short window; every
+	-- scan-polled context keeps full banking.
+	throw = { chance = 0.55, cooldown = 12, warmup = true, failWindow = 1.5 },
 }
 
 -- Round gating moved out of this check into Voice.Try's per-rule gate
@@ -120,7 +125,9 @@ function Voice.Try( ply, context )
 	end
 	-- Limit failed rolls too, so the scanner cannot brute-force a chance.
 	-- Busy speakers do not consume the chance, allowing urgent calls to retry.
-	st.nextContext[ context ] = now + rule.cooldown
+	-- Rules with failWindow bank only the short window on a refusal (see the
+	-- throw rule's receipt); every other rule banks its full cooldown.
+	st.nextContext[ context ] = now + ( rule.failWindow or rule.cooldown )
 	if math.Rand( 0, 1 ) >= math.min( 1, rule.chance * multiplier ) then return false end
 	local pool = profiles[ st.profile ][ context ] or {}
 	local choices = {}
@@ -300,8 +307,15 @@ hook.Add( "OnEntityCreated", "contention_voice_fragthrow", function( ent )
 		local played = false
 		if owner then played = Voice.Try( owner, "throw" ) end
 		if debug:GetBool() then
-			print( string.format( "[Contention] Voice debug: %s spawned, thrower %s, try: %s",
-				ent:GetClass(), owner and owner:Nick() or "NONE", played and "PLAYED" or "REFUSED" ) )
+			local st = owner and states[ owner ] or nil
+			print( string.format(
+				"[Contention] Voice debug: %s spawned, thrower %s, try: %s | enabled %s freq %.2f vol %.2f team %d alive %s round %s throwCD %.1f speakingCD %.1f",
+				ent:GetClass(), owner and owner:Nick() or "NONE", played and "PLAYED" or "REFUSED",
+				tostring( enabled:GetBool() ), frequency:GetFloat(), volume:GetFloat(),
+				owner and owner:Team() or 0, owner and tostring( owner:Alive() ) or "-",
+				CON.Round and CON.Round.state or "-",
+				st and ( ( st.nextContext[ "throw" ] or 0 ) - CurTime() ) or -1,
+				st and ( ( st.untilTime or 0 ) - CurTime() ) or -1 ) )
 		end
 	end )
 end )
