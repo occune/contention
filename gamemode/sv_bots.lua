@@ -68,6 +68,14 @@ local function recordBotNavProfile( started, expanded, found )
 	end
 end
 
+-- Read-only snapshot for regression tests and local diagnostics.
+function CON.Bots.GetProfileSnapshot()
+	local out = {}
+	for key, value in pairs( botProfileStats ) do out[ key ] = value end
+	out.enabled = botProfile:GetBool()
+	return out
+end
+
 local function maybeDumpBotProfile()
 	if not botProfile:GetBool() then
 		botProfileWasEnabled = false
