@@ -57,11 +57,18 @@ local rules = {
 	kill = { chance = 0.45, cooldown = 12 }, capture = { chance = 0.7, cooldown = 20 },
 	heal = { chance = 0.45, cooldown = 18 }, enemy = { chance = 0.45, cooldown = 18 },
 	grenade = { chance = 1, cooldown = 15 },
-	throw = { chance = 0.55, cooldown = 12 },
+	-- warmup = true: this context also speaks during the WAITING FOR PLAYERS
+	-- hold (warmup has live fire by design; the state == 1 hard gate in the
+	-- old validSpeaker muted every context there - tester receipt: frag
+	-- spawns resolved, zero audio, round never opened). Only throw opts in.
+	throw = { chance = 0.55, cooldown = 12, warmup = true },
 }
 
+-- Round gating moved out of this check into Voice.Try's per-rule gate
+-- (below): pre-existing contexts stay active-round-only there, so this
+-- predicate is exactly "is this a live speaker at all".
 local function validSpeaker( ply )
-	return enabled:GetBool() and volume:GetFloat() > 0 and CON.Round and CON.Round.state == 1
+	return enabled:GetBool() and volume:GetFloat() > 0
 		and IsValid( ply ) and ply:IsPlayer() and ply:Alive() and CON.IsCombatTeam( ply:Team() )
 		and not ply:GetNWBool( "con_editing", false )
 end
@@ -91,6 +98,12 @@ function Voice.Try( ply, context )
 	if not validSpeaker( ply ) then return false end
 	local rule = rules[ context ]
 	if not rule then return false end
+	-- Round gate lives per-rule now: active rounds (state == 1) speak
+	-- everything as before; the postgame hold (state == 2) and any rule
+	-- without a warmup opt-in stay silent on the warmup hold. Every
+	-- pre-existing context behaves exactly as before (none carry warmup).
+	local roundState = CON.Round and CON.Round.state or 0
+	if roundState == 2 or ( roundState ~= 1 and not rule.warmup ) then return false end
 	local st, now = stateFor( ply ), CurTime()
 	if st.team ~= ply:Team() then states[ ply ] = nil; st = stateFor( ply ) end
 	if now < ( st.untilTime or 0 ) or now < ( st.nextContext[ context ] or 0 ) then return false end
@@ -284,10 +297,11 @@ hook.Add( "OnEntityCreated", "contention_voice_fragthrow", function( ent )
 				end
 			end
 		end
+		local played = false
+		if owner then played = Voice.Try( owner, "throw" ) end
 		if debug:GetBool() then
-			print( string.format( "[Contention] Voice debug: %s spawned, thrower resolved: %s",
-				ent:GetClass(), owner and owner:Nick() or "NONE" ) )
+			print( string.format( "[Contention] Voice debug: %s spawned, thrower %s, try: %s",
+				ent:GetClass(), owner and owner:Nick() or "NONE", played and "PLAYED" or "REFUSED" ) )
 		end
-		if owner then Voice.Try( owner, "throw" ) end
 	end )
 end )
