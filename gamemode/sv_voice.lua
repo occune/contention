@@ -21,6 +21,10 @@ local profiles = {
 		heal = { "npc/combine_soldier/vo/affirmative.wav" },
 		enemy = { "npc/combine_soldier/vo/contact.wav", "npc/combine_soldier/vo/contactconfim.wav" },
 		grenade = { "npc/combine_soldier/vo/inbound.wav" },
+		-- Overwatch has no literal grenade-out line in the shipped bank;
+		-- flush ("flushing them out") + prosecuting carry the frag-for-tactics
+		-- semantics instead (both verified present in hl2_sound_misc_dir.vpk)
+		throw = { "npc/combine_soldier/vo/flush.wav", "npc/combine_soldier/vo/prosecuting.wav" },
 	},
 	male = {
 		pain = { "vo/npc/male01/pain01.wav", "vo/npc/male01/pain02.wav", "vo/npc/male01/pain03.wav" },
@@ -30,6 +34,11 @@ local profiles = {
 		heal = { "vo/npc/male01/heretohelp01.wav", "vo/npc/male01/heretohelp02.wav" },
 		enemy = { "vo/npc/male01/combine01.wav", "vo/npc/male01/combine02.wav" },
 		grenade = { "vo/npc/male01/incoming02.wav", "vo/npc/male01/watchout.wav" },
+		-- Thrower-side: HL2 shipped no "fire in the hole" for citizens
+		-- (Barney's ba_grenade01/02 exist but are voice-mismatched for rebel
+		-- profiles); "heads up" / "get down" gives teammates the duck-warning
+		-- instead. getdown02 only - the bank ships no 01 (VPK TOC receipt).
+		throw = { "vo/npc/male01/headsup01.wav", "vo/npc/male01/headsup02.wav", "vo/npc/male01/getdown02.wav" },
 	},
 	female = {
 		pain = { "vo/npc/female01/pain01.wav", "vo/npc/female01/pain02.wav", "vo/npc/female01/pain03.wav" },
@@ -39,6 +48,7 @@ local profiles = {
 		heal = { "vo/npc/female01/heretohelp01.wav", "vo/npc/female01/heretohelp02.wav" },
 		enemy = { "vo/npc/female01/combine01.wav", "vo/npc/female01/combine02.wav" },
 		grenade = { "vo/npc/female01/incoming02.wav", "vo/npc/female01/watchout.wav" },
+		throw = { "vo/npc/female01/headsup01.wav", "vo/npc/female01/headsup02.wav", "vo/npc/female01/getdown02.wav" },
 	},
 }
 local rules = {
@@ -46,6 +56,7 @@ local rules = {
 	kill = { chance = 0.45, cooldown = 12 }, capture = { chance = 0.7, cooldown = 20 },
 	heal = { chance = 0.45, cooldown = 18 }, enemy = { chance = 0.45, cooldown = 18 },
 	grenade = { chance = 1, cooldown = 15 },
+	throw = { chance = 0.55, cooldown = 12 },
 }
 
 local function validSpeaker( ply )
@@ -235,4 +246,25 @@ timer.Create( "contention_voice_scan", 0.25, 0, function()
 			end
 		end
 	end
+end )
+
+-- Throw callouts --------------------------------------------------------------
+-- The sighting callout ("grenade", above) fires at an ENEMY's flying frag;
+-- nothing spoke when a player launched one of their own. The thrower calls
+-- the toss through a new rule so teammates get the duck-warning (see the
+-- throw pools' receipts in the profile banks). grenadeClasses is the same
+-- set the sighting scan uses: player frags plus SMG-secondary rounds; a
+-- throw from a live player owner is required, so unowned/dropped rounds
+-- never speak. Owner attribution lands a tick after creation on this engine
+-- family - the deferred tick mirrors how the sighting scan tolerates
+-- delayed owner data.
+hook.Add( "OnEntityCreated", "contention_voice_fragthrow", function( ent )
+	timer.Simple( 0, function()
+		if IsValid( ent ) and grenadeClasses[ ent:GetClass() ] then
+			local owner = ent:GetOwner()
+			if IsValid( owner ) and owner:IsPlayer() then
+				Voice.Try( owner, "throw" )
+			end
+		end
+	end )
 end )
