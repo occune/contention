@@ -14,7 +14,7 @@ local now=1; function CurTime() return now end
 CON={Register={spawn={}},TEAM_COMBINE=1,TEAM_RESISTANCE=2}; navmesh={IsLoaded=function() return false end}
 MASK_SOLID=1; MASK_SOLID_BRUSHONLY=2; angle_zero={}; local actors={}; player={GetAll=function() return actors end}
 local ground=true
-util={TraceLine=function(t) if t.mask==MASK_SOLID_BRUSHONLY then return {Hit=false} end; return ground and {Hit=true,HitPos=Vector(t.start.x,t.start.y,0),HitNormal=Vector(0,0,1)} or {Hit=false} end,
+util={TraceLine=function(t) if t.mask==MASK_SOLID_BRUSHONLY then return {Hit=false} end; local ok=type(ground)=='function' and ground(t) or ground==true; return ok and {Hit=true,HitPos=Vector(t.start.x,t.start.y,0),HitNormal=Vector(0,0,1)} or {Hit=false} end,
 TraceHull=function() return {Hit=false} end}
 ents={FindByClass=function() return {} end}
 chunk()
@@ -30,4 +30,10 @@ end
 ground=false; now=5
 local p={Team=function() return 1 end,GetPos=function() return Vector(0,0,0) end,GetAngles=function() return angle_zero end}
 assert(CON.ChooseSpawnPos(p)==nil, 'invalid ground should retain engine fallback')
-print('Spawn reservations and invalid-ground fallback passed')
+-- A requested beacon counts only when its candidate actually supplied the spot.
+local beacon={GetClass=function() return 'contention_respawn_beacon' end,GetNWInt=function() return 1 end,GetPos=function() return Vector(2000,0,0) end,GetAngles=function() return angle_zero end}
+p.conSpawnChosen=beacon; actors={}; now=10; ground=true
+local pos,_,source=CON.ChooseSpawnPos(p); assert(pos and source==beacon,'successful beacon reports actual source')
+now=11; ground=function(t) return t.start.x < 1000 end
+pos,_,source=CON.ChooseSpawnPos(p); assert(pos and source==marker,'blocked beacon reports fallback source')
+print('Spawn reservations, beacon attribution and invalid-ground fallback passed')

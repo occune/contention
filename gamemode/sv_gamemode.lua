@@ -529,6 +529,7 @@ function GM:PlayerInitialSpawn( ply )
 	ply:SetNWString( "con_class", ply.conClass )
 	ply.conReady = false
 	ply.conSpawnChosen = nil
+	ply:SetNWInt( "con_score", 0 )
 end
 
 function GM:PlayerSpawn( ply )
@@ -559,11 +560,12 @@ function GM:PlayerSpawn( ply )
 
 	CON.GiveLoadout( ply )
 
-	local pos, ang = CON.ChooseSpawnPos( ply )
+	local pos, ang, spawnSource = CON.ChooseSpawnPos( ply )
 	if pos then
 		ply:SetPos( pos )
 		ply:SetAngles( ang or angle_zero )
 		ply:SetEyeAngles( ang or angle_zero )
+		CON.ScoreBeaconSpawn( ply, spawnSource )
 	end
 	ply.conSpawnChosen = nil
 
@@ -602,7 +604,8 @@ function GM:PlayerDeath( victim, inflictor, attacker )
 	if not CON.IsCombatTeam( victim:Team() ) then return end
 
 	-- deaths triggered by team switching do not charge the (new) team a ticket
-	if victim.conTeamSwitch then
+	local teamSwitch = victim.conTeamSwitch
+	if teamSwitch then
 		victim.conTeamSwitch = nil
 	else
 		CON.AddTickets( victim:Team(), -CFG.TicketsPerDeath )
@@ -610,6 +613,7 @@ function GM:PlayerDeath( victim, inflictor, attacker )
 
 	if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim and CON.IsCombatTeam( attacker:Team() ) and attacker:Team() ~= victim:Team() then
 		attacker:SetNWInt( "con_kills", attacker:GetNWInt( "con_kills", 0 ) + 1 )
+		if not teamSwitch then CON.AwardScore( attacker, "kill", CON.ScoreRewards.kill ) end
 	end
 	victim:SetNWInt( "con_deaths", victim:GetNWInt( "con_deaths", 0 ) + 1 )
 

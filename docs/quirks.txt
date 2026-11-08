@@ -25,7 +25,7 @@
 
 == Tier 4 - large: bounded whole features, some flagged research ==
 17. Team-aware scoreboard # IMPLEMENTED (build 133) - TAB roster grouped by team with tickets, class, session kills/deaths and ping; live verification pending
-18. Point system for kills, heals, beacon spawns # checked build 125: no scoring code - NOT implemented
+18. Point system for kills, heals, beacon spawns # IMPLEMENTED (build 144) - session score for enemy player kills, teammate healing and successful teammate beacon spawns; scoreboard and private award notices; live verification pending
 2. Gunship should actually fly to the summon point and not just spawn there # dubious, needs research # checked build 125: SpawnGunship spawns on station (+900u above the target) - NOT implemented
 5. Spot mechanics # Do not implement as this point
 4. Battlefield 3 style Q menu # Do not implement at this point
@@ -33,7 +33,7 @@
 3. D0g summon for the Resistance support class (Bob-type NPC from Overwatch, Ashe kit)
 
 == Tier 5 - very large: cross-cutting systems, the proven heaviest last ==
-20. Context-aware voicelines for players and bots (https://developer.valvesoftware.com/wiki/Sentences.txt) # IMPLEMENTED (build 137) - faction-based positional HL2 dialogue for combat, danger and capture events, with server controls; custom-medkit healing supported, stock medkit excluded; live verification pending
+20. Context-aware voicelines for players and bots (https://developer.valvesoftware.com/wiki/Sentences.txt) # IMPLEMENTED (build 137) - faction-based positional HL2 dialogue for combat, danger and capture events, with server controls; custom and stock medkit teammate healing supported (stock added build 144); live verification pending
 14. Squad system akin to bf3/4 one # needs research
 28. Battle Points system, earn enough Battle Points and get an ability to become Elite Soldier, Barney, Alyx etc on the next respawn # needs thorough research
 1. Headcrab shell for the Combine support class (possible resistance member zombification?) # IMPLEMENTED (build 123) - env_headcrabcanister call-in, per-pod variant roll (normal/fast/poison), canister walk-out animation, loyalty window, feral tail, dispersal. The zombification idea stays open.

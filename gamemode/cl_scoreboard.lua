@@ -1,4 +1,4 @@
--- Team scoreboard: existing session kills/deaths, not the future points system.
+-- Team scoreboard: session score, kills and deaths.
 -- TAB uses the normal GMod scoreboard hooks, including mouse-wheel scrolling.
 
 local board
@@ -32,6 +32,8 @@ end
 
 local function sortRoster( roster )
 	table.sort( roster, function( a, b )
+		local as, bs = a:GetNWInt( "con_score", 0 ), b:GetNWInt( "con_score", 0 )
+		if as ~= bs then return as > bs end
 		local ak, bk = a:GetNWInt( "con_kills", 0 ), b:GetNWInt( "con_kills", 0 )
 		if ak ~= bk then return ak > bk end
 		local ad, bd = a:GetNWInt( "con_deaths", 0 ), b:GetNWInt( "con_deaths", 0 )
@@ -88,11 +90,16 @@ local function addPlayerRow( scroll, ply, index )
 			surface.DrawRect( 0, 0, 3, h - 1 )
 			draw.SimpleText( "YOU", "DermaDefaultBold", 11, h / 2, colors.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
 		end
-		local classX = w - 220
+		local classX = w - 285
 		local nameX = localPlayer and 43 or 11
-		clippedText( self, ply:Nick(), "DermaDefaultBold", nameX, h / 2, classX - nameX - 8, colors.text )
-		local class = CON.GetClassOrDefault( ply:GetNWString( "con_class", "assault" ) )
-		clippedText( self, class.name, "DermaDefault", classX, h / 2, 95, colors.muted )
+		local showClass = w >= 440
+		local nameEnd = showClass and classX or ( w - 185 )
+		clippedText( self, ply:Nick(), "DermaDefaultBold", nameX, h / 2, nameEnd - nameX - 8, colors.text )
+		if showClass then
+			local class = CON.GetClassOrDefault( ply:GetNWString( "con_class", "assault" ) )
+			clippedText( self, class.name, "DermaDefault", classX, h / 2, 90, colors.muted )
+		end
+		draw.SimpleText( tostring( ply:GetNWInt( "con_score", 0 ) ), "DermaDefaultBold", w - 160, h / 2, colors.text, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
 		draw.SimpleText( tostring( ply:GetNWInt( "con_kills", 0 ) ), "DermaDefaultBold", w - 112, h / 2, colors.text, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
 		draw.SimpleText( tostring( ply:GetNWInt( "con_deaths", 0 ) ), "DermaDefault", w - 68, h / 2, colors.text, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
 		draw.SimpleText( ply:IsBot() and "BOT" or tostring( ply:Ping() ), "DermaDefault", w - 12, h / 2, colors.muted, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
@@ -129,7 +136,8 @@ local function rebuildRoster( frame, groups )
 	scroll:Clear()
 	addBlock( scroll, 25, function( _, w, h )
 		draw.SimpleText( "Player", "DermaDefaultBold", 11, h / 2, colors.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
-		draw.SimpleText( "Class", "DermaDefaultBold", w - 220, h / 2, colors.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+		if w >= 440 then draw.SimpleText( "Class", "DermaDefaultBold", w - 285, h / 2, colors.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER ) end
+		draw.SimpleText( "Score", "DermaDefaultBold", w - 160, h / 2, colors.muted, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
 		draw.SimpleText( "Kills", "DermaDefaultBold", w - 112, h / 2, colors.muted, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
 		draw.SimpleText( "Deaths", "DermaDefaultBold", w - 68, h / 2, colors.muted, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
 		draw.SimpleText( "Ping", "DermaDefaultBold", w - 12, h / 2, colors.muted, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
@@ -161,7 +169,7 @@ function GM:ScoreboardShow()
 		surface.SetDrawColor( colors.background )
 		surface.DrawRect( 0, 0, w, h )
 		draw.SimpleText( "Contention", "DermaLarge", 14, 10, colors.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-		draw.SimpleText( "Session kills and deaths · active rounds only", "DermaDefault", 16, 47, colors.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		draw.SimpleText( "Session score, kills and deaths · active rounds only", "DermaDefault", 16, 47, colors.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
 	end
 	board.roster = vgui.Create( "DScrollPanel", board )
 	board.roster:Dock( FILL )

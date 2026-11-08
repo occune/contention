@@ -10,7 +10,8 @@ local function included(path)
  local pos=assert(server:find('include( "'..path..'" )',1,true),path..' is not included')
  local f=assert(io.open('gamemode/'..path,'r')); f:close(); return pos
 end
-assert(included('sv_gamemode.lua') < included('sv_spawn.lua'))
+assert(included('sv_gamemode.lua') < included('sv_score.lua'))
+assert(included('sv_score.lua') < included('sv_spawn.lua'))
 assert(included('sv_spawn.lua') < included('sv_vehicles.lua'))
 assert(included('sv_conquest.lua') < included('sv_air_support.lua'))
 assert(included('sv_air_support.lua') < included('sv_swarm.lua'))

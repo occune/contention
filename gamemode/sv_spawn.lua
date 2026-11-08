@@ -177,7 +177,7 @@ function CON.ChooseSpawnPos( ply )
 	local function add( ent, angles )
 		if IsValid( ent ) and not seen[ ent ] then
 			seen[ ent ] = true
-			candidates[ #candidates + 1 ] = { pos = ent:GetPos(), ang = angles or ent:GetAngles() }
+			candidates[ #candidates + 1 ] = { pos = ent:GetPos(), ang = angles or ent:GetAngles(), ent = ent }
 		end
 	end
 
@@ -224,7 +224,7 @@ function CON.ChooseSpawnPos( ply )
 			local pos = jitterSpawnPos( candidate.pos, ply, preferred )
 			if pos then
 				spawnReservations[ ply ] = { pos = pos, expires = CurTime() + 0.5 }
-				return pos, candidate.ang
+				return pos, candidate.ang, candidate.ent
 			end
 		end
 	end

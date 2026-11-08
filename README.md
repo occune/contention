@@ -76,8 +76,8 @@ Friendly, blocked and self-damage do not generate hit confirmations.
 
 During active rounds, players and bots can use nearby, positional faction
 voice lines in response to enemy damage, low health, kills, captures, visible
-enemies and hostile grenades. Dialogue also supports the Contention custom
-medkit's teammate heals; the stock `weapon_medkit` does not emit that event.
+enemies and hostile grenades. Dialogue also supports teammate heals from both
+the stock and Contention custom medkits.
 These are existing mounted HL2 voice assets, not newly bundled sounds. Missing
 assets are skipped. The server controls are `con_voice_enabled` (default 1),
 `con_voice_frequency` (default 1, range 0–2) and `con_voice_volume` (default
@@ -87,10 +87,13 @@ can hear the spatial lines. No microphone or voice-chat setting is changed.
 ### Scoreboard
 
 Hold `TAB` (or your bound scoreboard key) to see each team's roster and tickets.
-Rows show class, kills, deaths, and ping; bots show `BOT` instead of ping. The
-mouse wheel scrolls longer rosters. Kills and deaths are session totals recorded
-only during active rounds; they are not reset between rounds. Kills count enemy
-players credited directly to a player, rather than a separate points system.
+Rows show score, class, kills, deaths, and ping; bots show `BOT` instead of ping.
+The mouse wheel scrolls longer rosters. Session score rewards enemy player kills
+(100 points), teammate healing (1 point per HP restored), and teammates spawning
+at your beacon (50 points). Self-heals and self-spawns do not count. Points,
+kills and deaths are recorded only during active rounds and persist between
+rounds and team switches until the player disconnects. Score does not unlock
+elite classes or abilities.
 
 ### Objective UI (Battlefield-style)
 
