@@ -3,6 +3,7 @@
 local enabled = CreateConVar( "con_voice_enabled", "1", FCVAR_ARCHIVE, "Enable contextual faction dialogue", 0, 1 )
 local frequency = CreateConVar( "con_voice_frequency", "1", FCVAR_ARCHIVE, "Contextual voice frequency multiplier", 0, 2 )
 local volume = CreateConVar( "con_voice_volume", "0.8", FCVAR_ARCHIVE, "Contextual voice volume", 0, 1 )
+local debug = CreateConVar( "con_voice_debug", "0", FCVAR_ARCHIVE, "Verbose voice attribution debug prints", 0, 1 )
 
 CON.Voice = {}
 local Voice = CON.Voice
@@ -253,18 +254,40 @@ end )
 -- nothing spoke when a player launched one of their own. The thrower calls
 -- the toss through a new rule so teammates get the duck-warning (see the
 -- throw pools' receipts in the profile banks). grenadeClasses is the same
--- set the sighting scan uses: player frags plus SMG-secondary rounds; a
--- throw from a live player owner is required, so unowned/dropped rounds
--- never speak. Owner attribution lands a tick after creation on this engine
--- family - the deferred tick mirrors how the sighting scan tolerates
--- delayed owner data.
+-- set the sighting scan uses: player frags plus SMG-secondary rounds.
+--
+-- Owner resolution is receipt-driven, ranked:
+-- 1. GetOwner(), hoping the engine attributes a player frag - the SDK source
+--    of weapon_frag (developer.valvesoftware.com/wiki/Weapon_frag) says
+--    "Don't set the owner here, or the player can't shoot a frag grenade he
+--    just threw", i.e. owner is deliberately unset on the usual path, and
+--    server.so ships NO GetThrower binding (strings receipt) despite storing
+--    the thrower internally as m_hThrower.
+-- 2. Throw-pose fallback: the nearest LIVE player whose active weapon is
+--    the HL2 frag grenade inside 180u of the spawn point - frags spawn at
+--    arm range, so that is the thrower (or a cooker). Dead players cook a
+--    death-drop frag on the classic HL2 path; Alive() keeps corpses mute.
 hook.Add( "OnEntityCreated", "contention_voice_fragthrow", function( ent )
 	timer.Simple( 0, function()
-		if IsValid( ent ) and grenadeClasses[ ent:GetClass() ] then
-			local owner = ent:GetOwner()
-			if IsValid( owner ) and owner:IsPlayer() then
-				Voice.Try( owner, "throw" )
+		if not IsValid( ent ) or not grenadeClasses[ ent:GetClass() ] then return end
+		local owner = ent:GetOwner()
+		if not ( IsValid( owner ) and owner:IsPlayer() ) then owner = nil end
+		if not owner then
+			local pos = ent:GetPos()
+			local bestDist = 180 * 180
+			for _, ply in ipairs( player.GetAll() ) do
+				if ply:Alive() and IsValid( ply:GetActiveWeapon() ) and ply:GetActiveWeapon():GetClass() == "weapon_frag" then
+					local dist = ply:GetPos():DistToSqr( pos )
+					if dist < bestDist then
+						owner, bestDist = ply, dist
+					end
+				end
 			end
 		end
+		if debug:GetBool() then
+			print( string.format( "[Contention] Voice debug: %s spawned, thrower resolved: %s",
+				ent:GetClass(), owner and owner:Nick() or "NONE" ) )
+		end
+		if owner then Voice.Try( owner, "throw" ) end
 	end )
 end )
