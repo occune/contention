@@ -1,0 +1,238 @@
+-- Context-sensitive faction dialogue for human players and player.NextBots.
+-- Actual gameplay events own the callouts; no bot inputs or damage are changed.
+local enabled = CreateConVar( "con_voice_enabled", "1", FCVAR_ARCHIVE, "Enable contextual faction dialogue", 0, 1 )
+local frequency = CreateConVar( "con_voice_frequency", "1", FCVAR_ARCHIVE, "Contextual voice frequency multiplier", 0, 2 )
+local volume = CreateConVar( "con_voice_volume", "0.8", FCVAR_ARCHIVE, "Contextual voice volume", 0, 1 )
+
+CON.Voice = {}
+local Voice = CON.Voice
+local states = setmetatable( {}, { __mode = "k" } )
+local assetCache, warned = {}, {}
+local speaking = {}
+
+-- These are shipped HL2 sound files, not invented sentence names. Choose only
+-- speech that makes sense without assuming a particular map or named NPC.
+local profiles = {
+	combine = {
+		pain = { "npc/combine_soldier/pain1.wav", "npc/combine_soldier/pain2.wav", "npc/combine_soldier/pain3.wav" },
+		wounded = { "npc/combine_soldier/vo/requestmedical.wav", "npc/combine_soldier/vo/coverhurt.wav" },
+		kill = { "npc/combine_soldier/vo/onedown.wav", "npc/combine_soldier/vo/onecontained.wav" },
+		capture = { "npc/combine_soldier/vo/secure.wav" },
+		heal = { "npc/combine_soldier/vo/affirmative.wav" },
+		enemy = { "npc/combine_soldier/vo/contact.wav", "npc/combine_soldier/vo/contactconfim.wav" },
+		grenade = { "npc/combine_soldier/vo/inbound.wav" },
+	},
+	male = {
+		pain = { "vo/npc/male01/pain01.wav", "vo/npc/male01/pain02.wav", "vo/npc/male01/pain03.wav" },
+		wounded = { "vo/npc/male01/imhurt01.wav", "vo/npc/male01/imhurt02.wav" },
+		kill = { "vo/npc/male01/gotone01.wav", "vo/npc/male01/gotone02.wav" },
+		capture = { "vo/npc/male01/ok01.wav", "vo/npc/male01/ok02.wav" },
+		heal = { "vo/npc/male01/heretohelp01.wav", "vo/npc/male01/heretohelp02.wav" },
+		enemy = { "vo/npc/male01/combine01.wav", "vo/npc/male01/combine02.wav" },
+		grenade = { "vo/npc/male01/incoming02.wav", "vo/npc/male01/watchout.wav" },
+	},
+	female = {
+		pain = { "vo/npc/female01/pain01.wav", "vo/npc/female01/pain02.wav", "vo/npc/female01/pain03.wav" },
+		wounded = { "vo/npc/female01/imhurt01.wav", "vo/npc/female01/imhurt02.wav" },
+		kill = { "vo/npc/female01/gotone01.wav", "vo/npc/female01/gotone02.wav" },
+		capture = { "vo/npc/female01/ok01.wav", "vo/npc/female01/ok02.wav" },
+		heal = { "vo/npc/female01/heretohelp01.wav", "vo/npc/female01/heretohelp02.wav" },
+		enemy = { "vo/npc/female01/combine01.wav", "vo/npc/female01/combine02.wav" },
+		grenade = { "vo/npc/female01/incoming02.wav", "vo/npc/female01/watchout.wav" },
+	},
+}
+local rules = {
+	pain = { chance = 0.35, cooldown = 8 }, wounded = { chance = 1, cooldown = 25 },
+	kill = { chance = 0.45, cooldown = 12 }, capture = { chance = 0.7, cooldown = 20 },
+	heal = { chance = 0.45, cooldown = 18 }, enemy = { chance = 0.45, cooldown = 18 },
+	grenade = { chance = 1, cooldown = 15 },
+}
+
+local function validSpeaker( ply )
+	return enabled:GetBool() and volume:GetFloat() > 0 and CON.Round and CON.Round.state == 1
+		and IsValid( ply ) and ply:IsPlayer() and ply:Alive() and CON.IsCombatTeam( ply:Team() )
+		and not ply:GetNWBool( "con_editing", false )
+end
+
+local function stateFor( ply )
+	local st = states[ ply ]
+	if st then return st end
+	local profile = ply:Team() == CON.TEAM_COMBINE and "combine" or
+		( string.find( string.lower( ply:GetModel() or "" ), "female", 1, true ) and "female" or "male" )
+	st = { profile = profile, team = ply:Team(), nextContext = {}, lastClip = {}, targetCooldown = {} }
+	states[ ply ] = st
+	return st
+end
+
+local function isAvailable( path )
+	if assetCache[ path ] == nil then
+		assetCache[ path ] = file.Exists( "sound/" .. path, "GAME" )
+		if not assetCache[ path ] and not warned[ path ] then
+			warned[ path ] = true
+			print( "[Contention] Voice asset unavailable: " .. path )
+		end
+	end
+	return assetCache[ path ]
+end
+
+function Voice.Try( ply, context )
+	if not validSpeaker( ply ) then return false end
+	local rule = rules[ context ]
+	if not rule then return false end
+	local st, now = stateFor( ply ), CurTime()
+	if st.team ~= ply:Team() then states[ ply ] = nil; st = stateFor( ply ) end
+	if now < ( st.untilTime or 0 ) or now < ( st.nextContext[ context ] or 0 ) then return false end
+	local multiplier = math.Clamp( frequency:GetFloat(), 0, 2 )
+	if multiplier <= 0 then return false end
+	local pos = ply:GetPos()
+	for i = #speaking, 1, -1 do
+		local item = speaking[ i ]
+		if item.untilTime <= now or not IsValid( item.ply ) then
+			table.remove( speaking, i )
+		elseif item.team == ply:Team() and item.ply:GetPos():DistToSqr( pos ) < 700 * 700 then
+			return false
+		end
+	end
+	-- Limit failed rolls too, so the scanner cannot brute-force a chance.
+	-- Busy speakers do not consume the chance, allowing urgent calls to retry.
+	st.nextContext[ context ] = now + rule.cooldown
+	if math.Rand( 0, 1 ) >= math.min( 1, rule.chance * multiplier ) then return false end
+	local pool = profiles[ st.profile ][ context ] or {}
+	local choices = {}
+	for _, path in ipairs( pool ) do
+		if isAvailable( path ) and ( #pool == 1 or path ~= st.lastClip[ context ] ) then choices[ #choices + 1 ] = path end
+	end
+	-- A profile may have only one mounted asset even when the pool has more.
+	if #choices == 0 then
+		for _, path in ipairs( pool ) do if isAvailable( path ) then choices[ #choices + 1 ] = path end end
+	end
+	if #choices == 0 then return false end
+	local path = choices[ math.random( #choices ) ]
+	local duration = SoundDuration( path )
+	if not duration or duration <= 0 then duration = 1.5 end
+	duration = math.Clamp( duration, 0.5, 5 )
+	st.lastClip[ context ], st.untilTime = path, now + duration + 0.5
+	speaking[ #speaking + 1 ] = { ply = ply, team = ply:Team(), untilTime = now + duration + 0.5 }
+	ply:EmitSound( path, 75, 100, math.Clamp( volume:GetFloat(), 0, 1 ), CHAN_AUTO )
+	return true
+end
+
+hook.Add( "ContentionPlayerSpawned", "contention_voice_spawn", function( ply )
+	states[ ply ] = nil
+end )
+hook.Add( "PlayerDisconnected", "contention_voice_cleanup", function( ply )
+	states[ ply ] = nil
+end )
+
+hook.Add( "PostEntityTakeDamage", "contention_voice_wounded", function( victim, dmg, took )
+	if not took or not validSpeaker( victim ) or dmg:GetDamage() <= 0 then return end
+	local attacker = dmg:GetAttacker()
+	if not IsValid( attacker ) or not attacker:IsPlayer() or attacker == victim or attacker:Team() == victim:Team() or not CON.IsCombatTeam( attacker:Team() ) then return end
+	if victim:Health() <= 0 then return end
+	local st = stateFor( victim )
+	if victim:Health() <= victim:GetMaxHealth() * 0.3 and not st.lowHealth then
+		st.lowHealth = true
+		Voice.Try( victim, "wounded" )
+	else
+		Voice.Try( victim, "pain" )
+	end
+end )
+
+hook.Add( "PlayerDeath", "contention_voice_kill", function( victim, _, attacker )
+	if victim.conRedeploy or victim.conTeamSwitch then return end
+	if not IsValid( attacker ) or not attacker:IsPlayer() or attacker == victim or not CON.IsCombatTeam( victim:Team() ) or attacker:Team() == victim:Team() then return end
+	Voice.Try( attacker, "kill" )
+end )
+
+hook.Add( "OnNPCKilled", "contention_voice_npc_kill", function( victim, attacker )
+	if not validSpeaker( attacker ) or not IsValid( victim ) or not victim:IsNPC() then return end
+	local owner = victim:GetNWInt( "con_owner", 0 )
+	if ( CON.IsCombatTeam( owner ) and owner ~= attacker:Team() )
+		or ( not CON.IsCombatTeam( owner ) and victim:Disposition( attacker ) == D_HT ) then
+		Voice.Try( attacker, "kill" )
+	end
+end )
+
+hook.Add( "ContentionObjectiveCaptured", "contention_voice_capture", function( cp, teamId )
+	if not IsValid( cp ) then return end
+	local candidates = {}
+	local radius = cp:GetNWFloat( "con_radius", 300 )
+	for _, ply in ipairs( player.GetAll() ) do
+		local offset = ply:GetPos() - cp:GetPos()
+		if validSpeaker( ply ) and ply:Team() == teamId and offset.x * offset.x + offset.y * offset.y <= radius * radius then
+			candidates[ #candidates + 1 ] = ply
+		end
+	end
+	-- Rotate the first candidate to avoid always selecting the first bot.
+	if #candidates == 0 then return end
+	local first = math.random( #candidates )
+	for i = 0, #candidates - 1 do
+		if Voice.Try( candidates[ ( ( first + i - 1 ) % #candidates ) + 1 ], "capture" ) then break end
+	end
+end )
+
+hook.Add( "ContentionPlayerHealed", "contention_voice_heal", function( healer, target )
+	if validSpeaker( healer ) and healer ~= target and IsValid( target ) and target:IsPlayer() and healer:Team() == target:Team() then
+		Voice.Try( healer, "heal" )
+	end
+end )
+
+local grenadeClasses = { npc_grenade_frag = true, grenade_ar2 = true }
+local scanCursor = 0
+local function visible( ply, target )
+	local trace = util.TraceLine( { start = ply:EyePos(), endpos = target:WorldSpaceCenter(), filter = { ply }, mask = MASK_SHOT } )
+	return not trace.Hit or trace.Entity == target
+end
+local function isEnemyGrenade( ent, ply )
+	if not grenadeClasses[ ent:GetClass() ] then return false end
+	local owner = ent:GetOwner()
+	-- Ignore dropped weapons and unattributed/friendly grenades.
+	return IsValid( owner ) and owner:IsPlayer() and CON.IsCombatTeam( owner:Team() ) and owner:Team() ~= ply:Team()
+end
+
+local function isVisibleEnemy( ent, ply )
+	if not ent:IsPlayer() or not ent:Alive() or not CON.IsCombatTeam( ent:Team() ) or ent:Team() == ply:Team() or ent:GetNWBool( "con_editing", false ) then return false end
+	local direction = ent:WorldSpaceCenter() - ply:EyePos()
+	return direction:LengthSqr() > 1 and ply:EyeAngles():Forward():Dot( direction:GetNormalized() ) > 0.25
+end
+
+-- Four actors per tick; each examines only nearby entities and each sighting
+-- has a per-target cooldown. A grenade callout takes precedence over sighting.
+timer.Create( "contention_voice_scan", 0.25, 0, function()
+	if not enabled:GetBool() or not CON.Round or CON.Round.state ~= 1 then return end
+	local players = player.GetAll()
+	if #players == 0 then return end
+	for _ = 1, math.min( 4, #players ) do
+		scanCursor = scanCursor % #players + 1
+		local ply = players[ scanCursor ]
+		if validSpeaker( ply ) then
+			local st = stateFor( ply )
+			if ply:Health() > ply:GetMaxHealth() * 0.4 then st.lowHealth = nil end
+			local enemy, grenade
+			local traces = 0
+			for _, ent in ipairs( ents.FindInSphere( ply:GetPos(), 900 ) ) do
+				if traces >= 6 then break end
+				if IsValid( ent ) and ent ~= ply and ( st.targetCooldown[ ent ] or 0 ) <= CurTime() then
+					local grenadeCandidate = not grenade and isEnemyGrenade( ent, ply )
+					local enemyCandidate = not enemy and isVisibleEnemy( ent, ply )
+					if grenadeCandidate or enemyCandidate then
+						traces = traces + 1
+						if visible( ply, ent ) then
+							if grenadeCandidate then grenade = ent else enemy = ent end
+						end
+					end
+				end
+			end
+			for _, pair in ipairs( { { grenade, "grenade" }, { enemy, "enemy" } } ) do
+				local target, context = pair[ 1 ], pair[ 2 ]
+				if IsValid( target ) and Voice.Try( ply, context ) then
+					st.targetCooldown[ target ] = CurTime() + 20
+					break
+				end
+			end
+			for ent, untilTime in pairs( st.targetCooldown ) do
+				if not IsValid( ent ) or untilTime <= CurTime() then st.targetCooldown[ ent ] = nil end
+			end
+		end
+	end
+end )

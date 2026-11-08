@@ -64,9 +64,19 @@ net.Receive( "con_notify", function()
 	table.insert( notices, { msg = msg, dieAt = CurTime() + life } )
 end )
 
+-- Opt-in per player; keep the preference across sessions.
+local vehicleCrosshair = CreateClientConVar( "con_vehicle_crosshair", "0", true, false,
+	"Show directional crosshairs in armed Contention vehicle seats", 0, 1 )
+
 -- hide stock HL2 HUD pieces; we draw our own
+local vehicleHudInfo
 hook.Add( "HUDShouldDraw", "contention_hidehud", function( name )
 	if name == "CHudHealth" or name == "CHudAmmo" or name == "CHudBattery" or name == "CHudSecondaryAmmo" then
+		return false
+	end
+	-- Keep the stock crosshair hidden in our vehicles even when the optional
+	-- replacement is off; it must not defeat the player's HUD preference.
+	if name == "CHudCrosshair" and vehicleHudInfo and vehicleHudInfo( LocalPlayer() ) then
 		return false
 	end
 end )
@@ -154,10 +164,97 @@ timer.Create( "contention_capture_tick", 0.4, 0, function()
 	surface.PlaySound( "buttons/blip1.wav" )
 end )
 
+-- Vehicle HUD uses only registered Contention hulls and their seat backlinks.
+-- The server books seat existence and occupancy on the hull; hidden pods do
+-- not reliably expose their drivers to clients.
+local vehicleRoles = {
+	apc = { "DRIVER", "GUNNER", "PASSENGER", "PASSENGER", "PASSENGER" },
+	heli = { "PILOT", "GUNNER" },
+	jeep = { "DRIVER" },
+}
+vehicleHudInfo = function( lp )
+	if not IsValid( lp ) or not lp:Alive() or lp:GetNWBool( "con_editing", false ) or not lp:InVehicle() then return end
+	local seat = lp:GetVehicle()
+	if not IsValid( seat ) then return end
+	local body = seat:GetNWEntity( "con_vehicle" )
+	if not IsValid( body ) then body = seat end
+	local kind = body:GetNWString( "con_vehtype", "" )
+	if kind == "jalopy" then kind = "jeep" end
+	if not vehicleRoles[ kind ] then return end
+	local index = math.floor( seat:GetNWFloat( "con_seatnum", 1 ) )
+	local armed = kind == "jeep" or ( kind == "apc" and index == 2 ) or ( kind == "heli" and ( index == 1 or index == 2 ) )
+	return body, kind, index, armed
+end
+
+local function drawVehicleSeats( body, kind, current, w, h )
+	local roles = vehicleRoles[ kind ]
+	local available = body:GetNWInt( "con_seats_available", 0 )
+	local occupied = body:GetNWInt( "con_seats_occupied", 0 )
+	local x, y = w - 14, h - 130 - #roles * 17
+	draw.SimpleText( "VEHICLE SEATS", "DermaDefaultBold", x, y, Color( 220, 230, 240 ), TEXT_ALIGN_RIGHT )
+	for i, role in ipairs( roles ) do
+		local flag = 2 ^ ( i - 1 )
+		local exists = bit.band( available, flag ) ~= 0
+		local taken = bit.band( occupied, flag ) ~= 0
+		local state = not exists and "UNAVAILABLE" or ( taken and "OCCUPIED" or "FREE" )
+		local col = i == current and Color( 150, 220, 255 ) or ( not exists and Color( 130, 130, 130 ) or Color( 220, 220, 220 ) )
+		draw.SimpleText( string.format( "%d  %s  %s%s", i, role, state, i == current and "  (YOU)" or "" ),
+			"DermaDefaultBold", x, y + i * 17, col, TEXT_ALIGN_RIGHT )
+	end
+end
+
+local function drawVehicleReticle( w, h )
+	local x, y = w / 2, h / 2
+	-- Direction of fire, not an impact predictor: muzzles are offset from the
+	-- camera and rockets/weapon spread have their own constraints.
+	for _, pass in ipairs( { { 0, 0, 0, 190, 2 }, { 235, 245, 255, 235, 0 } } ) do
+		surface.SetDrawColor( pass[ 1 ], pass[ 2 ], pass[ 3 ], pass[ 4 ] )
+		local t = pass[ 5 ]
+		surface.DrawRect( x - 1 - t, y - 13 - t, 2 + t * 2, 8 + t * 2 )
+		surface.DrawRect( x - 1 - t, y + 5 - t, 2 + t * 2, 8 + t * 2 )
+		surface.DrawRect( x - 13 - t, y - 1 - t, 8 + t * 2, 2 + t * 2 )
+		surface.DrawRect( x + 5 - t, y - 1 - t, 8 + t * 2, 2 + t * 2 )
+	end
+end
+
+local compassLabels = { [ 0 ] = "N", [ 45 ] = "NE", [ 90 ] = "E", [ 135 ] = "SE",
+	[ 180 ] = "S", [ 225 ] = "SW", [ 270 ] = "W", [ 315 ] = "NW" }
+local function drawCompass( w )
+	-- Source map coordinates: +X is east and +Y north. EyeAngles() is the
+	-- rendered view, including the smoothed third-person vehicle camera.
+	local heading = ( 90 - EyeAngles().y ) % 360
+	local cx, width = w / 2, math.min( 300, w * 0.35 )
+	surface.SetDrawColor( 10, 10, 10, 160 )
+	surface.DrawRect( cx - width / 2, 2, width, 25 )
+	for bearing = 0, 345, 15 do
+		local delta = ( bearing - heading + 180 ) % 360 - 180
+		if math.abs( delta ) <= 45 then
+			local x = cx + delta * ( width / 90 )
+			local label = compassLabels[ bearing ]
+			if label then
+				draw.SimpleText( label, "DermaDefaultBold", x, 5, Color( 235, 235, 235 ), TEXT_ALIGN_CENTER )
+			else
+				surface.SetDrawColor( 220, 220, 220, 180 )
+				surface.DrawRect( x, 13, 1, 5 )
+			end
+		end
+	end
+	surface.SetDrawColor( 120, 200, 255, 255 )
+	surface.DrawRect( cx - 1, 20, 2, 6 )
+	draw.SimpleText( string.format( "%03d", math.floor( heading + 0.5 ) % 360 ), "DermaDefaultBold", cx, 25,
+		Color( 160, 220, 255 ), TEXT_ALIGN_CENTER )
+end
+
 hook.Add( "HUDPaint", "contention_hud", function()
 	local lp = LocalPlayer()
 	if not IsValid( lp ) then return end
 	local w, h = ScrW(), ScrH()
+	if not lp:GetNWBool( "con_editing", false ) then drawCompass( w ) end
+	local vehicleBody, vehicleKind, seatIndex, armed = vehicleHudInfo( lp )
+	if vehicleBody then
+		drawVehicleSeats( vehicleBody, vehicleKind, seatIndex, w, h )
+		if armed and vehicleCrosshair:GetBool() then drawVehicleReticle( w, h ) end
+	end
 
 	local roundState = GetGlobalInt( "con_round_state", 0 )
 
@@ -170,9 +267,9 @@ hook.Add( "HUDPaint", "contention_hud", function()
 			if p:Team() == CON.TEAM_RESISTANCE then n2 = n2 + 1 end
 		end
 		if n1 < need or n2 < need then
-			draw.SimpleText( "WAITING FOR PLAYERS", "DermaLarge", w / 2, h * 0.18, Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
+			draw.SimpleText( "WAITING FOR PLAYERS", "DermaLarge", w / 2, math.max( h * 0.18, 130 ), Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
 			draw.SimpleText( string.format( "Combine %d/%d    Resistance %d/%d  -  round timer starts when both sides are filled",
-				n1, need, n2, need ), "DermaDefault", w / 2, h * 0.18 + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+				n1, need, n2, need ), "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
 		end
 	end
 
@@ -180,8 +277,8 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	if roundState == 2 then
 		local winner = GetGlobalInt( "con_round_winner", 0 )
 		local col = winner == 0 and CON.Colors.neutral or CON.Colors[ winner ]
-		draw.SimpleText( winner == 0 and "ROUND OVER" or ( CON.TeamName( winner ) .. " VICTORY" ), "DermaLarge", w / 2, h * 0.18, Color( col.r, col.g, col.b ), TEXT_ALIGN_CENTER )
-		draw.SimpleText( "Next round starting soon...", "DermaDefault", w / 2, h * 0.18 + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+		draw.SimpleText( winner == 0 and "ROUND OVER" or ( CON.TeamName( winner ) .. " VICTORY" ), "DermaLarge", w / 2, math.max( h * 0.18, 130 ), Color( col.r, col.g, col.b ), TEXT_ALIGN_CENTER )
+		draw.SimpleText( "Next round starting soon...", "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
 	end
 
 	-- tickets
@@ -192,7 +289,8 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		local y = 14 + ( t - 1 ) * 20
 		draw.SimpleText( txt, "DermaDefaultBold", 14, y, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
 		surface.SetDrawColor( col.r, col.g, col.b, 120 )
-		surface.DrawRect( 14 + 110, y, math.min( 220, tickets * 0.44 ), 14 )
+		local barLimit = math.Clamp( w / 2 - math.min( 300, w * 0.35 ) / 2 - 138, 0, 220 )
+		surface.DrawRect( 14 + 110, y, math.min( barLimit, tickets * 0.44 ), 14 )
 	end
 
 	-- time left. The old code returned out of the WHOLE hook while the
@@ -206,7 +304,7 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		local left = math.max( endAt - CurTime(), 0 )
 		local mm = math.floor( left / 60 )
 		local ss = math.floor( left % 60 )
-		draw.SimpleText( string.format( "%02d:%02d", mm, ss ), "DermaLarge", w / 2, 8, Color( 230, 230, 230 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+		draw.SimpleText( string.format( "%02d:%02d", mm, ss ), "DermaLarge", w / 2, 40, Color( 230, 230, 230 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
 	end
 
 	-- flag strip
@@ -218,20 +316,20 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		local x = startX
 		startX = startX + 26
 		surface.SetDrawColor( 10, 10, 10, 200 )
-		surface.DrawRect( x, 46, 22, 22 )
+		surface.DrawRect( x, 76, 22, 22 )
 		if item.contested then
 			surface.SetDrawColor( 255, 80, 80, 160 )
-			surface.DrawOutlinedRect( x, 46, 22, 22 )
+			surface.DrawOutlinedRect( x, 76, 22, 22 )
 		else
 			surface.SetDrawColor( col.r, col.g, col.b, 220 )
-			surface.DrawRect( x + 2, 48, 18, 18 )
+			surface.DrawRect( x + 2, 78, 18, 18 )
 			-- capture progress: the working side's color rises from the tile
 			-- bottom, so a watched capture moves on the strip (the in-zone
 			-- burn bar is capper-only, the world halo is PVS-bound)
 			if item.progress > 0 then
 				local fh = math.max( 2, math.ceil( 14 * item.progress ) )
 				surface.SetDrawColor( relColor( item.capturing, myTeam, 235 ) )
-				surface.DrawRect( x + 5, 48 + 18 - fh, 12, fh )
+				surface.DrawRect( x + 5, 78 + 18 - fh, 12, fh )
 			end
 		end
 	end
@@ -330,7 +428,7 @@ hook.Add( "HUDPaint", "contention_hud", function()
 			end
 
 			local bw, bh = 380, 22
-			local bx, by = w / 2 - bw / 2, h * 0.16
+			local bx, by = w / 2 - bw / 2, math.max( h * 0.16, 140 )
 			draw.SimpleText( header, "Trebuchet24", w / 2, by - 24, hcol, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 
 			surface.SetDrawColor( 12, 12, 12, 190 )
@@ -428,8 +526,8 @@ hook.Add( "HUDPaint", "contention_hud", function()
 
 		-- gun heat bar (BF4-style, request: "a heat bar for both APC and
 		-- Jeep akin to a Welding Tool one"): the server books a quantized
-		-- 0-1 gauge + lock flag onto the seat that fires (jeep hull, APC
-		-- gunner pod - nothing else), so this read needs no binding
+		-- 0-1 gauge + lock flag onto the seat that fires (jeep hull, APC or
+		-- helicopter gunner pod), so this read needs no binding
 		-- beyond the seat itself. Negative default = this seat carries
 		-- no gun (pilot/passenger seats here stay silent).
 		local heat = seat:GetNWFloat( "con_veheat", -1 )

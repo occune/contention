@@ -62,6 +62,18 @@ function CON.KitDeploy( swep )
 	return true
 end
 
+-- Refill a magazine from its owner's reserve without driving viewmodel anims.
+-- The base and staged shotgun reloads share the transfer, not the animation.
+function CON.RefillMagazine( swep, ply )
+	local reserve = ply:GetAmmoCount( swep.Primary.Ammo )
+	local need = swep.Primary.ClipSize - swep:Clip1()
+	local take = math.min( need, reserve )
+	if take > 0 then
+		ply:RemoveAmmo( take, swep.Primary.Ammo )
+		swep:SetClip1( swep:Clip1() + take )
+	end
+end
+
 -- pushes a colorized beam to clients (used for tau cannon / tracer lines)
 if SERVER then
 	-- registered later in sv_gamemode via util.AddNetworkString
@@ -112,6 +124,31 @@ if SERVER then
 		return false
 	end
 
+	-- Shared construction for hidden APC/helicopter rider pods. The registry
+	-- hull and the physical parent can differ (the APC uses an engine body).
+	function CON.CreateVehicleSeat( hull, parent, offsetPos, offsetAng, index, role )
+		local pod = ents.Create( "prop_vehicle_prisoner_pod" )
+		if not IsValid( pod ) then return nil end
+		pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
+		pod:SetKeyValue( "limitview", "0" )
+		pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
+		pod:SetPos( hull:LocalToWorld( offsetPos ) )
+		pod:SetAngles( hull:LocalToWorldAngles( offsetAng ) )
+		pod:Spawn()
+		pod:Fire( "Unlock", "", 0 )
+		pod:SetParent( IsValid( parent ) and parent or hull )
+		pod:SetNoDraw( true )
+		pod:SetCollisionGroup( COLLISION_GROUP_IN_VEHICLE )
+		pod:SetNWEntity( "CombineVehicleParent", hull )
+		pod:SetNWEntity( "con_vehicle", hull )
+		pod:SetNWString( "con_role", role )
+		pod:SetNWFloat( "con_seatnum", index )
+		hull:DeleteOnRemove( pod )
+		hull.Pods[ index ] = pod
+		hull.seats = hull.Pods
+		return pod
+	end
+
 	-- Vehicle seat combat, shared by the heli and APC hulls. Weapons aim
 	-- through the seat's CLIENT-uploaded camera angle (seat.con_aim, see
 	-- CON.VehicleOrbitView in the CLIENT block) and fall back to the
@@ -151,9 +188,19 @@ function CON.Clamp01( n )
 	return math.Clamp( n, 0, 1 )
 end
 
+-- The HL2 helicopter model's weapon_pitch is the negative local pitch;
+-- its verified pose ranges are yaw [-40, 40], pitch [-90, 20].
+function CON.ClampHeliGunnerAim( body, worldAim )
+	local localAim = body:WorldToLocalAngles( worldAim )
+	local pitch = math.Clamp( math.NormalizeAngle( localAim.p ), -20, 90 )
+	local yaw = math.Clamp( math.NormalizeAngle( localAim.y ), -40, 40 )
+	local world = body:LocalToWorldAngles( Angle( pitch, yaw, 0 ) )
+	return world:Forward():Angle()
+end
+
 if CLIENT then
-	-- Shared third-person vehicle orbit (heli + APC): every occupant's
-	-- camera sits behind their mouse-aim angles, anchored to the hull
+	-- Shared vehicle aim and third-person orbit (heli pilot + APC): the orbit
+	-- camera sits behind the mouse-aim angles, anchored to the hull
 	-- center with an anti-clip trace; mouse look spins the seat's eye
 	-- angles and this view follows. The smoothed angle this client renders
 	-- is the uplink the server's weapons aim with (CON.SeatCrosshairDir) -
@@ -163,29 +210,53 @@ if CLIENT then
 	-- defHeight are the hull's orbit defaults (overridable via its
 	-- CamDistance/CamHeight fields).
 	local camSmooth = {}
+	local lastAimSeat
 
-	function CON.VehicleOrbitView( ply, class, defDist, defHeight )
+	-- The same camera angles drive APC/heli weapons on the server. Send once
+	-- on every new seat session even if the mouse has not moved.
+	function CON.VehicleViewAim( ply, seat, body )
+		local aim = ply:EyeAngles()
+		local heliGunner = body:GetClass() == "contention_veh_heli"
+			and ( seat:GetNWString( "con_role", "" ) == "gunner" or seat:GetNWFloat( "con_seatnum", 0 ) == 2 )
+		if heliGunner then
+			aim = CON.ClampHeliGunnerAim( body, aim )
+		else
+			aim = Angle( math.Clamp( aim.p, -58, 62 ), aim.y, 0 )
+		end
+		local id = body:EntIndex()
+		local sm = camSmooth[ id ] or aim
+		sm = LerpAngle( math.min( FrameTime() * 8, 1 ), sm, aim )
+		if heliGunner then sm = CON.ClampHeliGunnerAim( body, sm ) else sm.r = 0 end
+		camSmooth[ id ] = sm
+
+		-- Refresh a gunner upload periodically even if the view is stationary:
+		-- a same-tick exit/re-entry can otherwise miss the client session hook.
+		if lastAimSeat ~= seat or not seat.conAimSent
+			or ( heliGunner and CurTime() >= ( seat.conAimNextRefresh or 0 ) )
+			or math.abs( sm.p - seat.conAimSent.p ) > 0.3
+			or math.abs( math.NormalizeAngle( sm.y - seat.conAimSent.y ) ) > 0.3 then
+			seat.conAimSent = Angle( sm.p, sm.y, sm.r )
+			if heliGunner then seat.conAimNextRefresh = CurTime() + 0.5 end
+			net.Start( "contention_setvehaim" )
+			net.WriteAngle( sm )
+			net.SendToServer()
+		end
+		lastAimSeat = seat
+		return sm
+	end
+
+	hook.Add( "Think", "contention_veh_aim_session", function()
+		local ply = LocalPlayer()
+		if not IsValid( ply ) or ply:GetVehicle() ~= lastAimSeat then lastAimSeat = nil end
+	end )
+
+	function CON.VehicleOrbitView( ply, class, defDist, defHeight, fov )
 		local seat = ply:GetVehicle()
 		if not IsValid( seat ) then return nil end
 		local body = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
 		if not IsValid( body ) or body:GetClass() ~= class then return nil end
 
-		local aim = ply:EyeAngles()
-		aim = Angle( math.Clamp( aim.p, -58, 62 ), aim.y, 0 )
-		local id = body:EntIndex()
-		local sm = camSmooth[ id ] or aim
-		sm = LerpAngle( math.min( FrameTime() * 8, 1 ), sm, aim )
-		sm.r = 0
-		camSmooth[ id ] = sm
-
-		if not seat.conAimSent
-			or math.abs( sm.p - seat.conAimSent.p ) > 0.3
-			or math.abs( math.NormalizeAngle( sm.y - seat.conAimSent.y ) ) > 0.3 then
-			seat.conAimSent = Angle( sm.p, sm.y, sm.r )
-			net.Start( "contention_setvehaim" )
-			net.WriteAngle( sm )
-			net.SendToServer()
-		end
+		local sm = CON.VehicleViewAim( ply, seat, body )
 
 		local pivot = body:WorldSpaceCenter()
 		local dist = body.CamDistance or defDist

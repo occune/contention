@@ -1,0 +1,40 @@
+-- ordered by complexity, simplest first; the N. prefix is the quirk's ORIGINAL number and keeps every code receipt ("quirk #9" etc.) valid --
+
+== Tier 1 - trivial: single-line-class fixes ==
+22. Is "[Contention] Combine planted a squad beacon! Watch for new spawns." global? If it is, remove the message # IMPLEMENTED (fixed) - the plant broadcast WAS global and is removed; only the placer's private confirmation remains ("quirk list #22" receipt, beacon_kit)
+13. Capture point UI bit is completely missing despite being claimed as implemented # needs research # IMPLEMENTED (fixed) - the warmup early-out was silently eating the whole HUDPaint; flag strip + objective icons draw during warmup now
+24. APC turret still leaves slowly flying traces in the air after shooting # IMPLEMENTED (fixed) - engine tracer suppressed (Tracer = 0, it birthed at world origin on this stub) and replaced by a manual 12000 u/s muzzle tracer ("quirk 24" receipt)
+12. Respawn beacon should be non-colliding # IMPLEMENTED - beacon passes players and vehicles through, trace-hit only so it can still be shot ("quirk #12" receipt)
+21. Rebels use Citizen playermodels instead of the Rebel models # IMPLEMENTED - sh_classes: Resistance wears the rebel family (group03; assault as group03m medic); old group01 city-17 citizen look retired ("quirk list #21" receipt)
+16. Heli's RPG does not do any damage # IMPLEMENTED (fixed) - Lua-spawned rpg_missile gets ROCKET_DAMAGE = 200 seed (ents.Create bypasses CRPG::CreateRocket, zero-damage otherwise); handheld RPG + hull rigs share the rule
+
+== Tier 2 - small: localized helpers / single-file features ==
+6. Vehicle low HP fire effects (APC should follow destruction pattern on its Half-Life 2 counterpart) # IMPLEMENTED - CON.VehicleBurn (sh_util): hull ignites at <=25% HP, extinguishes when welded back above; applies to all vehicle bodies
+9. Combine's Heli is bouncy after spawning/leaving it, should be static/only affected by outside physics sources # IMPLEMENTED - heli grounded<->flight hand-over ("quirk 9" receipt): grounded rest zeroes arrival velocity, engine owns rest, no launch bounce; flow is static gravity on, nothing authored
+11. When the heli gets destroyed the players inside of it must die too # IMPLEMENTED - KillPodRiders: 10000 blast on every seated rider through Think (hp 0) and OnRemove (out-of-band removal) teardown paths ("quirk #11" receipt)
+15. Crosshair for vehicles # IMPLEMENTED (build 131) - directional reticle for armed APC, helicopter and jeep seats; muzzle offset and projectile spread mean it is not an impact marker; build 132 makes it opt-in via con_vehicle_crosshair (default 0); live verification pending
+27. Compass HUD element on the top # IMPLEMENTED (build 131) - view-relative compass and heading, +X east/+Y north; live verification pending
+23. UI bit to show current occupied/free seats in vehicles # IMPLEMENTED (build 131) - server-booked seat availability and occupancy with local seat highlighted; live verification pending
+
+== Tier 3 - moderate: multi-part, one domain ==
+25. The heli engine sound does not play for a gunner if no one is piloting the heli (the pilot seat is empty) # not sure if the sound plays for the gunner if the pilot seat is occupied # IMPLEMENTED - heli audio bridge: conBoardT mount-REQUEST stamp feeds the Think audio block, boarding spools the rotor up, bail spools down; roles-aware engine audio
+29. Kill cam
+7. Second APC seat should be gunner, driver should not be able to fire the APCs turret # IMPLEMENTED - slot 2 is the gunner pod, no pod for the engine seat; FireTurret is driven by the gunner pod only (role-gated), heat books the gunner pod
+10. Vehicles should be affected by geometry, as in slamming the APC into a wall should damage it # IMPLEMENTED - heli crash ladder (impactWallSpeed/Mult, impactFlopMult, crashDmgPerU) calibrated from receipts: 640 face pays ~450 of 1000; wall/tilt/flop classes
+8. Resistance's Jeep is missing its Tau cannon # IMPLEMENTED - sv_vehicles_tau_mount: jeep Tau mount with charge/release hint, con_taucharge gauge, mounted via vehicle spawn
+
+== Tier 4 - large: bounded whole features, some flagged research ==
+17. Team-aware scoreboard # IMPLEMENTED (build 133) - TAB roster grouped by team with tickets, class, session kills/deaths and ping; live verification pending
+18. Point system for kills, heals, beacon spawns # checked build 125: no scoring code - NOT implemented
+2. Gunship should actually fly to the summon point and not just spawn there # dubious, needs research # checked build 125: SpawnGunship spawns on station (+900u above the target) - NOT implemented
+5. Spot mechanics # Do not implement as this point
+4. Battlefield 3 style Q menu # Do not implement at this point
+26. Antlion summon SWEP for the Resistance (Support class)?
+3. D0g summon for the Resistance support class (Bob-type NPC from Overwatch, Ashe kit)
+
+== Tier 5 - very large: cross-cutting systems, the proven heaviest last ==
+20. Context-aware voicelines for players and bots (https://developer.valvesoftware.com/wiki/Sentences.txt) # IMPLEMENTED (build 137) - faction-based positional HL2 dialogue for combat, danger and capture events, with server controls; custom-medkit healing supported, stock medkit excluded; live verification pending
+14. Squad system akin to bf3/4 one # needs research
+28. Battle Points system, earn enough Battle Points and get an ability to become Elite Soldier, Barney, Alyx etc on the next respawn # needs thorough research
+1. Headcrab shell for the Combine support class (possible resistance member zombification?) # IMPLEMENTED (build 123) - env_headcrabcanister call-in, per-pod variant roll (normal/fast/poison), canister walk-out animation, loyalty window, feral tail, dispersal. The zombification idea stays open.
+19. Bot improvements: better pathfinding, positioning, gadget and vehicle use # PARTIAL - pathfinding with climb legs (hold-until-overhead), positioning (sniper 2600 / shotgun close-in), gadget use (turret/beacon kit presses), enemy-vehicle targeting done; bots do NOT enter/use vehicles yet

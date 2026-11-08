@@ -168,13 +168,7 @@ end
 function SWEP:FinishReload()
 	local ply = self:GetOwner()
 	if not IsValid( ply ) then return end
-	local reserve = ply:GetAmmoCount( self.Primary.Ammo )
-	local need = self.Primary.ClipSize - self:Clip1()
-	local take = math.min( need, reserve )
-	if take > 0 then
-		ply:RemoveAmmo( take, self.Primary.Ammo )
-		self:SetClip1( self:Clip1() + take )
-	end
+	CON.RefillMagazine( self, ply )
 	-- settle back to idle instead of replaying the whole draw animation
 	-- (ACT_VM_DRAW made the viewmodel look like it respawned every reload);
 	-- holstered weapons must not drive anims: the expiry timer can run on

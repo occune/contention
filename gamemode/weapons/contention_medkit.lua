@@ -68,6 +68,7 @@ function SWEP:PrimaryAttack()
 
 	target:SetHealth( target:Health() + portion )
 	self:SetNWInt( "con_med", remain - portion )
+	if target ~= ply then hook.Run( "ContentionPlayerHealed", ply, target, portion ) end
 
 	target:EmitSound( "items/medshot4.wav", 70 )
 	if target ~= ply then

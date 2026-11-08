@@ -34,7 +34,10 @@ Bot movement facts:
 - climb legs hop at the ledge face; an edge that fails to mount 3 times is
   bypassed for 20 seconds and the route reroutes around it
 - a stuck bot in front of a wall taller than chest height breaks away instead
-  of bunny-hopping in place
+  of bunny-hopping in place; persistent stalls replan and eventually avoid the
+  unreachable objective until the avoidance timer expires
+- bots check line of sight before selecting or firing on a target and steer
+  toward their waypoint independently of their combat aim
 - a captured objective is HELD from a dispersal ring (one stable golden-angle
   slot per bot, ground-probed, inside the zone) instead of the whole squad
   stacking on the exact centre; an enemy working the point pulls everyone
@@ -52,11 +55,42 @@ Bot movement facts:
   servers) before the countdown starts. While held, the HUD shows a
   WAITING FOR PLAYERS banner with the current counts, capture stays idle and
   you may roam, pick classes and deploy.
-- Both teams start with tickets. Each death costs a ticket.
+- Each team starts with tickets. Each death costs a ticket.
+- Realistic, speed-scaled fall damage is enabled at map startup (`mp_falldamage 1`); an admin can change it afterwards.
 - Holding MORE capture points bleeds the losing team's tickets.
 - A team loses when its tickets hit 0; most tickets wins when the timer ends.
 - Respawns: dead players pick a friendly-held point or base spawn in the F4 menu, then DEPLOY respawns there after the delay.
 - While alive, DEPLOY is a **redeploy** request: it costs a normal death (ticket) and you respawn at the chosen point after the respawn delay. Zeus editing must end first.
+
+### Combat feedback
+
+A brief kill feed shows player deaths and player-attributed hostile NPC kills.
+A Battlefield-inspired center hitmarker confirms server-registered damage to
+enemies and enemy vehicles: white for a hit, red for an elimination or vehicle
+destruction. The sound uses an existing game asset, not the original BF3 audio.
+Set `con_hitmarker 0` in the client console to hide the marker and
+`con_hitmarker_sound 0` to mute its sound; set either back to `1` to enable it.
+Friendly, blocked and self-damage do not generate hit confirmations.
+
+### Contextual voices
+
+During active rounds, players and bots can use nearby, positional faction
+voice lines in response to enemy damage, low health, kills, captures, visible
+enemies and hostile grenades. Dialogue also supports the Contention custom
+medkit's teammate heals; the stock `weapon_medkit` does not emit that event.
+These are existing mounted HL2 voice assets, not newly bundled sounds. Missing
+assets are skipped. The server controls are `con_voice_enabled` (default 1),
+`con_voice_frequency` (default 1, range 0–2) and `con_voice_volume` (default
+0.8, range 0–1). Each is server-side and saved; nearby players on either team
+can hear the spatial lines. No microphone or voice-chat setting is changed.
+
+### Scoreboard
+
+Hold `TAB` (or your bound scoreboard key) to see each team's roster and tickets.
+Rows show class, kills, deaths, and ping; bots show `BOT` instead of ping. The
+mouse wheel scrolls longer rosters. Kills and deaths are session totals recorded
+only during active rounds; they are not reset between rounds. Kills count enemy
+players credited directly to a player, rather than a separate points system.
 
 ### Objective UI (Battlefield-style)
 
@@ -92,10 +126,12 @@ placed in Zeus a moment ago appear immediately. Rows are addressed by entity
 index rather than an entity reference, so markers stay listed and selectable
 even when they sit outside the player's view distance (they were silently
 dropped before, reading as "No available spawn points").
-Spawn spots are de-crowded: candidates fan out in expanding rings up to ~320u
-(plus a wide outer fan as a last resort before any stacked centre) and spots
-inside geometry or within 90u of a living player/bot are rejected; auto-spawns
-also rotate across markers instead of funneling into the first one. Entities
+Spawn spots are de-crowded: candidates fan out to 520u on nearby walkable
+floor, without crossing solid walls. The search tries eligible markers and
+prefers 90u of space, then accepts tighter gaps only if standing hulls do not
+overlap; recent same-tick spawns also reserve their positions. If no safe
+candidate exists, the engine spawn is retained and the server logs a warning;
+that emergency fallback cannot guarantee separation. Entities
 that DO end up overlapping each other (a live-fire knot of players and bots)
 are rendered translucent until they separate — overlapping bots get periodic
 shoves (~220u/s) and pairs that stay fused for over a second get hard
@@ -106,11 +142,14 @@ The `con_deploy` console command opens the same menu if you've rebound F4.
 
 | Vehicle            | Team       | Seats       | Notes |
 |--------------------|------------|-------------|-------|
-| Jeep (Tau Cannon)  | Resistance | 1 + driver  | press `R` in the driver seat to toggle the **Tau Cannon**; hold right-click to charge, release to fire |
-| Combine APC        | Combine    | 5 (driver+gunner, 4 passengers) | forward/reverse drive with steering + suspension; driver fires the top pulse turret and dumb-fire rockets; `1`–`5` swap seats |
-| Combat Helicopter  | both       | 2 (pilot / gunner) | pilot: WASD thrust, jump/duck for altitude; free-aim pulse cannon (+ belly bombs if the gunner seat is empty) |
+| Jeep (Tau Cannon)  | Resistance | 1 (driver)  | driver: left-click fires; hold right-click to charge, release to fire |
+| Combine APC        | Combine    | 5 (driver, gunner, 3 passengers) | driver handles movement; gunner fires the top pulse turret and rockets; `1`–`5` swap seats |
+| Combat Helicopter  | both       | 2 (pilot / gunner) | pilot: WASD thrust, jump/duck for altitude, left-click rockets; gunner: pulse cannon and belly bombs (solo pilot can drop bombs) |
 
 Vehicle spawns are placed in the editor; destroyed vehicles respawn after a delay.
+Upright helicopter touchdowns on the lower gear area tolerate faster vertical
+impacts than other hull contacts. Very hard landings, wall impacts and tilted
+or inverted crashes can still cause significant damage.
 **Ownership**: the marker's team panel is the vehicle's owner. A marker placed
 with **no team** raises a *neutral* vehicle (white beam overhead): any team may
 climb in, and bots, turrets and gunships leave it alone. Team-picked markers
@@ -127,10 +166,25 @@ hull, so the body itself is the target); a full vehicle says so in chat. The
 server console logs each vehicle press and confirms the mount with a
 `mounted` line — copy those lines in a bug report.
 
-**Seated**: every occupant gets a third-person orbit camera around the hull
-with free mouse look. Press `1`–`5` to hop to any seat that is not taken
-without exiting; E exits and the server repositions you outside the hull so
-you never rematerialize inside the physics mesh.
+**Seated**: APC occupants and the helicopter pilot get a third-person orbit
+camera with free mouse look; the helicopter gunner uses a first-person view
+from the cannon mount. The helicopter hull is hidden only for that gunner's
+view so it cannot obstruct the sight. The cannon and camera follow the visible
+turret's traverse: 40 degrees left or right, 20 degrees up and 90 degrees down
+relative to the hull. The helicopter's main and tail rotors animate as the
+rotor spools up and down. Press `1`–`5` to hop to any seat that is not taken without
+exiting; E exits and the server repositions you outside the hull so you never
+rematerialize inside the physics mesh. The helicopter gunner's cannon has an
+APC-style heat gauge: sustained fire can overheat it and lock the cannon while
+it vents. Bombs and pilot weapons remain available, and changing seats does not
+reset the heat.
+The vehicle HUD lists numbered seats as free, occupied or unavailable and marks
+your own seat. Directional reticles for armed seats are off by default; use the
+client console variable `con_vehicle_crosshair 1` to enable them or set it to
+`0` to hide them. They indicate aiming direction, not the exact impact point
+of an offset muzzle, spread or rockets.
+A compass above the round timer shows the view heading (map +X = east, +Y =
+north); it is available on foot and in vehicles.
 Markers only raise a vehicle on *real* ground — a solid floor close below AND a
 navmesh area within reach. The out-of-world line (marker placement refusals and
 the vehicle scrap sweep) is derived from the lowest navmesh area rather than a
@@ -173,7 +227,9 @@ Your body is fully despawned while editing — invisible, unsolid, out of play
 
 ```
 gamemode/            gamemode core (rounds, tickets, classes, bots, vehicles, editor);
-                     contains entities/ and weapons/ subfolders with the SENT/SWEP
+                     sv_spawn handles player placement; sv_conquest handles capture;
+                     sv_air_support and sv_swarm own their respective call-ins.
+                     Contains entities/ and weapons/ subfolders with the SENT/SWEP
                      classes, hand-registered by sh_register.lua (the engine only
                      auto-loads the lua/entities and lua/weapons workloads, and the
                      gamemode file system only maps <name>/gamemode/**)
@@ -184,3 +240,16 @@ gamemode/weapons/     contention_base + 4 class guns + 7 gadgets
 Known WIP: bots do not currently board vehicles; helicopter/APC movement is arcade-style
 (both are standalone multi-seat SENTs — pod seats, `1`–`5` seat swaps, outside-hull exits);
 balance numbers live in `gamemode/sh_config.lua`.
+
+## Regression tests
+
+With Python 3 and the LuaJIT 5.1 shared library installed, run:
+
+```bash
+python3 tests/run.py
+```
+
+These tests use mocked engine APIs and cover core lifecycle, spawn placement,
+vehicle seats, weapon reloads, combat feedback, registration and selected bot
+behaviors. They do not replace a Garry's Mod listen-server test. The bot AI
+assessment and known reproduced issues are in `docs/bot-ai-assessment.md`.

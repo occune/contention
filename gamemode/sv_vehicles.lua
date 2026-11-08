@@ -63,6 +63,46 @@ end
 local LIVE = CON.Vehicles.Live
 local TAU = CON.Vehicles.Tau
 
+-- The hidden pods' client-side GetDriver() is not reliable. Publish both
+-- seat existence and occupancy on the registered hull, including the APC's
+-- engine seat (Pods[1] is deliberately empty). Polling also covers delayed
+-- pod creation, engine-driven exits, death and seat swaps.
+local nextSeatBook = 0
+hook.Add( "Think", "contention_vehicle_seat_book", function()
+	if CurTime() < nextSeatBook then return end
+	nextSeatBook = CurTime() + 0.1
+	for veh, st in pairs( LIVE ) do
+		if IsValid( veh ) then
+			local available, occupied = 0, 0
+			local kind = st.def.key
+			local count = kind == "apc" and 5 or ( kind == "heli" and 2 or 1 )
+			for i = 1, count do
+				local seat
+				if kind == "jeep" then
+					seat = veh
+				elseif kind == "apc" and i == 1 then
+					seat = veh.engine
+				else
+					seat = veh.Pods and veh.Pods[ i ]
+				end
+				if IsValid( seat ) then
+					local flag = 2 ^ ( i - 1 )
+					available = available + flag
+					if IsValid( seat:GetDriver() ) then occupied = occupied + flag end
+				end
+			end
+			if st.seatAvailable ~= available then
+				st.seatAvailable = available
+				veh:SetNWInt( "con_seats_available", available )
+			end
+			if st.seatOccupied ~= occupied then
+				st.seatOccupied = occupied
+				veh:SetNWInt( "con_seats_occupied", occupied )
+			end
+		end
+	end
+end )
+
 -- Spawn clearance above the placement point: physics hulls start overlapping
 -- the world right at ground level and settle poorly (live-tester report:
 -- vehicles exploding seconds after spawn).
@@ -224,6 +264,7 @@ function CON.Vehicles.ApplyDamage( veh, dmginfo )
 
 	st.hp = st.hp - dmg
 	veh:SetNWFloat( "con_vhp", math.max( st.hp, 0 ) )
+	CON.CombatFeedback.VehicleDamaged( veh, dmginfo, st.hp <= 0 )
 
 	if st.hp <= 0 then
 		CON.Vehicles.Explode( veh, "damage" )

@@ -192,14 +192,20 @@ net.Receive( "contention_setvehaim", function( _, ply )
 	if not IsValid( ply ) or not ply:IsPlayer() then return end
 	local seat = ply:GetVehicle()
 	if not IsValid( seat ) then return end
-	seat.con_aim = net.ReadAngle()
+	local parent = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
+	local received = net.ReadAngle()
+	if IsValid( parent ) and parent:GetClass() == "contention_veh_heli"
+		and seat:GetNWString( "con_role", "" ) == "gunner" then
+		received = CON.ClampHeliGunnerAim( parent, received )
+	end
+	seat.con_aim = received
+	seat.con_aim_owner = ply
 	-- Gun-rig hand-off: seat 2's occupant has the guns, so ONLY that
 	-- seat publishes their smoothed camera - the driver's mouse
 	-- uploads nothing weapon-related anymore. The angle rides on the APC
 	-- ENGINE BODY (the class the CLIENT turret renderer reads back as
 	-- con_gunaim), throttled per-sender on the sending seat, ~0.3 deg
 	-- deadzone like the uplink itself.
-	local parent = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
 	if seat.GetNWString
 		and seat:GetNWString( "con_role" ) == "gunner"
 		and IsValid( parent )
@@ -289,40 +295,9 @@ function ENT:Initialize()
 	end )
 end
 
--- Spec: helper that spawns ONE seat pod. All editing is done by the tables
--- above; this function is generic on purpose (drop-in copy for other hulls).
--- Pods parent to the ENGINE BODY (the moving object), not the stub - the
--- stub is a parented child of the same body either way.
+-- Pods follow the physical engine body but point back at this registry hull.
 function ENT:CreateSeat( offsetPos, offsetAng, index, role )
-	local pod = ents.Create( "prop_vehicle_prisoner_pod" )
-	if not IsValid( pod ) then return nil end
-
-	pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
-	pod:SetKeyValue( "limitview", "0" )
-	pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
-	pod:SetPos( self:LocalToWorld( offsetPos ) )
-	pod:SetAngles( self:LocalToWorldAngles( offsetAng ) )
-	pod:Spawn()
-	pod:Fire( "Unlock", "", 0 ) -- Lua-spawned vehicles can come up locked
-	if IsValid( self.engine ) then
-		pod:SetParent( self.engine )
-	else
-		pod:SetParent( self )
-	end
-	pod:SetNoDraw( true ) -- the hull's own interior is the visual seat
-	pod:SetCollisionGroup( COLLISION_GROUP_IN_VEHICLE )
-	-- camera + seat-switch routing lands here; con_vehicle stays for the
-	-- gamemode's vehicle-health/HUD wiring (and points at THIS stub, which
-	-- is the LIVE registry entity)
-	pod:SetNWEntity( "CombineVehicleParent", self )
-	pod:SetNWEntity( "con_vehicle", self )
-	pod:SetNWString( "con_role", role )
-	pod:SetNWFloat( "con_seatnum", index )
-	self:DeleteOnRemove( pod )
-
-	self.Pods[ index ] = pod
-	self.seats = self.Pods
-	return pod
+	return CON.CreateVehicleSeat( self, self.engine, offsetPos, offsetAng, index, role )
 end
 
 local SEAT_ROLES = { "engine", "gunner", "passenger", "passenger", "passenger" }
@@ -817,7 +792,7 @@ end )
 -- shared CON.VehicleOrbitView (sh_util CLIENT block) carries the camera,
 -- the anti-clip trace and the con_aim uplink.
 hook.Add( "CalcView", "contention_apc_3rdperson", function( ply, pos, ang, fov )
-	return CON.VehicleOrbitView( ply, "contention_veh_apc", 250, 62 )
+	return CON.VehicleOrbitView( ply, "contention_veh_apc", 250, 62, fov )
 end )
 
 end -- CLIENT

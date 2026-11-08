@@ -200,48 +200,59 @@ function CON.Bots.GoalPoint( ply, state )
 end
 
 -- Target selection ----------------------------------------------------------
-local function canSee( ply, targetPos )
+local function targetSeat( target )
+	if target:IsPlayer() and target:InVehicle() then
+		local seat = target:GetVehicle()
+		if IsValid( seat ) then return seat end
+	end
+end
+
+local function targetPosition( target )
+	local seat = targetSeat( target )
+	if IsValid( seat ) then return seat:GetPos() + Vector( 0, 0, 30 ) end
+	-- APC's registry entity is a small invisible stub; the engine body is
+	-- the visible, shootable hull and may be the entity the trace actually hits.
+	if IsValid( target.engine ) then return target.engine:WorldSpaceCenter() end
+	return target:WorldSpaceCenter()
+end
+
+local function eligibleTarget( ply, target )
+	if not IsValid( target ) or target == ply then return false end
+	if target:IsPlayer() then
+		return target:Alive() and not target:GetNWBool( "con_editing", false )
+			and CON.IsCombatTeam( target:Team() ) and target:Team() ~= ply:Team()
+	end
+	if not CON.Vehicles.Live[ target ] then return false end
+	local owner = target:GetNWInt( "con_owner", 0 )
+	return CON.IsCombatTeam( owner ) and owner ~= ply:Team()
+end
+
+local function canSee( ply, target, targetPos )
 	local tr = util.TraceLine( {
-		start = ply:EyePos(),
-		endpos = targetPos,
-		filter = ply,
-		mask = MASK_BLOCKLOS,
+		start = ply:EyePos(), endpos = targetPos, filter = ply, mask = MASK_SHOT,
 	} )
-	return not tr.Hit
+	if not tr.Hit or tr.Entity == target then return true end
+	local seat = targetSeat( target )
+	if IsValid( seat ) then
+		local hull = seat:GetNWEntity( "con_vehicle" )
+		if tr.Entity == seat or ( IsValid( hull ) and ( tr.Entity == hull or ( IsValid( hull.engine ) and tr.Entity == hull.engine ) ) ) then return true end
+	end
+	return IsValid( target.engine ) and tr.Entity == target.engine
 end
 
 function CON.Bots.FindTarget( ply )
-	local myTeam = ply:Team()
 	local eye = ply:EyePos()
 	local best, bestD = nil, 2200
-
-	for _, e in ipairs( player.GetAll() ) do
-		if e ~= ply and not e:GetNWBool( "con_editing", false ) and e:Alive() and CON.IsCombatTeam( e:Team() ) and e:Team() ~= myTeam then
-			local tp = e:GetPos()
-			local veh = e:InVehicle() and e:GetVehicle() or nil
-			if IsValid( veh ) then tp = veh:GetPos() end
-			local d = eye:Distance( tp )
-			-- point-blank targets never need a line-of-sight check: keeps bots
-			-- exchanging fire when both teams collect on a capture point
-			if d < 350 then return e end
-			if d < bestD and canSee( ply, tp + Vector( 0, 0, 20 ) ) then
-				best, bestD = e, d
-			end
+	local function consider( target, limit )
+		if not eligibleTarget( ply, target ) then return end
+		local pos = targetPosition( target )
+		local distance = eye:Distance( pos )
+		if distance < limit and distance < bestD and canSee( ply, target, pos ) then
+			best, bestD = target, distance
 		end
 	end
-
-	if best then return best end
-
-	-- enemy vehicles
-	for veh in pairs( CON.Vehicles.Live ) do
-		if IsValid( veh ) and veh:GetNWInt( "con_owner", 0 ) ~= myTeam and veh:GetNWInt( "con_owner", 0 ) ~= 0 then
-			local tp = veh:WorldSpaceCenter()
-			local d = eye:Distance( tp )
-			if d < bestD and d < 1400 and canSee( ply, tp ) then
-				best, bestD = veh, d
-			end
-		end
-	end
+	for _, target in ipairs( player.GetAll() ) do consider( target, 2200 ) end
+	for veh in pairs( CON.Vehicles.Live ) do consider( veh, 1400 ) end
 	return best
 end
 
@@ -398,6 +409,7 @@ function CON.Bots.UpdatePath( ply, state )
 	if not IsValid( cp ) then
 		state.path = nil
 		state.pathIdent = nil
+		state.pathGoal = nil
 		return
 	end
 
@@ -417,8 +429,11 @@ function CON.Bots.UpdatePath( ply, state )
 		end
 		goal = state.ringPos
 	end
-	local goalIdent = tostring( math.floor( goal.x / 100 ) ) .. ":" .. tostring( math.floor( goal.y / 100 ) )
+	-- Exact position and entity identity distinguish stacked objectives and
+	-- individual hold slots, even when they share the same coarse XY cell.
+	local goalIdent = string.format( "%.4f:%.4f:%.4f", goal.x, goal.y, goal.z )
 	local now = CurTime()
+	local goalChanged = state.pathGoal ~= cp or state.pathIdent ~= goalIdent
 
 	-- expire stale per-bot edge bans so the shared route cache stays usable
 	if state.edgeBans then
@@ -438,13 +453,12 @@ function CON.Bots.UpdatePath( ply, state )
 		startArea, startId = validNavArea( navmesh.GetNearestNavArea( ply:GetPos() + Vector( 0, 0, 2 ), true ) )
 	end
 
-	-- rebuild triggers: no route yet, goal switched cells, or the bot no
-	-- longer stands on (or near) any of the remaining route's areas
+	-- Rebuild on goal changes or when the bot leaves the current route.
 	local offRoute = false
-	if state.path == nil or state.pathIdent ~= goalIdent then
+	if state.path == nil or goalChanged or state.pathFallback then
 		offRoute = true
 	elseif startId then
-		offRoute = true
+		offRoute = not ( state.pathAt == 1 and startId == state.pathStartId )
 		local ids = state.pathAreaIds or {}
 		for i = math.max( state.pathAt, 1 ), #ids do
 			if ids[ i ] == startId then
@@ -455,8 +469,8 @@ function CON.Bots.UpdatePath( ply, state )
 	end
 	if not offRoute then return end
 
-	-- throttled retries while the mesh keeps refusing a route
-	if now < ( state.nextRouteAttempt or 0 ) then return end
+	-- Goal switches must not inherit a failed route's retry delay.
+	if not goalChanged and now < ( state.nextRouteAttempt or 0 ) then return end
 	state.nextRouteAttempt = now + 1.5
 	state.pathAt = 1
 
@@ -464,20 +478,28 @@ function CON.Bots.UpdatePath( ply, state )
 		local bans = state.edgeBans
 		-- bot-local banned legs make the route state-specific: never read
 		-- or poison the SHARED route cache while a ban is active
-		local cacheKey = startId .. ">" .. goalIdent
-		local cached = ( not bans ) and CON.Bots.RouteCache[ cacheKey ] or nil
-		if cached then
-			state.path = cached.pts
-			state.pathAreaIds = cached.ids
-			state.pathJumps = cached.jumps
-			state.pathIdent = goalIdent
-			state.pathAt = 1
-			return
-		end
-
 		local endArea, endId = validNavArea( navmesh.GetNearestNavArea( goal + Vector( 0, 0, 24 ) ) )
 		if not endArea then
 			endArea, endId = validNavArea( navmesh.GetNearestNavArea( goal, true ) )
+		end
+		local cacheKey = startId .. ">" .. tostring( endId ) .. ">" .. goalIdent
+		local cached = endId and ( not bans ) and CON.Bots.RouteCache[ cacheKey ] or nil
+		if cached then
+			-- Arrays belong to this bot; neither route progress nor the final
+			-- waypoint can mutate the route retained for another bot.
+			state.path, state.pathAreaIds, state.pathJumps = {}, {}, {}
+			for i, point in ipairs( cached.pts ) do state.path[ i ] = point end
+			for i, id in ipairs( cached.ids ) do state.pathAreaIds[ i ] = id end
+			for i, jump in ipairs( cached.jumps ) do state.pathJumps[ i ] = jump end
+			local first = state.path[ 1 ]
+			local start = ply:GetPos()
+			state.pathJumps[ 1 ] = ( first.z - start.z > 24 )
+				and ( Vector( first.x, first.y, 0 ):Distance( Vector( start.x, start.y, 0 ) ) < 150 )
+			state.pathIdent, state.pathGoal, state.pathStartId = goalIdent, cp, startId
+			state.pathFallback = false
+			state.pathAt = 1
+			state.nextRouteAttempt = nil
+			return
 		end
 
 		if endArea then
@@ -509,7 +531,8 @@ function CON.Bots.UpdatePath( ply, state )
 					state.path = pts
 					state.pathAreaIds = ids
 					state.pathJumps = jumps
-					state.pathIdent = goalIdent
+					state.pathIdent, state.pathGoal, state.pathStartId = goalIdent, cp, startId
+					state.pathFallback = false
 					state.pathAt = 1
 
 					-- routes are shared: bots with the same start/goal chain
@@ -521,7 +544,11 @@ function CON.Bots.UpdatePath( ply, state )
 							CON.Bots.RouteCache = {}
 							routeCacheCount = 0
 						end
-						CON.Bots.RouteCache[ cacheKey ] = { pts = pts, ids = ids, jumps = jumps }
+						local cachePts, cacheIds, cacheJumps = {}, {}, {}
+						for i, point in ipairs( pts ) do cachePts[ i ] = point end
+						for i, id in ipairs( ids ) do cacheIds[ i ] = id end
+						for i, jump in ipairs( jumps ) do cacheJumps[ i ] = jump end
+						CON.Bots.RouteCache[ cacheKey ] = { pts = cachePts, ids = cacheIds, jumps = cacheJumps }
 						routeCacheCount = routeCacheCount + 1
 					end
 					state.nextRouteAttempt = nil
@@ -536,7 +563,8 @@ function CON.Bots.UpdatePath( ply, state )
 	state.path = { goal }
 	state.pathAreaIds = {}
 	state.pathJumps = {}
-	state.pathIdent = goalIdent
+	state.pathIdent, state.pathGoal, state.pathStartId = goalIdent, cp, startId
+	state.pathFallback = true
 	state.pathAt = 1
 end
 
@@ -575,6 +603,8 @@ function CON.Bots.UpdateBehavior( ply, state )
 		state.target = nil
 		state.fire = false
 		state.goalEnt = nil
+		state.stuckSince, state.stuckYaw, state.stuckAnchor, state.stuckGoal = nil, nil, nil, nil
+		state.stuckCount = 0
 		return
 	end
 
@@ -644,12 +674,11 @@ function CON.Bots.Drive( ply, cmd )
 	-- prune dead/removed targets immediately: a corpse is a perfectly valid
 	-- entity, so without this a bot keeps firing at a death spot until the
 	-- (0.25s cadence) behavior pass gets around to replacing the target
-	if state.target and not IsValid( state.target ) then state.target = nil end
-	if state.target and state.target:IsPlayer() and not state.target:Alive() then state.target = nil end
+	if state.target and not eligibleTarget( ply, state.target ) then state.target = nil end
 
 	if IsValid( state.target ) then
 		local tEnt = state.target
-		tPos = tEnt:IsPlayer() and ( tEnt:InVehicle() and tEnt:GetVehicle():GetPos() + Vector( 0, 0, 30 ) or tEnt:WorldSpaceCenter() ) or tEnt:WorldSpaceCenter()
+		tPos = targetPosition( tEnt )
 		dirAng = ( tPos - eye ):Angle()
 		-- point-blank tracking snaps straight on: the continuous lerp read to
 		-- the tester like bots never aiming at someone in front of them
@@ -687,7 +716,7 @@ function CON.Bots.Drive( ply, cmd )
 			-- snipers hold distance, shotguns close in
 			if wep:GetClass() == "contention_sniper" then maxRange = 2600 end
 		end
-		if dYaw < 12 and dPitch < 10 and eye:Distance( tPos ) < maxRange then
+		if dYaw < 12 and dPitch < 10 and eye:Distance( tPos ) < maxRange and canSee( ply, state.target, tPos ) then
 			wantFire = true
 		end
 	end
@@ -730,8 +759,9 @@ function CON.Bots.Drive( ply, cmd )
 		if not IsValid( state.target ) then
 			local mvAng = ( moveTarget - ply:EyePos() ):Angle()
 			state.aimAng = LerpAngle( 0.5, state.aimAng, mvAng )
+			cmd:SetViewAngles( state.aimAng )
+			ply:SetEyeAngles( state.aimAng )
 		end
-		cmd:SetForwardMove( ply:GetRunSpeed() and ply:GetRunSpeed() or 450 )
 		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
 
 		-- climb leg: hop INTO the base of the ledge to mount it. The trigger
@@ -786,23 +816,28 @@ function CON.Bots.Drive( ply, cmd )
 		-- keeps bots moving around corners toward the objective. During a
 		-- mount attempt the sliding is OFF: the bot must press straight
 		-- into the ledge face - tangential skim slides it off the climb.
-		local fwd = ( moveTarget - pos ):GetNormalized()
+		local fwd = Vector( moveTarget.x - pos.x, moveTarget.y - pos.y, 0 ):GetNormalized()
 		local slideTr = util.TraceLine( {
 			start = pos + Vector( 0, 0, 44 ),
 			endpos = pos + Vector( 0, 0, 44 ) + fwd * 92,
 			filter = ply,
 			mask = MASK_SOLID_BRUSHONLY,
 		} )
+		local desired = fwd
 		if slideTr.Hit and not jumpLeg then
 			local tangent = slideTr.HitNormal:Cross( Vector( 0, 0, 1 ) )
 			if tangent:LengthSqr() > 0.01 then
 				tangent:Normalize()
 				if tangent:Dot( fwd ) < 0 then tangent = -tangent end
-				-- strafe is relative to the command view angles, not the world
-				local right = Angle( 0, math.NormalizeAngle( state.aimAng.yaw ), 0 ):Right()
-				cmd:SetSideMove( cmd:GetSideMove() + tangent:Dot( right ) * ( ply:GetRunSpeed() or 400 ) )
+				desired = ( fwd + tangent ):GetNormalized()
 			end
 		end
+		-- User commands are relative to the rendered view, which may be
+		-- pointing at an enemy instead of the movement waypoint.
+		local view = Angle( 0, math.NormalizeAngle( state.aimAng.yaw ), 0 )
+		local speed = ply:GetRunSpeed() or 400
+		cmd:SetForwardMove( desired:Dot( view:Forward() ) * speed )
+		cmd:SetSideMove( desired:Dot( view:Right() ) * speed )
 	end
 
 	-- weapon handling: reload / kit fire / main fire
@@ -828,8 +863,23 @@ function CON.Bots.Drive( ply, cmd )
 	-- for a while if it keeps failing (typical on maps without a navmesh).
 	local vel = ply:GetVelocity()
 	local hSpeed = Vector( vel.x, vel.y, 0 ):Length()
+	if state.stuckGoal ~= state.goalEnt or arrived then
+		state.stuckSince, state.stuckYaw, state.stuckAnchor = nil, nil, nil
+		state.stuckCount = 0
+		state.stuckGoal = state.goalEnt
+	end
+	if state.stuckAnchor then
+		local dx, dy = pos.x - state.stuckAnchor.x, pos.y - state.stuckAnchor.y
+		if dx * dx + dy * dy >= 48 * 48 then
+			state.stuckSince, state.stuckYaw, state.stuckAnchor = nil, nil, nil
+			state.stuckCount = 0
+		end
+	end
 	if moveTarget and not arrived and hSpeed < 26 and ply:OnGround() then
-		if not state.stuckSince then state.stuckSince = CurTime() end
+		if not state.stuckSince then
+			state.stuckSince = CurTime()
+			state.stuckAnchor = Vector( pos.x, pos.y, pos.z )
+		end
 		local stuckFor = CurTime() - state.stuckSince
 
 		-- lock a break-off yaw once per stuck period; blindly alternating
@@ -877,13 +927,13 @@ function CON.Bots.Drive( ply, cmd )
 		end
 
 		if CurTime() >= state.stuckUntil then
-			-- break granted; normal steering resumes and re-detects if needed
-			state.stuckSince = CurTime()
+			-- Pick a new break bearing, but preserve the overall stall clock.
 			state.stuckYaw = nil
 		end
 
 		if stuckFor > 6 then
 			state.stuckSince = CurTime()
+			state.stuckAnchor = Vector( pos.x, pos.y, pos.z )
 			state.stuckCount = state.stuckCount + 1
 
 			-- drop the route so UpdatePath replans from the next behavior tick
@@ -899,10 +949,6 @@ function CON.Bots.Drive( ply, cmd )
 				state.goalEnt = nil
 			end
 		end
-	else
-		state.stuckSince = nil
-		state.stuckCount = 0
-		state.stuckYaw = nil
 	end
 end
 

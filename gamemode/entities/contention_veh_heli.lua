@@ -26,16 +26,16 @@ AddCSLuaFile()
 --     with rotor SPOOL-DOWN: lift decays over FLIGHT.spoolDown, glide
 --     on air-drag, slow pendulum nose-over. Impacts are COLLISION MATH
 --     (ENT:PhysicsCollide): contacts ground soft arrivals and damage
---     hard ones by NORMAL impact speed x orientation (gear-first ~1x,
---     tilted ~2.5x, flipped ~4x). Takeoff = IN_JUMP under a pilot;
+--     hard ones by NORMAL impact speed x orientation (upright gear-area
+--     landings are more forgiving; tilted ~2.5x, flipped ~4x). Takeoff = IN_JUMP under a pilot;
 --     boarding again spools the rotor up before full climb returns.
 --     Exited riders inherit the hull velocity fully with a short
 --     collision grace. A flown hull standing empty FLIGHT.abandonTime
 --     blows up to free its spawner
---   * weapons and think services in ENTITY:Think, third-person orbit camera
---     for ALL occupants (client); seated player models are NOT drawn (live
---     report: "you dont have to render the playmodels when inside of a
---     vehicle")
+--   * weapons and think services in ENTITY:Think; the pilot has a third-person
+--     orbit, the gunner a first-person cannon-mount view; seated player models are
+--     NOT drawn (live report: "you dont have to render the playmodels when
+--     inside of a vehicle")
 --   * weapons: the PILOT fires rockets (IN_ATTACK, rpg_missile off the nose
 --     muzzle - live request "swap the heli gun for the pilot for rockets");
 --     the gunner keeps the airboat cannon (IN_ATTACK) and the belly mines
@@ -84,8 +84,8 @@ ENT.AdminOnly = false
 
 ENT.Model = "models/combine_helicopter.mdl"
 
--- advances the looping "idle" rotor sequence (Think keeps the frame advancing)
-ENT.AutomaticFrameAdvance = true
+-- Explicit server frame advancement drives the model's looping idle sequence.
+ENT.AutomaticFrameAdvance = false
 
 -- Seat placement, LOCAL to the hull (+X = forward, +Y = left). Pods[1] is the
 -- pilot, Pods[2] the gunner.
@@ -101,9 +101,11 @@ ENT.ExitOffsets = {
 	{ pos = Vector( -110, -80, 4 ) },	-- gunner: tail-port
 }
 
--- Third-person camera (client), distance/height above the hull center.
+-- Pilot orbit and gunner cannon mount, relative to the hull. The camera and
+-- cannon share one anchor so the view tracks the actual weapon position.
 ENT.CamDistance = 280
 ENT.CamHeight = 46
+ENT.CannonMuzzle = Vector( 130, 0, -8 )
 
 -- Flight tuning (piloted = the authored chase; the unpowered state adds
 -- spool-down/passive hand-back; arrivals are collision math)
@@ -127,7 +129,9 @@ local FLIGHT = {
 	-- reads |n.z| < 0.5, a deck reads near 1)
 	impactWallSpeed = 240,	-- u/s: wall-brush free-landing band (below the deck 340: walls charge damage sooner)
 	impactWallMult = 0.28,	-- x: wall-hit damage multiplier on top of the attitude multiplier (build 96 calibration from the receipt: two full-speed wall smashes were a kill; a 640 face now pays ~450 of 1000, mid ~260)
-	impactSkidMult = 1,	-- x: gear-first impact (hull up vs world up > 0.7)
+	impactSkidMult = 1,	-- x: upright contact outside the gear-landing envelope
+	gearLandingSpeed = 480, -- u/s normal speed: upright gear-area touchdown is free below this
+	gearLandingDmgPerU = 1.5, -- hp/u above the gear landing threshold; extreme impacts still destroy
 	impactTiltMult = 2.5,	-- x: nose / side / tilted impact (0..0.7)
 	impactFlopMult = 4,	-- x: upside-down impact (<= 0)
 	crashDmgPerU = 4,	-- hp per u/s of NORMAL impact beyond impactSpeed (ratio-matched to the spec: hover pancake ~150hp = light, 400-normal nose/side hit ~1000 = disabled-zone, 550+ dives/wall slams destroy)
@@ -154,6 +158,11 @@ local FLIGHT = {
 
 local ROTOR_SND = "vehicles/chopper_rotor2.wav"
 local CANNON_WAVS = { "weapons/airboat/airboat_gun_energy1.wav", "weapons/airboat/airboat_gun_energy2.wav" }
+-- Match the APC's heat, cooling and vent penalty; the helicopter retains its
+-- own faster 0.11-second firing cadence.
+local CANNON_HEAT_PER_SHOT = 0.075
+local CANNON_HEAT_DECAY = 0.25
+local CANNON_VENT_LOCKOUT = 3.75
 local BOMB_LAUNCH = "weapons/mortar/mortar_fire1.wav"
 local BOMBFALL = "weapons/mortar/mortar_shell_incomming1.wav" -- (engine's misspelled name)
 
@@ -277,6 +286,9 @@ function ENT:Initialize()
 	self.engineOn = false
 	self.conBoardT = nil -- last mount REQUEST stamp (the audio bridge reads it)
 	self.nextShot = 0
+	self.cannonHeat = 0
+	self.cannonLockedUntil = 0
+	self.heatBookedPod = nil
 	self.nextBomb = 0
 	self.nextRocket = 0
 	self.cannonSwap = false
@@ -290,48 +302,15 @@ function ENT:Initialize()
 	timer.Simple( 0.1, function()
 		if not IsValid( self ) then return end
 		self:CreateSeats()
-		-- Rotor animation: combine_helicopter.mdl carries the looping "idle"
-		-- sequence; ResetSequence does not accept a name right after SetModel,
-		-- hence this delayed tick.
-		local seq = self:LookupSequence( "idle" )
-		if seq ~= -1 then
-			self:ResetSequence( "idle" )
-			self:SetPlaybackRate( 1 )
-		end
+		-- Animation initialization is owned by UpdateRotorAnimation, including
+		-- hot-reloaded hulls; don't reset an already advancing sequence here.
 	end )
 end
 
--- Spec: helper that spawns ONE seat pod. All editing is done by the tables
--- above; this function is generic on purpose (drop-in copy for other hulls).
+-- Helicopter pods follow the hull itself; limitview=0 in the shared helper
+-- keeps the freelook camera and server-side aim channel intact.
 function ENT:CreateSeat( offsetPos, offsetAng, index, role )
-	local pod = ents.Create( "prop_vehicle_prisoner_pod" )
-	if not IsValid( pod ) then return nil end
-
-	pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
-	pod:SetKeyValue( "limitview", "0" )
-	-- Freelook: the rider's own mouse owns the eye angles, and the hull's
-	-- server-side yaw follow needs live eye angles to read aim from.
-	-- Build 21 briefly removed this keyvalue: the pod's engine vehicle view
-	-- then ran the show and the pilot's camera came up ~180 degrees off.
-	pod:SetModel( "models/vehicles/prisoner_pod_inner.mdl" )
-	pod:SetPos( self:LocalToWorld( offsetPos ) )
-	pod:SetAngles( self:LocalToWorldAngles( offsetAng ) )
-	pod:Spawn()
-	pod:Fire( "Unlock", "", 0 ) -- Lua-spawned vehicles can come up locked
-	pod:SetParent( self )
-	pod:SetNoDraw( true ) -- the hull's own interior is the visual seat
-	pod:SetCollisionGroup( COLLISION_GROUP_IN_VEHICLE )
-	-- camera + seat-switch routing lands here; con_vehicle stays for the
-	-- gamemode's vehicle-health/HUD wiring
-	pod:SetNWEntity( "CombineVehicleParent", self )
-	pod:SetNWEntity( "con_vehicle", self )
-	pod:SetNWString( "con_role", role )
-	pod:SetNWFloat( "con_seatnum", index )
-	self:DeleteOnRemove( pod )
-
-	self.Pods[ index ] = pod
-	self.seats = self.Pods
-	return pod
+	return CON.CreateVehicleSeat( self, self, offsetPos, offsetAng, index, role )
 end
 
 local SEAT_ROLES = { "pilot", "gunner" }
@@ -453,9 +432,8 @@ end
 -- rockets (IN_ATTACK; a solo pilot also keeps the mines on IN_ATTACK2), the
 -- gunner keeps the cannon (IN_ATTACK) and the mines (IN_ATTACK2).
 function ENT:Think()
-	-- spec: AutomaticFrameAdvance enabled on the entity so the rotor "idle"
-	-- sequence and pose parameters keep advancing on their own
-	self.AutomaticFrameAdvance = true
+	-- Only the explicit server FrameAdvance below owns sequence advancement.
+	self.AutomaticFrameAdvance = false
 
 	self:NextThink( CurTime() )
 	local dt = FrameTime()
@@ -883,7 +861,7 @@ function ENT:Think()
 	-- never lands decays out through the existing Stop branch (a fresh
 	-- hull has no bail record, lift reads 0, the loop stops itself)
 	local audioLive = anyOccupant
-		or now < ( self.conOccupiedUntil or 0 ) + 0.6
+		or ( self.conOccupiedUntil and now < self.conOccupiedUntil + 0.6 )
 		or ( self.conBoardT and now < self.conBoardT + 0.6 )
 	if not self.engineSound then
 		self.engineSound = CreateSound( self, ROTOR_SND )
@@ -917,6 +895,14 @@ function ENT:Think()
 		end
 	end
 
+	-- The idle sequence contains the main and tail rotor tracks. Its own
+	-- cosmetic ramp follows the occupancy bridge, including gunner-only exits
+	-- that do not start the flight system's pilot-bail clock.
+	self.conRotorRate = math.Approach( self.conRotorRate or 0, audioLive and 1 or 0,
+		dt / ( audioLive and FLIGHT.spoolUp or FLIGHT.spoolDown ) )
+	self:UpdateRotorAnimation( self.conRotorRate, dt )
+	self:UpdateGunnerAim( gunner )
+
 	-- Weapons: the pilot fires rockets on IN_ATTACK (his own weapon pod -
 	-- live request: swap the pilot's gun for rockets). The airboat cannon
 	-- and the belly mines belong to the gunner seat; a solo pilot still
@@ -927,11 +913,10 @@ function ENT:Think()
 		self:FireRocket( pilot )
 	end
 
+	-- Cool and fire the cannon even across gunner-seat changes; heat belongs
+	-- to the helicopter, not to an individual occupant.
+	self:UpdateCannonHeat( gunner, now, dt )
 	if IsValid( gunner ) then
-		if gunner:KeyDown( IN_ATTACK ) and now >= self.nextShot then
-			self.nextShot = now + 0.11
-			self:FireCannon( gunner )
-		end
 		if gunner:KeyDown( IN_ATTACK2 ) and now >= self.nextBomb then
 			self.nextBomb = now + 2.5
 			self:DropBomb( gunner )
@@ -946,10 +931,97 @@ function ENT:Think()
 	return true
 end
 
+function ENT:UpdateGunnerAim( gunner )
+	local seat = IsValid( gunner ) and gunner:Alive() and gunner:GetVehicle() or nil
+	local occupied = IsValid( seat ) and seat == ( self.Pods and self.Pods[ 2 ] ) or false
+	-- Bots have no client camera to upload; use their actual aim instead.
+	if occupied and gunner:IsBot() then
+		seat.con_aim = gunner:GetAimVector():Angle()
+		seat.con_aim_owner = gunner
+	end
+	local valid = occupied and seat.con_aim_owner == gunner and seat.con_aim ~= nil or false
+	if valid then
+		-- Re-clamp as the hull rotates between client packets; the same world
+		-- direction is used by the cannon and the external turret rendering.
+		local aim = CON.ClampHeliGunnerAim( self, seat.con_aim )
+		seat.con_aim = aim
+		local prev = self.conLastGunAim
+		if not prev or math.abs( math.NormalizeAngle( aim.p - prev.p ) ) > 0.3
+			or math.abs( math.NormalizeAngle( aim.y - prev.y ) ) > 0.3 then
+			self.conLastGunAim = Angle( aim.p, aim.y, 0 )
+			self:SetNWAngle( "con_heli_gunaim", self.conLastGunAim )
+		end
+	else
+		self.conLastGunAim = nil
+	end
+	if self.conGunnerOccupied ~= occupied then
+		self.conGunnerOccupied = occupied
+		self:SetNWBool( "con_heli_gunoccupied", occupied )
+	end
+	if self.conGunnerAimValid ~= valid then
+		self.conGunnerAimValid = valid
+		self:SetNWBool( "con_heli_aimvalid", valid )
+	end
+end
+
+function ENT:UpdateRotorAnimation( rate, dt )
+	-- A reloaded hull may have missed the deferred sequence initialization.
+	if not self.conRotorSequenceReady then
+		local seq = self:LookupSequence( "idle" )
+		if not seq or seq < 0 then return end
+		self:ResetSequence( seq )
+		self.conRotorSequenceReady = true
+	end
+	self:SetPlaybackRate( math.Clamp( rate, 0, 1 ) )
+	self:FrameAdvance( dt )
+end
+
+function ENT:UpdateCannonHeat( gunner, now, dt )
+	-- Older, hot-reloaded hulls may not have been through the new Initialize.
+	self.cannonHeat = self.cannonHeat or 0
+	self.cannonLockedUntil = self.cannonLockedUntil or 0
+	if self.cannonLockedUntil ~= 0 and now >= self.cannonLockedUntil then
+		self.cannonLockedUntil = 0
+		self.cannonHeat = 0
+	end
+	if self.cannonLockedUntil == 0 then
+		self.cannonHeat = math.max( 0, self.cannonHeat - CANNON_HEAT_DECAY * dt )
+	end
+
+	local liveGunner = IsValid( gunner ) and gunner:Alive()
+	if liveGunner and gunner:KeyDown( IN_ATTACK ) and self.cannonLockedUntil == 0 and now >= self.nextShot then
+		self.nextShot = now + 0.11
+		if self:FireCannon( gunner ) then
+			self.cannonHeat = self.cannonHeat + CANNON_HEAT_PER_SHOT
+			if self.cannonHeat >= 1 then
+				self.cannonHeat = 1
+				self.cannonLockedUntil = now + CANNON_VENT_LOCKOUT
+				self:EmitSound( CANNON_WAVS[ 1 ], 80, 55 )
+			end
+		end
+	end
+
+	local pod = liveGunner and gunner:GetVehicle() or nil
+	if not IsValid( pod ) then pod = nil end
+	if self.heatBookedPod ~= pod and IsValid( self.heatBookedPod ) then
+		self.heatBookedPod:SetNWFloat( "con_veheat", -1 )
+		self.heatBookedPod:SetNWBool( "con_veheatlocked", false )
+	end
+	self.heatBookedPod = pod
+	if pod then
+		local q = math.floor( self.cannonHeat * 100 + 0.5 ) / 100
+		local locked = self.cannonLockedUntil > now
+		if pod:GetNWFloat( "con_veheat", -1 ) ~= q then pod:SetNWFloat( "con_veheat", q ) end
+		if pod:GetNWBool( "con_veheatlocked", false ) ~= locked then pod:SetNWBool( "con_veheatlocked", locked ) end
+	end
+end
+
 function ENT:FireCannon( shooter )
+	local seat = shooter:GetVehicle()
+	if not IsValid( seat ) or seat.con_aim_owner ~= shooter or not seat.con_aim then return false end
 	local dir = CON.SeatCrosshairDir( shooter )
 	if dir:Length() < 0.05 then return end
-	local src = self:LocalToWorld( Vector( 130, 0, -8 ) )
+	local src = self:LocalToWorld( self.CannonMuzzle )
 	self.cannonSwap = not self.cannonSwap
 	-- raw file playback (no sound-script dependency on this install)
 	self:EmitSound( CANNON_WAVS[ self.cannonSwap and 2 or 1 ], 100, math.random( 96, 112 ) )
@@ -969,6 +1041,7 @@ function ENT:FireCannon( shooter )
 			if not CON.SeatIsEnemyOf( tr.Entity, shooter, self ) then return { damage = false } end
 		end,
 	} )
+	return true
 end
 
 function ENT:FireRocket( shooter )
@@ -1111,6 +1184,12 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 	local body = vehicle.GetNWEntity and vehicle:GetNWEntity( "CombineVehicleParent" ) or nil
 	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
 
+	-- Never reuse a previous occupant's uploaded direction on re-entry.
+	if vehicle:GetNWString( "con_role", "" ) == "gunner" then
+		vehicle.con_aim = nil
+		vehicle.con_aim_owner = nil
+	end
+
 	local seatIdx = math.floor( vehicle:GetNWFloat( "con_seatnum", 1 ) )
 	local exitSpot = body.ExitOffsets and body.ExitOffsets[ seatIdx ] or body.ExitOffsets[ 1 ]
 	if not exitSpot then return end
@@ -1186,9 +1265,9 @@ end )
 -- a per-SURFACE gate: FLIGHT.impactSpeed for deck contacts, the lower
 -- FLIGHT.impactWallSpeed for wall-brush (building) sides - split on the
 -- contact normal's up fraction (|n.z| < 0.5 reads as a wall) - scaled by
--- the hull's attitude (gear-first < 45 deg tilt = 1x, tilted = 2.5x,
--- flipped = 4x) times the wall surface multiplier (build 95 report: wall
--- smashes register sooner AND pay less overall). This replaces the old
+-- the hull's attitude (gear-first deck contacts receive the dedicated landing
+-- allowance; tilted = 2.5x, flipped = 4x) times the wall surface multiplier
+-- (build 95 report: wall smashes register sooner AND pay less overall). This replaces the old
 -- speed-band arrival gate AND ENT:CrashArrive: both were Think-probe
 -- fiction that could ground (or refuse to ground) a hull a full band's
 -- width away from its real contact. One-shot per burst via the 0.1s
@@ -1219,7 +1298,18 @@ function ENT:PhysicsCollide( data )
 	-- too high for wall arrivals) AND wall hits must deal less overall.
 	local upFrac = data.HitNormal.z
 	local wall = math.abs( upFrac ) < 0.5
-	local gate = wall and FLIGHT.impactWallSpeed or FLIGHT.impactSpeed
+	local upDot = self:GetUp().z
+	local gearLanding = false
+	if math.abs( upFrac ) >= 0.8 and upDot >= 0.85 and data.OurOldVelocity.z < 0 and isvector( data.HitPos ) then
+		-- The chopper has one collision mesh rather than wheel hitboxes. Limit
+		-- relief to contacts near its lowest world-space surface; a ceiling,
+		-- upper hull or steep bank keeps the ordinary crash calculation.
+		local mins, maxs = self:WorldSpaceAABB()
+		local height = maxs.z - mins.z
+		gearLanding = height > 0 and data.HitPos.z >= mins.z - 8
+			and data.HitPos.z <= mins.z + height * 0.25
+	end
+	local gate = gearLanding and FLIGHT.gearLandingSpeed or ( wall and FLIGHT.impactWallSpeed or FLIGHT.impactSpeed )
 
 	-- PILOT AUTHORITY over contacts: a JUMP-held pilot is powering OUT of
 	-- a GRAZING touch only. The old gate freed EVERYTHING while the climb
@@ -1252,7 +1342,6 @@ function ENT:PhysicsCollide( data )
 	end
 
 	self.conLastImpact = now
-	local upDot = self:GetUp().z
 	local mult = FLIGHT.impactSkidMult
 	if upDot <= 0 then
 		mult = FLIGHT.impactFlopMult
@@ -1262,9 +1351,9 @@ function ENT:PhysicsCollide( data )
 	-- wall hits pay the extra surface multiplier (their ask: building
 	-- brush impacts register but stay softer than a deck pancake)
 	if wall then mult = mult * FLIGHT.impactWallMult end
-	local dmg = ( nv - gate ) * FLIGHT.crashDmgPerU * mult
+	local dmg = ( nv - gate ) * ( gearLanding and FLIGHT.gearLandingDmgPerU or FLIGHT.crashDmgPerU * mult )
 	print( string.format( "[Contention] Heli impact: %.0f u/s vs %s (mult %.2fx), %.0f damage.",
-		nv, wall and "wall" or "deck", mult, dmg ) )
+		nv, gearLanding and "gear" or ( wall and "wall" or "deck" ), mult, dmg ) )
 	self:TakeDamage( dmg, self, self )
 	-- the funnel may have Exploded + removed the hull inside TakeDamage
 	if not IsValid( self ) then return end
@@ -1386,18 +1475,48 @@ end -- SERVER
 
 if CLIENT then
 
--- Explicit draw: the engine's default draw lives in the base class, and our
--- classes cannot rely on a base at registration time (see the header note)
--- - without this override the hull does not render at all.
+local function isGunnerSeat( seat )
+	return IsValid( seat ) and ( seat:GetNWString( "con_role", "" ) == "gunner"
+		or seat:GetNWFloat( "con_seatnum", 0 ) == 2 )
+end
+
+-- Apply poses immediately before drawing so hull rotation between network
+-- updates is reflected in the turret. Missing pose names are harmless to the
+-- engine; the shipped helicopter model defines both parameters.
+function ENT:UpdateGunnerPose()
+	local pitch, yaw = 0, 0
+	if self:GetNWBool( "con_heli_gunoccupied", false ) and self:GetNWBool( "con_heli_aimvalid", false ) then
+		local aim = self:WorldToLocalAngles( self:GetNWAngle( "con_heli_gunaim", self:GetAngles() ) )
+		pitch = math.Clamp( -math.NormalizeAngle( aim.p ), -90, 20 )
+		yaw = math.Clamp( math.NormalizeAngle( aim.y ), -40, 40 )
+	end
+	self:SetPoseParameter( "weapon_yaw", yaw )
+	self:SetPoseParameter( "weapon_pitch", pitch )
+	self:InvalidateBoneCache()
+end
+
+-- Hide only the occupied helicopter for the local first-person gunner. The
+-- server entity and every other viewer continue rendering normally.
 function ENT:Draw()
+	local ply = LocalPlayer()
+	local seat = IsValid( ply ) and ply:GetVehicle() or nil
+	if isGunnerSeat( seat ) and seat:GetNWEntity( "CombineVehicleParent" ) == self then return end
+	self:UpdateGunnerPose()
 	self:DrawModel()
 end
 
--- Third-person orbit for every occupant (pilot and gunner): the shared
--- CON.VehicleOrbitView (sh_util CLIENT block) carries the camera, the
--- anti-clip trace and the con_aim uplink.
+-- The pilot keeps the orbit view; the gunner looks from the cannon mount.
+-- Both use the same smoothed aim and server uplink as the vehicle weapons.
 hook.Add( "CalcView", "contention_heli_3rdperson", function( ply, pos, ang, fov )
-	return CON.VehicleOrbitView( ply, "contention_veh_heli", 280, 46 )
+	local seat = ply:GetVehicle()
+	if not IsValid( seat ) then return end
+	local body = seat:GetNWEntity( "CombineVehicleParent" )
+	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
+	if isGunnerSeat( seat ) then
+		local aim = CON.VehicleViewAim( ply, seat, body )
+		return { origin = body:LocalToWorld( body.CannonMuzzle ), angles = aim, fov = fov, drawviewer = false }
+	end
+	return CON.VehicleOrbitView( ply, "contention_veh_heli", 280, 46, fov )
 end )
 
 end -- CLIENT
