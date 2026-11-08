@@ -123,10 +123,11 @@ function Voice.Try( ply, context )
 			return false
 		end
 	end
-	-- Limit failed rolls too, so the scanner cannot brute-force a chance.
-	-- Busy speakers do not consume the chance, allowing urgent calls to retry.
-	-- Rules with failWindow bank only the short window on a refusal (see the
-	-- throw rule's receipt); every other rule banks its full cooldown.
+	-- Two-phase banking: every attempt banks the short failWindow first -
+	-- it keeps failed rolls from brute-forcing a chance, and bursts retry
+	-- after the window instead of dying behind one unlucky roll. A PLAYED
+	-- attempt then re-banks the full cooldown below. Rules without a
+	-- failWindow simply bank the full cooldown either way (unchanged).
 	st.nextContext[ context ] = now + ( rule.failWindow or rule.cooldown )
 	if math.Rand( 0, 1 ) >= math.min( 1, rule.chance * multiplier ) then return false end
 	local pool = profiles[ st.profile ][ context ] or {}
@@ -146,6 +147,11 @@ function Voice.Try( ply, context )
 	st.lastClip[ context ], st.untilTime = path, now + duration + 0.5
 	speaking[ #speaking + 1 ] = { ply = ply, team = ply:Team(), untilTime = now + duration + 0.5 }
 	ply:EmitSound( path, 75, 100, math.Clamp( volume:GetFloat(), 0, 1 ), CHAN_AUTO )
+	-- The play outranks the pre-roll window: real audio demands the full
+	-- per-speaker cooldown (build 149 receipt: throw callouts played
+	-- back-to-back ~1s apart because the failWindow bank was the only
+	-- bank a successful play ever carried).
+	st.nextContext[ context ] = now + rule.cooldown
 	return true
 end
 
