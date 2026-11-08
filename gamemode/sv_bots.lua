@@ -11,6 +11,102 @@ local routeCacheCount = 0
 CON.Bots.pendingTeam = nil
 CON.Bots.pendingClass = "assault"
 
+-- Opt-in profiling for live listen-server measurements. Disabled by default:
+-- no SysTime calls in the hot paths unless con_bot_profile is enabled.
+local botProfile = CreateConVar( "con_bot_profile", "0", FCVAR_ARCHIVE,
+	"Log bot AI, command-driving and navmesh pathfinding timings", 0, 1 )
+local botProfileInterval = CreateConVar( "con_bot_profile_interval", "10", FCVAR_ARCHIVE,
+	"Bot profiler reporting window in seconds", 1, 60 )
+
+local function newBotProfileWindow()
+	return {
+		started = SysTime(),
+		behaviorCalls = 0, behaviorTotalMs = 0, behaviorMaxMs = 0,
+		driveCalls = 0, driveTotalMs = 0, driveMaxMs = 0,
+		navCalls = 0, navTotalMs = 0, navMaxMs = 0,
+		navExpandedTotal = 0, navExpandedMax = 0, navFound = 0, navFailed = 0,
+		cacheHits = 0, directFallbacks = 0,
+	}
+end
+
+local botProfileStats = newBotProfileWindow()
+local botProfileWasEnabled = false
+
+local function botProfileClock()
+	if not botProfile:GetBool() then
+		botProfileWasEnabled = false
+		return nil
+	end
+	if not botProfileWasEnabled then
+		botProfileStats = newBotProfileWindow()
+		botProfileWasEnabled = true
+	end
+	return SysTime()
+end
+
+local function recordBotProfile( kind, started )
+	if not started then return end
+	local elapsed = ( SysTime() - started ) * 1000
+	local callsKey, totalKey, maxKey = kind .. "Calls", kind .. "TotalMs", kind .. "MaxMs"
+	botProfileStats[ callsKey ] = botProfileStats[ callsKey ] + 1
+	botProfileStats[ totalKey ] = botProfileStats[ totalKey ] + elapsed
+	botProfileStats[ maxKey ] = math.max( botProfileStats[ maxKey ], elapsed )
+end
+
+local function recordBotNavProfile( started, expanded, found )
+	if not started then return end
+	local elapsed = ( SysTime() - started ) * 1000
+	botProfileStats.navCalls = botProfileStats.navCalls + 1
+	botProfileStats.navTotalMs = botProfileStats.navTotalMs + elapsed
+	botProfileStats.navMaxMs = math.max( botProfileStats.navMaxMs, elapsed )
+	botProfileStats.navExpandedTotal = botProfileStats.navExpandedTotal + expanded
+	botProfileStats.navExpandedMax = math.max( botProfileStats.navExpandedMax, expanded )
+	if found then
+		botProfileStats.navFound = botProfileStats.navFound + 1
+	else
+		botProfileStats.navFailed = botProfileStats.navFailed + 1
+	end
+end
+
+local function maybeDumpBotProfile()
+	if not botProfile:GetBool() then
+		botProfileWasEnabled = false
+		return
+	end
+	if not botProfileWasEnabled then
+		botProfileStats = newBotProfileWindow()
+		botProfileWasEnabled = true
+	end
+
+	local now = SysTime()
+	local window = now - botProfileStats.started
+	if window < botProfileInterval:GetFloat() then return end
+
+	local bots = 0
+	for bot in pairs( CON.Bots.bots ) do
+		if IsValid( bot ) then bots = bots + 1 end
+	end
+	local function average( total, count )
+		return count > 0 and total / count or 0
+	end
+
+	print( string.format(
+		"[Contention][BotPerf] window=%.1fs bots=%d | behavior=%d avg/max=%.3f/%.3fms | StartCommand=%d avg/max=%.3f/%.3fms | A*=%d found/failed=%d/%d avg/max=%.3f/%.3fms expansions avg/max=%.1f/%d | routeCacheHits=%d directFallbacks=%d",
+		window, bots,
+		botProfileStats.behaviorCalls,
+		average( botProfileStats.behaviorTotalMs, botProfileStats.behaviorCalls ), botProfileStats.behaviorMaxMs,
+		botProfileStats.driveCalls,
+		average( botProfileStats.driveTotalMs, botProfileStats.driveCalls ), botProfileStats.driveMaxMs,
+		botProfileStats.navCalls, botProfileStats.navFound, botProfileStats.navFailed,
+		average( botProfileStats.navTotalMs, botProfileStats.navCalls ), botProfileStats.navMaxMs,
+		average( botProfileStats.navExpandedTotal, botProfileStats.navCalls ), botProfileStats.navExpandedMax,
+		botProfileStats.cacheHits, botProfileStats.directFallbacks
+	) )
+
+	botProfileStats = newBotProfileWindow()
+end
+
+
 local NAME_PREFIX = {
 	[CON.TEAM_COMBINE] = { "BC-01", "BC-02", "BC-03", "BC-04", "BC-05", "BC-06", "BC-07", "BC-08" },
 	[CON.TEAM_RESISTANCE] = { "Reb-01", "Reb-02", "Reb-03", "Reb-04", "Reb-05", "Reb-06", "Reb-07", "Reb-08" },
@@ -309,8 +405,15 @@ end
 -- A* over nav areas, heuristic = straight distance to the goal point. The
 -- closed-set/parent tables hash on the area values themselves.
 function CON.Bots.NavPath( from, to, goalPos, bans )
-	if not from or not to or not goalPos then return nil end
-	if from == to then return {} end
+	local profileStarted = botProfileClock()
+	local expanded = 0
+	local function finish( route )
+		recordBotNavProfile( profileStarted, expanded, route ~= nil )
+		return route
+	end
+
+	if not from or not to or not goalPos then return finish( nil ) end
+	if from == to then return finish( {} ) end
 	if LADDER == nil then CON.Bots.BuildLadders() end
 
 	local open = { { area = from, f = 0 } }
@@ -329,6 +432,7 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 		local node = open[ bi ]
 		table.remove( open, bi )
 		local cur = node.area
+		expanded = expanded + 1
 		inOpen[ cur ] = nil
 		if cur == to then
 			local out = {}
@@ -339,7 +443,7 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 			end
 			local rev = {}
 			for i = #out, 1, -1 do table.insert( rev, out[ i ] ) end
-			return rev
+			return finish( rev )
 		end
 		closed[ cur ] = true
 
@@ -401,7 +505,7 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 		end
 	end
 
-	return nil
+	return finish( nil )
 end
 
 function CON.Bots.UpdatePath( ply, state )
@@ -485,6 +589,7 @@ function CON.Bots.UpdatePath( ply, state )
 		local cacheKey = startId .. ">" .. tostring( endId ) .. ">" .. goalIdent
 		local cached = endId and ( not bans ) and CON.Bots.RouteCache[ cacheKey ] or nil
 		if cached then
+			if botProfileClock() then botProfileStats.cacheHits = botProfileStats.cacheHits + 1 end
 			-- Arrays belong to this bot; neither route progress nor the final
 			-- waypoint can mutate the route retained for another bot.
 			state.path, state.pathAreaIds, state.pathJumps = {}, {}, {}
@@ -560,6 +665,7 @@ function CON.Bots.UpdatePath( ply, state )
 
 	-- no mesh coverage or unreachable objective: beeline legacy behaviour,
 	-- the throttled trigger brings the search back around
+	if botProfileClock() then botProfileStats.directFallbacks = botProfileStats.directFallbacks + 1 end
 	state.path = { goal }
 	state.pathAreaIds = {}
 	state.pathJumps = {}
@@ -954,7 +1060,9 @@ end
 
 function GM:StartCommand( ply, cmd )
 	if ply:IsBot() then
+		local profileStarted = botProfileClock()
 		CON.Bots.Drive( ply, cmd )
+		recordBotProfile( "drive", profileStarted )
 	end
 end
 
@@ -967,10 +1075,13 @@ hook.Add( "Think", "contention_botthink", function()
 		else
 			if now >= state.nextThink then
 				state.nextThink = now + 0.25
+				local profileStarted = botProfileClock()
 				CON.Bots.UpdateBehavior( bot, state )
+				recordBotProfile( "behavior", profileStarted )
 			end
 		end
 	end
+	maybeDumpBotProfile()
 end )
 
 -- Console command -----------------------------------------------------------
