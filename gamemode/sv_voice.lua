@@ -66,7 +66,14 @@ local rules = {
 	-- volley) - a full 12s refusal bank would mute the whole burst behind
 	-- one unlucky roll. Real events retry after the short window; every
 	-- scan-polled context keeps full banking.
-	throw = { chance = 0.55, cooldown = 12, warmup = true, failWindow = 1.5 },
+	-- chance = 1: the thrower warning is guaranteed when the gates pass -
+	-- the 0.55 roll shipped in 963f2e5 confused the floor ("audio doesn't
+	-- play when REFUSED" with no visible why), and the sighting callout
+	-- above is already chance 1. The 12s per-speaker bank stays the
+	-- anti-spam throttle: the first throw of a volley calls and the rest
+	-- refuse with a visible countdown. failWindow is dormant at chance 1
+	-- (no failed rolls) but keeps burst retries if the dial returns.
+	throw = { chance = 1, cooldown = 12, warmup = true, failWindow = 1.5 },
 }
 
 -- Round gating moved out of this check into Voice.Try's per-rule gate
