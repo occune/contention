@@ -106,6 +106,12 @@ function CON.StartRound()
 	for _, ply in ipairs( player.GetAll() ) do
 		ply.conSpawnChosen = nil
 		ply.conReady = false
+		-- PlayerDeath consumes conTeamSwitch only inside an active round,
+		-- so a warmup-picker's pick-kill leaves the flag stale past this
+		-- gate - without the reset here their first active-round death
+		-- would dodge a ticket it actually owed (fresh joins now pick a
+		-- side during warmup through the join menu by design)
+		ply.conTeamSwitch = nil
 		-- release any live Zeus editor session so the frozen body rejoins
 		if ply:GetNWBool( "con_editing", false ) then
 			-- restore the despawned editor body, then the combat respawn
@@ -505,15 +511,17 @@ end
 -- Player hooks --------------------------------------------------------------
 function GM:PlayerInitialSpawn( ply )
 	-- team balance: a spawned bot joins its queued side (CON.BotsTakePending,
-	-- sv_bots middleware over CreateNextBot), a fresh join of an existing
-	-- combat team keeps its side, and everyone else lands on the
-	-- lower-count side
+	-- sv_bots middleware over CreateNextBot), an un-queued bot auto-balances
+	-- to the lower-count side, a fresh join of an existing combat team keeps
+	-- its side - and a fresh HUMAN join is left team 0 on purpose: the join
+	-- menu (cl_teamselect) turns the decision over to the joiner via
+	-- "PLAY AS RESISTANCE / PLAY AS COMBINE", the old silent lower-count
+	-- assignment chose for them with no say in it. con_team's first-pick
+	-- branch below resolves the menu.
 	local pending = CON.BotsTakePending( ply )
 	if pending then
 		ply:SetTeam( pending )
-	elseif CON.IsCombatTeam( ply:Team() ) then
-		-- keep
-	else
+	elseif ply:IsBot() then
 		local n1 = 0
 		local n2 = 0
 		for _, other in ipairs( player.GetAll() ) do
@@ -523,6 +531,8 @@ function GM:PlayerInitialSpawn( ply )
 			end
 		end
 		ply:SetTeam( n1 <= n2 and CON.TEAM_COMBINE or CON.TEAM_RESISTANCE )
+	elseif CON.IsCombatTeam( ply:Team() ) then
+		-- keep
 	end
 
 	ply.conClass = ply.conClass or "assault"
@@ -790,15 +800,29 @@ net.Receive( "con_team", function( _, ply )
 	local teamId = net.ReadUInt( 3 )
 	if not CON.IsCombatTeam( teamId ) then return end
 	if CON.Round.state == 2 then return end
+	local fresh = not CON.IsCombatTeam( ply:Team() )
 	if ply:Team() == teamId then return end
 
 	ply:SetTeam( teamId )
 	ply.conSpawnChosen = nil
-	if ply:Alive() then
+	if ply:Alive() or ply:GetObserverMode() ~= OBS_MODE_NONE then
+		-- A fresh join lands the pick on the live teamless body the engine
+		-- spawns at connect (no side exists yet, so no match check ran there).
+		-- The kill carries conTeamSwitch, which the death pipeline reads to
+		-- keep the switch ticket-free for warmup picks and mid-round switches
+		-- alike (StartRound clears the flag so it cannot leak across rounds).
 		ply.conTeamSwitch = true
-		ply:Kill() -- respawn into the new side
+		ply:Kill()
 	end
-	CON.Chat( ply, "Team switched. You will respawn on " .. CON.TeamName( teamId ) .. "." )
+	if fresh then
+		-- First pick arms the spawn immediately: no F4 needed, delay still
+		-- applies, keep the class/spawn menu fully usable while dead. This is
+		-- the join-menu path, not a mid-round team switch.
+		ply.conReady = true
+		CON.Chat( ply, "You will respawn on " .. CON.TeamName( teamId ) .. " - F4 opens the class and spawn point menu." )
+	else
+		CON.Chat( ply, "Team switched. You will respawn on " .. CON.TeamName( teamId ) .. "." )
+	end
 end )
 
 net.Receive( "con_deploy", function( _, ply )

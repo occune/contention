@@ -11,6 +11,7 @@ include( "cl_hud.lua" )
 include( "cl_combat_feedback.lua" )
 include( "cl_score_feedback.lua" )
 include( "cl_scoreboard.lua" )
+include( "cl_teamselect.lua" )
 include( "cl_deploy.lua" )
 include( "cl_editor.lua" )
 

@@ -300,6 +300,14 @@ local function ToggleDeploy()
 		return
 	end
 
+	-- The join menu (cl_teamselect) is the gate while no side exists: the
+	-- deploy frame would stack over it and let rows get picked that con_team
+	-- then has to police server-side. Blocked at the same chokepoint.
+	if CON.TeamSelect and CON.TeamSelect.open then
+		chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Pick a team first." )
+		return
+	end
+
 	CON.Deploy.Toggle()
 end
 
