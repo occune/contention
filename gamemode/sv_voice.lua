@@ -222,17 +222,58 @@ hook.Add( "ContentionPlayerHealed", "contention_voice_heal", function( healer, t
 	end
 end )
 
-local grenadeClasses = { npc_grenade_frag = true, grenade_ar2 = true }
+local grenadeClasses = { npc_grenade_frag = true, grenade_ar2 = true } -- ar2: no in-repo launcher today (loadouts ship contention_smg, not stock smg1); kept so map-pickup stock weapons stay covered
+local throwPoseWeapons = { weapon_frag = true, weapon_smg1 = true } -- stock classes; per sh_classes.lua every loadout grants weapon_frag, still no stock smg1
+local attributed = {} -- [entity] = { ply, team, src, expire }, stamped once per grenade spawn
 local scanCursor = 0
 local function visible( ply, target )
 	local trace = util.TraceLine( { start = ply:EyePos(), endpos = target:WorldSpaceCenter(), filter = { ply }, mask = MASK_SHOT } )
 	return not trace.Hit or trace.Entity == target
 end
+-- Thrower attribution, shared by BOTH grenade callout paths (the thrower
+-- warning below and the sighting scan above). Receipt-driven, ranked:
+-- 1. GetOwner(), hoping the engine attributes a player grenade - the SDK
+--    source of weapon_frag (developer.valvesoftware.com/wiki/Weapon_frag)
+--    says "Don't set the owner here, or the player can't shoot a frag
+--    grenade he just threw", i.e. owner is deliberately unset on the usual
+--    path, and server.so ships NO GetThrower binding (strings receipt)
+--    despite storing the thrower internally as m_hThrower. The sighting
+--    side ran on this check ALONE, which made every player-thrown frag
+--    unattributed and the "incoming" sighting callout structurally mute -
+--    the same engine receipt the thrower warning was built around.
+-- 2. Throw-pose fallback: the nearest LIVE player holding a grenade-capable
+--    weapon (frag grenade arms or the SMG secondary) inside 180u of the
+--    spawn point - grenades spawn at arm range, so that is the thrower (or
+--    a cooker). Dead players cook a death-drop frag on the classic HL2
+--    path; Alive() keeps corpses mute.
+-- Result is stamped once per spawn for the 0.25s scan, which must not
+-- re-run proximity over every nearby flyer; the cache self-heals on edict
+-- reuse because new spawns overwrite the slot and expire clears it.
+local function attributeThrower( ent )
+	local stamp = attributed[ ent ]
+	if stamp and CurTime() < stamp.expire then return stamp end
+	local src = "owner"
+	local owner = ent:GetOwner()
+	if not ( IsValid( owner ) and owner:IsPlayer() ) then owner, src = nil, "pose" end
+	if not owner then
+		local pos = ent:GetPos()
+		local bestDist = 180 * 180
+		for _, ply in ipairs( player.GetAll() ) do
+			if ply:Alive() and throwPoseWeapons[ IsValid( ply:GetActiveWeapon() ) and ply:GetActiveWeapon():GetClass() or "" ] then
+				local dist = ply:GetPos():DistToSqr( pos )
+				if dist < bestDist then owner, bestDist = ply, dist end
+			end
+		end
+	end
+	attributed[ ent ] = { ply = owner, team = owner and owner:Team() or 0, src = owner and src or "none", expire = CurTime() + 30 }
+	return attributed[ ent ]
+end
+
 local function isEnemyGrenade( ent, ply )
 	if not grenadeClasses[ ent:GetClass() ] then return false end
-	local owner = ent:GetOwner()
-	-- Ignore dropped weapons and unattributed/friendly grenades.
-	return IsValid( owner ) and owner:IsPlayer() and CON.IsCombatTeam( owner:Team() ) and owner:Team() ~= ply:Team()
+	local stamp = attributeThrower( ent )
+	-- Ignore unattributed and friendly grenades, same as the owner check did here before.
+	return CON.IsCombatTeam( stamp.team ) and stamp.team ~= ply:Team()
 end
 
 local function isVisibleEnemy( ent, ply )
@@ -288,44 +329,25 @@ end )
 -- the toss through a new rule so teammates get the duck-warning (see the
 -- throw pools' receipts in the profile banks). grenadeClasses is the same
 -- set the sighting scan uses: player frags plus SMG-secondary rounds.
---
--- Owner resolution is receipt-driven, ranked:
--- 1. GetOwner(), hoping the engine attributes a player frag - the SDK source
---    of weapon_frag (developer.valvesoftware.com/wiki/Weapon_frag) says
---    "Don't set the owner here, or the player can't shoot a frag grenade he
---    just threw", i.e. owner is deliberately unset on the usual path, and
---    server.so ships NO GetThrower binding (strings receipt) despite storing
---    the thrower internally as m_hThrower.
--- 2. Throw-pose fallback: the nearest LIVE player whose active weapon is
---    the HL2 frag grenade inside 180u of the spawn point - frags spawn at
---    arm range, so that is the thrower (or a cooker). Dead players cook a
---    death-drop frag on the classic HL2 path; Alive() keeps corpses mute.
+-- Thrower resolution lives in attributeThrower, shared with the scan.
 hook.Add( "OnEntityCreated", "contention_voice_fragthrow", function( ent )
 	timer.Simple( 0, function()
-		if not IsValid( ent ) or not grenadeClasses[ ent:GetClass() ] then return end
-		local owner = ent:GetOwner()
-		if not ( IsValid( owner ) and owner:IsPlayer() ) then owner = nil end
-		if not owner then
-			local pos = ent:GetPos()
-			local bestDist = 180 * 180
-			for _, ply in ipairs( player.GetAll() ) do
-				if ply:Alive() and IsValid( ply:GetActiveWeapon() ) and ply:GetActiveWeapon():GetClass() == "weapon_frag" then
-					local dist = ply:GetPos():DistToSqr( pos )
-					if dist < bestDist then
-						owner, bestDist = ply, dist
-					end
-				end
-			end
+		-- Cheap sweep piggybacked on grenade spawns: expired slots or those
+		-- holding removed entities (exploded frags) drop out.
+		for cached, stamp in pairs( attributed ) do
+			if CurTime() >= stamp.expire or not IsValid( cached ) then attributed[ cached ] = nil end
 		end
+		if not IsValid( ent ) or not grenadeClasses[ ent:GetClass() ] then return end
+		local stamp = attributeThrower( ent )
 		local played = false
-		if owner then played = Voice.Try( owner, "throw" ) end
+		if stamp.ply then played = Voice.Try( stamp.ply, "throw" ) end
 		if debug:GetBool() then
-			local st = owner and states[ owner ] or nil
+			local st = stamp.ply and states[ stamp.ply ] or nil
 			print( string.format(
-				"[Contention] Voice debug: %s spawned, thrower %s, try: %s | enabled %s freq %.2f vol %.2f team %d alive %s round %s throwCD %.1f speakingCD %.1f",
-				ent:GetClass(), owner and owner:Nick() or "NONE", played and "PLAYED" or "REFUSED",
+				"[Contention] Voice debug: %s spawned, thrower %s (%s), try: %s | enabled %s freq %.2f vol %.2f team %d alive %s round %s throwCD %.1f speakingCD %.1f",
+				ent:GetClass(), stamp.ply and stamp.ply:Nick() or "NONE", stamp.src, played and "PLAYED" or "REFUSED",
 				tostring( enabled:GetBool() ), frequency:GetFloat(), volume:GetFloat(),
-				owner and owner:Team() or 0, owner and tostring( owner:Alive() ) or "-",
+				stamp.ply and stamp.ply:Team() or 0, stamp.ply and tostring( stamp.ply:Alive() ) or "-",
 				CON.Round and CON.Round.state or "-",
 				st and ( ( st.nextContext[ "throw" ] or 0 ) - CurTime() ) or -1,
 				st and ( ( st.untilTime or 0 ) - CurTime() ) or -1 ) )
