@@ -253,7 +253,7 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	-- Subtle build watermark: identify the current client in captured screenshots.
 	local watermark = Color( 210, 220, 230, 155 )
 	draw.SimpleText( "ALPHA", "DermaDefaultBold", 14, 54, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-	draw.SimpleText( "STEAMID64: " .. lp:SteamID64(), "DermaDefault", 14, 69, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+	draw.SimpleText( lp:SteamID64(), "DermaDefault", 14, 69, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
 	draw.SimpleText( lp:Nick(), "DermaDefault", 14, 84, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
 
 	if not lp:GetNWBool( "con_editing", false ) then drawCompass( w ) end
