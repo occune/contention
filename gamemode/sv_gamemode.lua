@@ -803,7 +803,9 @@ net.Receive( "con_team", function( _, ply )
 	local fresh = not CON.IsCombatTeam( ply:Team() )
 	if ply:Team() == teamId then return end
 
+	if CON.Squads then CON.Squads.Remove( ply ) end
 	ply:SetTeam( teamId )
+	if CON.Squads then timer.Simple( 0, function() if IsValid( ply ) then CON.Squads.Assign( ply ) end end ) end
 	ply.conSpawnChosen = nil
 	if ply:Alive() or ply:GetObserverMode() ~= OBS_MODE_NONE then
 		-- A fresh join lands the pick on the live teamless body the engine
