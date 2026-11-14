@@ -310,7 +310,7 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	-- the two team ticket rows, sharing the same footprint as the health HUD.
 	local panelX, panelW = 14, 220
 	local columns = math.max( 1, math.floor( ( panelW - 16 ) / 24 ) )
-	local objectiveRows = math.max( 1, math.ceil( #points / columns ) )
+	local objectiveRows = math.ceil( #points / columns )
 	local panelH = 8 + objectiveRows * 24 + 34
 	local panelY = h - 108 - panelH
 
