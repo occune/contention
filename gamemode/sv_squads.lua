@@ -23,14 +23,16 @@ end
 
 local function setPlayerSquad( ply, index, leader )
 	ply:SetNWInt( "con_squad", index or 0 )
+	ply:SetNWInt( "con_squad_team", index and ply:Team() or 0 )
 	ply:SetNWString( "con_squad_name", index and S.Names[ index ] or "" )
 	ply:SetNWBool( "con_squad_leader", leader or false )
 end
 
 local function findSquad( ply )
-	local teamSquads = S.Teams[ ply:Team() ]
+	local teamId = ply:GetNWInt( "con_squad_team", ply:Team() )
+	local teamSquads = S.Teams[ teamId ]
 	local index = ply:GetNWInt( "con_squad", 0 )
-	return teamSquads and teamSquads[ index ] or nil, index
+	return teamSquads and teamSquads[ index ] or nil, index, teamId
 end
 
 local function removeMember( ply )
@@ -126,13 +128,16 @@ hook.Add( "PlayerInitialSpawn", "contention_squad_initial", function( ply )
 	end )
 end )
 
-hook.Add( "OnPlayerChangedTeam", "contention_squad_teamchange", function( ply )
+hook.Add( "PlayerChangedTeam", "contention_squad_teamchange", function( ply, before, after )
+	if not IsValid( ply ) then return end
+	removeMember( ply )
 	timer.Simple( 0, function()
-		if IsValid( ply ) then
-			removeMember( ply )
-			S.Assign( ply )
-		end
+		if IsValid( ply ) then S.Assign( ply ) end
 	end )
+end )
+
+hook.Add( "PlayerSpawn", "contention_squad_spawn_assign", function( ply )
+	if validMember( ply ) and ply:GetNWInt( "con_squad", 0 ) == 0 then S.Assign( ply ) end
 end )
 
 concommand.Add( "con_squad_debug", function( ply )
