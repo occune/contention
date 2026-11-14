@@ -288,17 +288,6 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		draw.SimpleText( "Next round starting soon...", "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
 	end
 
-	-- tickets
-	for _, t in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
-		local tickets = GetGlobalInt( "con_tickets_" .. t, 0 )
-		local txt = CON.TeamName( t ) .. ": " .. tickets
-		local col = teamColor( t, 255 )
-		local y = 14 + ( t - 1 ) * 20
-		draw.SimpleText( txt, "DermaDefaultBold", 14, y, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-		surface.SetDrawColor( col.r, col.g, col.b, 120 )
-		local barLimit = math.Clamp( w / 2 - math.min( 300, w * 0.35 ) / 2 - 138, 0, 220 )
-		surface.DrawRect( 14 + 110, y, math.min( barLimit, tickets * 0.44 ), 14 )
-	end
 
 	-- time left. The old code returned out of the WHOLE hook while the
 	-- waiting state was up, which silently deleted every other HUD element
@@ -314,31 +303,51 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		draw.SimpleText( string.format( "%02d:%02d", mm, ss ), "DermaLarge", w / 2, 40, Color( 230, 230, 230 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
 	end
 
-	-- flag strip
-	local myTeam = lp:Team() -- hoisted here: the strip progress fill is viewer-relative too
+	local myTeam = lp:Team()
 	local points = CON.CaptureHud.list or {}
-	local startX = w / 2 - ( #points * 26 ) / 2
-	for _, item in ipairs( points ) do
-		local col = teamColor( item.owner, 255 )
-		local x = startX
-		startX = startX + 26
-		surface.SetDrawColor( 10, 10, 10, 200 )
-		surface.DrawRect( x, 76, 22, 22 )
+
+	-- Compact Battlefield-style ticket and objective panel. Keep both pieces
+	-- together in the lower-left HUD cluster, above the health/armor bars.
+	local panelX, panelW = 14, math.min( 300, w - 28 )
+	local columns = math.max( 1, math.floor( ( panelW - 16 ) / 28 ) )
+	local objectiveRows = math.ceil( #points / columns )
+	local panelH = 43 + objectiveRows * 28
+	local panelY = h - 104 - panelH
+	surface.SetDrawColor( 8, 13, 18, 185 )
+	surface.DrawRect( panelX, panelY, panelW, panelH )
+
+	for index, t in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
+		local col = teamColor( t, 255 )
+		local y = panelY + 6 + ( index - 1 ) * 17
+		local label = string.upper( CON.TeamName( t ) )
+		draw.SimpleText( label, "DermaDefaultBold", panelX + 8, y, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		draw.SimpleText( tostring( GetGlobalInt( "con_tickets_" .. t, 0 ) ), "DermaDefaultBold",
+			panelX + panelW - 8, y, col, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )
+	end
+
+	for index, item in ipairs( points ) do
+		local slot = index - 1
+		local colIndex = slot % columns
+		local rowIndex = math.floor( slot / columns )
+		local x = panelX + 8 + colIndex * 28
+		local y = panelY + 39 + rowIndex * 28
+		local ownerCol = relColor( item.owner, myTeam, 235 )
+		surface.SetDrawColor( 8, 12, 17, 220 )
+		surface.DrawRect( x, y, 24, 24 )
 		if item.contested then
-			surface.SetDrawColor( 255, 80, 80, 160 )
-			surface.DrawOutlinedRect( x, 76, 22, 22 )
+			local pulse = 150 + 105 * math.abs( math.sin( CurTime() * 6 ) )
+			surface.SetDrawColor( 255, 85, 85, pulse )
+			surface.DrawOutlinedRect( x, y, 24, 24 )
 		else
-			surface.SetDrawColor( col.r, col.g, col.b, 220 )
-			surface.DrawRect( x + 2, 78, 18, 18 )
-			-- capture progress: the working side's color rises from the tile
-			-- bottom, so a watched capture moves on the strip (the in-zone
-			-- burn bar is capper-only, the world halo is PVS-bound)
+			surface.SetDrawColor( ownerCol.r, ownerCol.g, ownerCol.b, 230 )
+			surface.DrawOutlinedRect( x, y, 24, 24 )
 			if item.progress > 0 then
-				local fh = math.max( 2, math.ceil( 14 * item.progress ) )
 				surface.SetDrawColor( relColor( item.capturing, myTeam, 235 ) )
-				surface.DrawRect( x + 5, 78 + 18 - fh, 12, fh )
+				surface.DrawRect( x + 2, y + 20, math.ceil( 20 * item.progress ), 2 )
 			end
 		end
+		draw.SimpleText( item.letter, "DermaDefaultBold", x + 12, y + 11,
+			Color( ownerCol.r, ownerCol.g, ownerCol.b, item.contested and 255 or 235 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 	end
 
 	-- Battlefield-style objective icons ---------------------------------------
