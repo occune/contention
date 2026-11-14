@@ -100,6 +100,61 @@ hook.Add( "PlayerButtonDown", "contention_squad_menu_key", function( ply, button
 	M.Open()
 end )
 
+
+-- Compact live squad roster. It is deliberately separate from the ticket
+-- cluster so the bottom-left objective/health stack remains unobstructed.
+hook.Add( "HUDPaint", "contention_squad_hud", function()
+	local lp = LocalPlayer()
+	if not IsValid( lp ) or not CON.IsCombatTeam( lp:Team() ) then return end
+	local squadIndex = lp:GetNWInt( "con_squad", 0 )
+	if squadIndex <= 0 then return end
+
+	local roster = {}
+	for _, member in ipairs( player.GetAll() ) do
+		if IsValid( member ) and member:Team() == lp:Team()
+			and member:GetNWInt( "con_squad", 0 ) == squadIndex then
+			roster[ #roster + 1 ] = member
+		end
+	end
+	table.sort( roster, function( a, b )
+		if a == lp then return true end
+		if b == lp then return false end
+		if a:GetNWBool( "con_squad_leader", false ) ~= b:GetNWBool( "con_squad_leader", false ) then
+			return a:GetNWBool( "con_squad_leader", false )
+		end
+		return a:Nick() < b:Nick()
+	end )
+
+	local w, h = ScrW(), ScrH()
+	local x, y, rowH, panelW = w - 224, h - 210, 24, 210
+	local panelH = 28 + #roster * rowH
+	local tint = colors[ lp:Team() ] or Color( 210, 220, 230 )
+	surface.SetDrawColor( 8, 13, 19, 185 )
+	surface.DrawRect( x, y, panelW, panelH )
+	surface.SetDrawColor( tint.r, tint.g, tint.b, 220 )
+	surface.DrawRect( x, y, 3, panelH )
+	draw.SimpleText( string.upper( names[ squadIndex ] or "SQUAD" ) .. " SQUAD",
+		"DermaDefaultBold", x + 10, y + 6, tint, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+	draw.SimpleText( #roster .. "/5", "DermaDefaultBold", x + panelW - 9, y + 6,
+		Color( 225, 232, 238 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )
+
+	for i, member in ipairs( roster ) do
+		local ry = y + 27 + ( i - 1 ) * rowH
+		local alive = member:Alive()
+		local leader = member:GetNWBool( "con_squad_leader", false )
+		local col = not alive and Color( 130, 140, 150 )
+			or ( member == lp and Color( 245, 245, 245 ) or Color( 205, 215, 224 ) )
+		local tag = leader and "★ " or ""
+		local suffix = member == lp and "  YOU" or ""
+		local distance = math.floor( lp:GetPos():Distance( member:GetPos() ) / 52.49 + 0.5 )
+		draw.SimpleText( tag .. member:Nick() .. suffix, "DermaDefaultBold",
+			x + 10, ry, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		draw.SimpleText( alive and ( distance .. "m" ) or "OUT",
+			"DermaDefault", x + panelW - 9, ry, alive and Color( 160, 195, 215 ) or Color( 255, 145, 115 ),
+			TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )
+	end
+end )
+
 concommand.Add( "con_squad", function()
 	M.Open()
 end )
