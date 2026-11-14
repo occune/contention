@@ -91,7 +91,7 @@ function M.Open()
 			end
 		end
 	end
-	frame:SetTall( math.min( 500, y + 20 ) )
+	frame:SetTall( math.min( ScrH() - 80, y + 20 ) )
 	frame:Center()
 end
 
