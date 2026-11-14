@@ -306,48 +306,56 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	local myTeam = lp:Team()
 	local points = CON.CaptureHud.list or {}
 
-	-- Compact Battlefield-style ticket and objective panel. Keep both pieces
-	-- together in the lower-left HUD cluster, above the health/armor bars.
-	local panelX, panelW = 14, math.min( 300, w - 28 )
-	local columns = math.max( 1, math.floor( ( panelW - 16 ) / 28 ) )
-	local objectiveRows = math.ceil( #points / columns )
-	local panelH = 43 + objectiveRows * 28
-	local panelY = h - 104 - panelH
-	surface.SetDrawColor( 8, 13, 18, 185 )
+	-- Battlefield-style lower-left cluster: objective ownership tiles above
+	-- the two team ticket rows, sharing the same footprint as the health HUD.
+	local panelX, panelW = 14, 220
+	local columns = math.max( 1, math.floor( ( panelW - 16 ) / 24 ) )
+	local objectiveRows = math.max( 1, math.ceil( #points / columns ) )
+	local panelH = 8 + objectiveRows * 24 + 34
+	local panelY = h - 108 - panelH
+
+	surface.SetDrawColor( 7, 12, 18, 190 )
 	surface.DrawRect( panelX, panelY, panelW, panelH )
 
-	for index, t in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
-		local col = teamColor( t, 255 )
-		local y = panelY + 6 + ( index - 1 ) * 17
-		local label = string.upper( CON.TeamName( t ) )
-		draw.SimpleText( label, "DermaDefaultBold", panelX + 8, y, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-		draw.SimpleText( tostring( GetGlobalInt( "con_tickets_" .. t, 0 ) ), "DermaDefaultBold",
-			panelX + panelW - 8, y, col, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )
-	end
-
+	-- Capture points: compact square markers, colored by current owner.
+	-- A pulsing amber outline calls out contested objectives; the thin
+	-- lower fill shows capture progress without adding another text label.
 	for index, item in ipairs( points ) do
 		local slot = index - 1
 		local colIndex = slot % columns
 		local rowIndex = math.floor( slot / columns )
-		local x = panelX + 8 + colIndex * 28
-		local y = panelY + 39 + rowIndex * 28
+		local x = panelX + 8 + colIndex * 24
+		local y = panelY + 6 + rowIndex * 24
 		local ownerCol = relColor( item.owner, myTeam, 235 )
-		surface.SetDrawColor( 8, 12, 17, 220 )
-		surface.DrawRect( x, y, 24, 24 )
+		surface.SetDrawColor( 8, 13, 19, 235 )
+		surface.DrawRect( x, y, 20, 20 )
 		if item.contested then
-			local pulse = 150 + 105 * math.abs( math.sin( CurTime() * 6 ) )
-			surface.SetDrawColor( 255, 85, 85, pulse )
-			surface.DrawOutlinedRect( x, y, 24, 24 )
+			local pulse = 145 + 110 * math.abs( math.sin( CurTime() * 6 ) )
+			surface.SetDrawColor( 255, 135, 55, pulse )
+			surface.DrawOutlinedRect( x, y, 20, 20 )
 		else
-			surface.SetDrawColor( ownerCol.r, ownerCol.g, ownerCol.b, 230 )
-			surface.DrawOutlinedRect( x, y, 24, 24 )
-			if item.progress > 0 then
-				surface.SetDrawColor( relColor( item.capturing, myTeam, 235 ) )
-				surface.DrawRect( x + 2, y + 20, math.ceil( 20 * item.progress ), 2 )
-			end
+			surface.SetDrawColor( ownerCol.r, ownerCol.g, ownerCol.b, 245 )
+			surface.DrawOutlinedRect( x, y, 20, 20 )
 		end
-		draw.SimpleText( item.letter, "DermaDefaultBold", x + 12, y + 11,
-			Color( ownerCol.r, ownerCol.g, ownerCol.b, item.contested and 255 or 235 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+		draw.SimpleText( item.letter, "DermaDefaultBold", x + 10, y + 9,
+			Color( ownerCol.r, ownerCol.g, ownerCol.b, 245 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+		if item.progress > 0 then
+			surface.SetDrawColor( relColor( item.capturing, myTeam, 245 ) )
+			surface.DrawRect( x + 2, y + 17, math.max( 1, 16 * item.progress ), 2 )
+		end
+	end
+
+	local ticketY = panelY + 8 + objectiveRows * 24
+	for index, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
+		local col = teamColor( teamId, 255 )
+		local y = ticketY + ( index - 1 ) * 16
+		local name = string.upper( CON.TeamName( teamId ) )
+		local tickets = GetGlobalInt( "con_tickets_" .. teamId, 0 )
+		draw.SimpleText( name, "DermaDefaultBold", panelX + 8, y, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		draw.SimpleText( tostring( tickets ), "DermaDefaultBold", panelX + panelW - 8, y,
+			col, TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )
+		surface.SetDrawColor( col.r, col.g, col.b, 105 )
+		surface.DrawRect( panelX + 8, y + 13, panelW - 16, 2 )
 	end
 
 	-- Battlefield-style objective icons ---------------------------------------
