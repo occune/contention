@@ -137,7 +137,9 @@ hook.Add( "PlayerChangedTeam", "contention_squad_teamchange", function( ply, bef
 end )
 
 hook.Add( "PlayerSpawn", "contention_squad_spawn_assign", function( ply )
-	if validMember( ply ) and ply:GetNWInt( "con_squad", 0 ) == 0 then S.Assign( ply ) end
+	if not validMember( ply ) then return end
+	if ply:GetNWInt( "con_squad_team", 0 ) ~= ply:Team() then removeMember( ply ) end
+	if ply:GetNWInt( "con_squad", 0 ) == 0 then S.Assign( ply ) end
 end )
 
 concommand.Add( "con_squad_debug", function( ply )
