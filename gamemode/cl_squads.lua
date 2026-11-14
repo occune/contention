@@ -52,7 +52,7 @@ function M.Open()
 		local col = colors[ lp:Team() ] or color_white
 		draw.SimpleText( string.upper( CON.TeamName( lp:Team() ) ) .. " FORCES", "DermaDefaultBold",
 			14, 34, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-		draw.SimpleText( "Select a squad · capacity 5 · F3 closes", "DermaDefault",
+		draw.SimpleText( "Select a squad | capacity 5 | F3 closes", "DermaDefault",
 			14, 52, Color( 175, 190, 202 ), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
 	end
 	M.frame = frame
@@ -117,6 +117,7 @@ hook.Add( "HUDPaint", "contention_squad_hud", function()
 		end
 	end
 	table.sort( roster, function( a, b )
+		if a == b then return false end
 		if a == lp then return true end
 		if b == lp then return false end
 		if a:GetNWBool( "con_squad_leader", false ) ~= b:GetNWBool( "con_squad_leader", false ) then
@@ -144,7 +145,7 @@ hook.Add( "HUDPaint", "contention_squad_hud", function()
 		local leader = member:GetNWBool( "con_squad_leader", false )
 		local col = not alive and Color( 130, 140, 150 )
 			or ( member == lp and Color( 245, 245, 245 ) or Color( 205, 215, 224 ) )
-		local tag = leader and "★ " or ""
+		local tag = leader and "LEAD  " or ""
 		local suffix = member == lp and "  YOU" or ""
 		local distance = math.floor( lp:GetPos():Distance( member:GetPos() ) / 52.49 + 0.5 )
 		draw.SimpleText( tag .. member:Nick() .. suffix, "DermaDefaultBold",
