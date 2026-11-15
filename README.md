@@ -84,6 +84,25 @@ assets are skipped. The server controls are `con_voice_enabled` (default 1),
 0.8, range 0–1). Each is server-side and saved; nearby players on either team
 can hear the spatial lines. No microphone or voice-chat setting is changed.
 
+### Squads (Battlefield 4-inspired)
+
+Each team has eight NATO-designated squads (Alpha through Hotel), with a
+five-player capacity per squad. Players are automatically placed into the
+least-populated available squad when they join a combat team. Squad membership
+is team-specific; changing teams removes the player from the old squad before
+they are assigned on the new side.
+
+- Press **F3** or run `con_squad` to open squad management.
+- Join another available squad or leave your current squad.
+- The first member becomes squad leader. If the leader leaves, leadership
+  passes to the next member; leaders can also promote another squad member.
+- The live HUD roster shows squad members, leader status, alive/out status,
+  and approximate distance. The team-colored roster sits at the lower-right
+  to keep the ticket/objective/health cluster clear.
+
+This is the first squad-system layer: persistent orders, spawn-on-squad,
+squad deploy beacons, and squad voice bonuses are not implemented yet.
+
 ### Scoreboard
 
 Hold `TAB` (or your bound scoreboard key) to see each team's roster and tickets.

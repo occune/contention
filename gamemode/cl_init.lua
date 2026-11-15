@@ -14,5 +14,6 @@ include( "cl_scoreboard.lua" )
 include( "cl_teamselect.lua" )
 include( "cl_deploy.lua" )
 include( "cl_editor.lua" )
+include( "cl_squads.lua" )
 
 print( "[Contention] Client gamemode loaded (build " .. CON.BUILD .. ")." )
