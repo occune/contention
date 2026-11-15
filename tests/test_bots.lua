@@ -4,6 +4,20 @@ local now = 0
 function CurTime() return now end
 function IsValid(e) return type(e) == 'table' and not e.invalid end
 math.Rand = function(a, b) return (a + b) / 2 end
+local profileNow = 0
+function SysTime() return profileNow end
+local profileCvars = {}
+function CreateConVar(name, default)
+	local value = tostring(default)
+	local cvar = {
+		GetBool=function() return value == '1' or value == 'true' end,
+		GetFloat=function() return tonumber(value) or 0 end,
+		SetBool=function(_, v) value = v and '1' or '0' end,
+		SetFloat=function(_, v) value = tostring(v) end,
+	}
+	profileCvars[name] = cvar
+	return cvar
+end
 math.NormalizeAngle = function(a) return (a + 180) % 360 - 180 end
 math.AngleDifference = function(a, b) return math.NormalizeAngle(a - b) end
 local vector = {}; vector.__index = vector
@@ -112,4 +126,18 @@ assert(other.path~=pathState.path and other.pathJumps~=pathState.pathJumps, 'cac
 navmesh.GetNavArea=function() return nil end; navmesh.GetNearestNavArea=function() return nil end
 local fallback={goalEnt=point(1000,0),pathAt=1}; CON.Bots.UpdatePath(bot,fallback)
 assert(fallback.pathFallback and fallback.path[#fallback.path].x==1000, 'no navmesh keeps direct fallback')
-print('Bot target visibility, steering, recovery and route regressions passed')
+-- The opt-in profiler is inert by default, then records A* work when enabled.
+local profileCvar = profileCvars.con_bot_profile
+assert(profileCvar and not profileCvar:GetBool(), 'bot profiling must default off')
+profileCvar:SetBool(true)
+profileNow = profileNow + 0.01
+local beforeProfile = CON.Bots.GetProfileSnapshot()
+CON.Bots.NavPath(origin, origin, Vector(0,0,0))
+profileNow = profileNow + 0.01
+local afterProfile = CON.Bots.GetProfileSnapshot()
+assert(afterProfile.navCalls == beforeProfile.navCalls + 1, 'profile must count A* calls')
+assert(afterProfile.navFound == beforeProfile.navFound + 1, 'profile must count successful routes')
+profileCvar:SetBool(false)
+assert(not CON.Bots.GetProfileSnapshot().enabled, 'profiling can be disabled at runtime')
+
+print('Bot target visibility, steering, recovery, route and profiler regressions passed')
