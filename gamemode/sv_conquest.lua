@@ -19,8 +19,8 @@ end
 local function capturePresence()
 	local present = {}
 	for _, ply in ipairs( player.GetAll() ) do
-		if ply:Alive() and CON.IsCombatTeam( ply:Team() ) and not ply:GetNWBool( "con_editing", false ) then
-			local teamId = ply:Team()
+		local teamId = ply:Team()
+		if ply:Alive() and CON.IsCombatTeam( teamId ) and not ply:GetNWBool( "con_editing", false ) then
 			local pos = ply:GetPos()
 			if ply:InVehicle() then
 				local vehicle = ply:GetVehicle()
@@ -114,8 +114,10 @@ timer.Create( "contention_capture", 0.2, 0, function()
 	-- idle outside an active round: warmup must not pre-capture points on
 	-- the long WAITING FOR PLAYERS hold
 	if CON.Round.state ~= 1 then return end
+	local points = CON.GetCapturePoints()
+	if #points == 0 then return end
 	local present = capturePresence()
-	for _, cp in ipairs( CON.GetCapturePoints() ) do
+	for _, cp in ipairs( points ) do
 		processCapture( cp, present )
 	end
 end )
