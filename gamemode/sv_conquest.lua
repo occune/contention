@@ -13,25 +13,40 @@ end
 -- Capture loop ---------------------------------------------------------------
 -- One fixed server timer drives every capture point. Progress state stays on
 -- the entity (NW vars + progressTeam), just like the old per-entity Think.
-local function processCapture( cp )
+-- Build one immutable presence snapshot per capture tick instead of
+-- rescanning every player (and resolving vehicle positions) once per flag.
+-- Capture points all evaluate the same world state for this tick.
+local function capturePresence()
+	local present = {}
+	for _, ply in ipairs( player.GetAll() ) do
+		if ply:Alive() and CON.IsCombatTeam( ply:Team() ) and not ply:GetNWBool( "con_editing", false ) then
+			local teamId = ply:Team()
+			local pos = ply:GetPos()
+			if ply:InVehicle() then
+				local vehicle = ply:GetVehicle()
+				if IsValid( vehicle ) then pos = vehicle:GetPos() end
+			end
+			present[ #present + 1 ] = { team = teamId, pos = pos }
+		end
+	end
+	return present
+end
+
+local function processCapture( cp, present )
 	if not IsValid( cp ) then return end
 
 	local radius = cp:GetNWFloat( "con_radius", 300 )
+	local radiusSquared = radius * radius
 	local pos = cp:GetPos()
 	local counts = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
 
-	for _, ply in ipairs( player.GetAll() ) do
-		-- parked editor bodies (Zeus sessions) do not count as presence
-		if ply:Alive() and CON.IsCombatTeam( ply:Team() ) and not ply:GetNWBool( "con_editing", false ) then
-			local ppos = ply:GetPos()
-			if ply:InVehicle() and IsValid( ply:GetVehicle() ) then
-				ppos = ply:GetVehicle():GetPos()
-			end
-			-- flat distance ignores height differences inside the zone
-			local d = Vector( ppos.x - pos.x, ppos.y - pos.y, 0 ):Length()
-			if d <= radius then
-				counts[ ply:Team() ] = counts[ ply:Team() ] + 1
-			end
+	for _, entry in ipairs( present ) do
+		-- Flat squared distance ignores height and avoids allocating a Vector
+		-- or taking a square root for every player/flag pair.
+		local dx = entry.pos.x - pos.x
+		local dy = entry.pos.y - pos.y
+		if dx * dx + dy * dy <= radiusSquared then
+			counts[ entry.team ] = counts[ entry.team ] + 1
 		end
 	end
 
@@ -99,8 +114,9 @@ timer.Create( "contention_capture", 0.2, 0, function()
 	-- idle outside an active round: warmup must not pre-capture points on
 	-- the long WAITING FOR PLAYERS hold
 	if CON.Round.state ~= 1 then return end
+	local present = capturePresence()
 	for _, cp in ipairs( CON.GetCapturePoints() ) do
-		processCapture( cp )
+		processCapture( cp, present )
 	end
 end )
 
