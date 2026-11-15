@@ -275,3 +275,17 @@ These tests use mocked engine APIs and cover core lifecycle, spawn placement,
 vehicle seats, weapon reloads, combat feedback, registration and selected bot
 behaviors. They do not replace a Garry's Mod listen-server test. The bot AI
 assessment and known reproduced issues are in `docs/bot-ai-assessment.md`.
+
+
+## Continuous integration and bot profiling
+
+GitHub Actions runs the isolated LuaJIT regression suite on pushes and pull
+requests. These mocked tests catch covered logic regressions but do not replace
+a live Garry's Mod listen-server test.
+
+For repeatable large-map bot measurements, enable the server-side profiler with
+`con_bot_profile 1` and read the `[Contention][BotPerf]` reports. It measures
+the bot behavior pass, per-command driving, A* search duration and expanded
+navmesh areas, shared-route cache hits, and direct-steering fallbacks. It is
+off by default. See [Bot performance profiling](docs/bot-performance.md) for
+the 10/20/30-bot test procedure and interpretation guide.
