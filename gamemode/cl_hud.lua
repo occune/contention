@@ -127,11 +127,13 @@ local function drawMeter( w, y, tall, fillW, fr, fg, fb, fa )
 	surface.DrawRect( w / 2 - 138, y + 2, fillW, tall - 4 )
 end
 
--- Flag letter: point names read "Point A", "Point B", ... so the flag
--- letter is the name's final character.
-local function captureLetter( cp )
-	local name = cp:GetNWString( "con_name", "?" )
-	return string.upper( string.match( name, "([%a%d])%s*$" ) or "?" )
+-- Prose designation for the zone header: point names read "Point Alpha",
+-- "Point Bravo", ... so the header carries the full NATO word ("OBJECTIVE
+-- BRAVO"). The single-letter tiles (strip, diamonds) ride the server
+-- snapshot's initials instead - see sv_conquest's caphud_sync comment.
+local function captureDesignation( cp )
+	local name = string.upper( cp:GetNWString( "con_name", "?" ) )
+	return string.match( name, "([%a%d]+)%s*$" ) or "?"
 end
 
 -- The capture zone the local player currently stands in (radius + a little
@@ -438,17 +440,17 @@ hook.Add( "HUDPaint", "contention_hud", function()
 			local contested = cp:GetNWBool( "con_contested", false )
 			local capturing = cp:GetNWInt( "con_capturing", 0 )
 			local progress = cp:GetNWFloat( "con_progress", 0 )
-			local letter = captureLetter( cp )
+			local designation = captureDesignation( cp )
 
 			local header, hcol
 			if contested then
-				header, hcol = "CONTESTED OBJECTIVE " .. letter, Color( 255, 95, 95 )
+				header, hcol = "CONTESTED OBJECTIVE " .. designation, Color( 255, 95, 95 )
 			elseif CON.IsCombatTeam( capturing ) and capturing == myTeam then
-				header, hcol = "CAPTURING OBJECTIVE " .. letter, Color( 120, 180, 255 )
+				header, hcol = "CAPTURING OBJECTIVE " .. designation, Color( 120, 180, 255 )
 			elseif CON.IsCombatTeam( capturing ) then
-				header, hcol = "NEUTRALIZING OBJECTIVE " .. letter, Color( 255, 120, 120 )
+				header, hcol = "NEUTRALIZING OBJECTIVE " .. designation, Color( 255, 120, 120 )
 			else
-				header, hcol = "OBJECTIVE " .. letter, Color( 235, 235, 235 )
+				header, hcol = "OBJECTIVE " .. designation, Color( 235, 235, 235 )
 			end
 
 			local bw, bh = 380, 22

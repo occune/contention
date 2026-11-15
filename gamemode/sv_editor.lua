@@ -38,14 +38,19 @@ end
 
 -- Factory -------------------------------------------------------------------
 local function renumberPoints()
-	local flags = CON.FlagNames
-	-- legacy counter bug: `idx` only advanced over points being NAMED, so a
-	-- new capture landed on index 1 while all already-named points were
-	-- skipped - every fresh capture point was "Point Alpha" (live report).
-	-- Number by the point's position in the register instead.
-	for i, cp in ipairs( CON.Register.capture ) do
-		if IsValid( cp ) and cp.GetNWString and cp:GetNWString( "con_name", "" ) == "" then
-			cp:SetPointName( "Point " .. ( flags[ i ] or tostring( i ) ) )
+	-- Designations are derived, never stored (saves carry only pos+radius):
+	-- every re-letter walks the LIVE points in register order and stamps the
+	-- NATO word for that position. Re-lettering ALL points - not just unnamed
+	-- ones - is what keeps insertions and deletions from leaving gaps or
+	-- duplicate designations; the earlier skip-named variant handed a fresh
+	-- point the index of an already-named one. The HUD letter is the NATO
+	-- word's INITIAL (see cl_hud captureLetter), and the phonetic alphabet's
+	-- initials are unique, so the letters stay unique too.
+	local i = 0
+	for _, cp in ipairs( CON.Register.capture ) do
+		if IsValid( cp ) and cp.GetNWString then
+			i = i + 1
+			cp:SetPointName( "Point " .. ( CON.FlagNames[ i ] or tostring( i ) ) )
 		end
 	end
 end

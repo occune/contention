@@ -149,7 +149,12 @@ timer.Create( "contention_caphud_sync", 0.5, 0, function()
 	for _, cp in ipairs( CON.GetCapturePoints() ) do
 		if IsValid( cp ) then
 			local name = string.upper( cp:GetNWString( "con_name", "Point ?" ) )
-			local ch = string.match( name, "([%a%d])%s*$" )
+			-- The strip/diamond letter is the NATO designation's INITIAL (the
+			-- final word's first character): the previous last-character rule
+			-- spelled duplicates across NATO words - Alpha/Bravo/Charlie/
+			-- Delta/Echo rendered A O E A O (live report). Phonetic initials
+			-- are unique, so the tiles read A B C D E.
+			local ch = string.match( name, "([%a%d])[%a%d]*%s*$" )
 			local pos = cp:GetPos()
 			table.insert( rows, {
 				x = math.Round( pos.x ), y = math.Round( pos.y ), z = math.Round( pos.z ),

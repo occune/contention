@@ -18,7 +18,7 @@ CON.TeamNames = {
 	[CON.TEAM_RESISTANCE] = "Resistance",
 }
 
-CON.BUILD = 153 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
+CON.BUILD = 154 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
 
 CON.Config = {
 	-- Round / tickets
@@ -64,7 +64,7 @@ CON.Config = {
 	BotAllowed = true,
 }
 
-CON.FlagNames = { "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett", "Kilo", "Lima" }
+CON.FlagNames = { "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett", "Kilo", "Lima", "Mike", "November", "Oscar", "Papa", "Quebec", "Romeo", "Sierra", "Tango", "Uniform", "Victor", "Whiskey", "Xray", "Yankee", "Zulu" } -- full NATO phonetic set; initials are unique (Xray spelled without the hyphen so the final-word letter parse stays honest)
 
 function CON.GetConfig( key, fallback )
 	local val = CON.Config[ key ]
