@@ -18,7 +18,7 @@
 
 == Tier 3 - moderate: multi-part, one domain ==
 25. The heli engine sound does not play for a gunner if no one is piloting the heli (the pilot seat is empty) # not sure if the sound plays for the gunner if the pilot seat is occupied # IMPLEMENTED - heli audio bridge: conBoardT mount-REQUEST stamp feeds the Think audio block, boarding spools the rotor up, bail spools down; roles-aware engine audio
-29. Kill cam
+29. Kill cam # IMPLEMENTED (build 155) - the client camera shows the killer from an over-the-shoulder view while the victim is dead; `con_killcam 0` disables it; the server records only hostile player kills; live verification pending
 7. Second APC seat should be gunner, driver should not be able to fire the APCs turret # IMPLEMENTED - slot 2 is the gunner pod, no pod for the engine seat; FireTurret is driven by the gunner pod only (role-gated), heat books the gunner pod
 10. Vehicles should be affected by geometry, as in slamming the APC into a wall should damage it # IMPLEMENTED - heli crash ladder (impactWallSpeed/Mult, impactFlopMult, crashDmgPerU) calibrated from receipts: 640 face pays ~450 of 1000; wall/tilt/flop classes
 8. Resistance's Jeep is missing its Tau cannon # IMPLEMENTED - sv_vehicles_tau_mount: jeep Tau mount with charge/release hint, con_taucharge gauge, mounted via vehicle spawn
@@ -29,12 +29,15 @@
 2. Gunship should actually fly to the summon point and not just spawn there # dubious, needs research # checked build 125: SpawnGunship spawns on station (+900u above the target) - NOT implemented
 5. Spot mechanics # Do not implement as this point
 4. Battlefield 3 style Q menu # Do not implement at this point
-26. Antlion summon SWEP for the Resistance (Support class)?
+26. Antlion summon SWEP for the Resistance (Support class)? # IMPLEMENTED (build 155) - Resistance support carries an antlion pheromone item; it summons three real npc_antlion NPCs at the aimed point, friendly to the Resistance and hostile to the Combine, with a 12-antlion cap and a 90-second lifetime; live verification pending
 3. D0g summon for the Resistance support class (Bob-type NPC from Overwatch, Ashe kit)
 
 == Tier 5 - very large: cross-cutting systems, the proven heaviest last ==
 20. Context-aware voicelines for players and bots (https://developer.valvesoftware.com/wiki/Sentences.txt) # IMPLEMENTED (build 137) - faction-based positional HL2 dialogue for combat, danger and capture events, with server controls; custom and stock medkit teammate healing supported (stock added build 144); live verification pending
-14. Squad system akin to bf3/4 one # needs research
-28. Battle Points system, earn enough Battle Points and get an ability to become Elite Soldier, Barney, Alyx etc on the next respawn # needs thorough research
+14. Squad system akin to bf3/4 one # PARTIAL - membership, leadership, roster and team-change handling are implemented; persistent orders, squad spawn, squad deploy beacons and squad voice bonuses are not
+28. Battle Points system, earn enough Battle Points and get an ability to become Elite Soldier, Barney, Alyx etc on the next respawn # IMPLEMENTED (build 156) - per-round Battle Points from enemy player kills, teammate beacon spawns, and teammate healing (one point per 50 health); deploy menu elite selection for Elite Soldier (Combine), Barney (Resistance), and Alyx (Resistance); the server deducts the cost and applies the elite class for one life; HUD and scoreboard show the active elite; live verification pending
 1. Headcrab shell for the Combine support class (possible resistance member zombification?) # IMPLEMENTED (build 123) - env_headcrabcanister call-in, per-pod variant roll (normal/fast/poison), canister walk-out animation, loyalty window, feral tail, dispersal. The zombification idea stays open.
-19. Bot improvements: better pathfinding, positioning, gadget and vehicle use # PARTIAL - pathfinding with climb legs (hold-until-overhead), positioning (sniper 2600 / shotgun close-in), gadget use (turret/beacon kit presses), enemy-vehicle targeting done; bots do NOT enter/use vehicles yet
+19. Bot improvements: better pathfinding, positioning, gadget and vehicle use # PARTIAL - pathfinding with climb legs (hold-until-overhead), positioning (sniper 2600 / shotgun close-in), gadget use (turret/beacon kit presses), enemy-vehicle targeting, and bot vehicle use done (build 156): bots board friendly or neutral live vehicles, drive toward the goal, fire vehicle weapons, and exit when the vehicle is stuck, the goal is close, or the ride time expires; bots use direct steering to the vehicle and do not plan a navigation mesh route to it
+
+= Tier N/A = 
+Battlefield 2 style commander role with summon abilities taken from Support classes

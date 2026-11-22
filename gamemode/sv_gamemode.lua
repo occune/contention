@@ -90,6 +90,10 @@ function CON.CleanupDynamic()
 	if CON.Swarm and CON.Swarm.Cleanup then
 		CON.Swarm.Cleanup()
 	end
+	-- Resistance antlion groups expire with the round as well.
+	if CON.AntlionSupport and CON.AntlionSupport.Cleanup then
+		CON.AntlionSupport.Cleanup()
+	end
 end
 
 function CON.StartRound()
@@ -118,6 +122,8 @@ function CON.StartRound()
 			-- below puts them back in the world properly
 			CON.EditorEndSession( ply )
 		end
+		-- Battle Points and elite selections belong to one round.
+		if CON.ClearEliteState then CON.ClearEliteState( ply, true ) end
 		if CON.IsCombatTeam( ply:Team() ) then ply:Spawn() end
 	end
 
@@ -133,7 +139,11 @@ function CON.EndRound( winner )
 	SetGlobalInt( "con_round_state", 2 )
 	SetGlobalInt( "con_round_winner", CON.Round.winner )
 	SetGlobalFloat( "con_round_endat", 0 )
-	CON.ChatAll( ( CON.TeamName( CON.Round.winner ) ) .. " has won the round!" )
+	if CON.Round.winner == 0 then
+		CON.ChatAll( "The round ended in a draw." )
+	else
+		CON.ChatAll( CON.TeamName( CON.Round.winner ) .. " has won the round!" )
+	end
 	hook.Run( "ContentionRoundEnd", CON.Round.winner )
 end
 
@@ -160,7 +170,7 @@ function CON.CountCombatTeam( teamId )
 end
 
 function CON.TeamsReadyForRound()
-	local need = math.min( CFG.MinPlayersPerTeam or 10, math.max( 2, math.floor( ( game.MaxPlayers() - 2 ) / 2 ) ) )
+	local need = math.min( CFG.MinPlayersPerTeam or 10, math.max( 1, math.floor( ( game.MaxPlayers() - 2 ) / 2 ) ) )
 	SetGlobalInt( "con_wait_need", need )
 	for _, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
 		if CON.CountCombatTeam( teamId ) < need then return false end
@@ -394,7 +404,7 @@ local HL2_RESERVES = {
 }
 
 function CON.GiveLoadout( ply )
-	local classId = ply.conClass or "assault"
+	local classId = CON.GetEffectiveClassId( ply )
 	local teamId = ply:Team()
 	ply:StripWeapons()
 	ply:StripAmmo()
@@ -540,6 +550,8 @@ function GM:PlayerInitialSpawn( ply )
 	ply.conReady = false
 	ply.conSpawnChosen = nil
 	ply:SetNWInt( "con_score", 0 )
+	-- Battle Points and elite selections belong to one round.
+	if CON.ClearEliteState then CON.ClearEliteState( ply, true ) end
 end
 
 function GM:PlayerSpawn( ply )
@@ -548,8 +560,15 @@ function GM:PlayerSpawn( ply )
 	ply:GodDisable()
 	ply:SetupHands()
 
-	local class = CON.GetClassOrDefault( ply.conClass )
-	ply:SetModel( CON.GetClassModel( ply.conClass, teamId ) )
+	-- An elite selection applies to this life only. The helper deducts the
+	-- cost and clears the selection before the loadout is built.
+	local eliteId = CON.TakeEliteForSpawn and CON.TakeEliteForSpawn( ply ) or nil
+	ply.conEliteActive = eliteId
+	ply:SetNWString( "con_elite", eliteId or "" )
+	local classId = eliteId or ply.conClass or "assault"
+
+	local class = CON.GetClassOrDefault( classId )
+	ply:SetModel( CON.GetClassModel( classId, teamId ) )
 	ply:SetWalkSpeed( class.speeds.walk )
 	ply:SetRunSpeed( class.speeds.run )
 	ply:SetJumpPower( 190 )
@@ -595,6 +614,9 @@ function GM:PlayerDeath( victim, inflictor, attacker )
 	victim.conDiedAt = CurTime()
 	victim.conReady = false
 	victim:SetNWFloat( "con_diedat", CurTime() )
+	-- The elite class covers one life. Clear the active grant here so the
+	-- next respawn returns to the selected standard class.
+	if CON.ClearEliteActive then CON.ClearEliteActive( victim ) end
 
 	-- alive F4 DEPLOY = redeploy request (see the con_deploy receiver):
 	-- re-arm respawn immediately while the executing kill runs, so the
@@ -720,7 +742,8 @@ end
 -- Client -> server receivers ------------------------------------------------
 net.Receive( "con_class", function( _, ply )
 	local id = net.ReadString()
-	if not CON.GetClass( id ) then return end
+	local picked = CON.GetClass( id )
+	if not picked or picked.elite then return end
 	local changed = ply.conClass ~= id
 	ply.conClass = id
 	ply:SetNWString( "con_class", id )
@@ -730,6 +753,11 @@ net.Receive( "con_class", function( _, ply )
 	if changed then
 		ply.conPrim = nil
 		ply:SetNWString( "con_prim", "" )
+	end
+	-- A standard class selection cancels a pending elite selection. The
+	-- active elite class still covers the current life.
+	if CON.ClearEliteChoice and CON.ClearEliteChoice( ply ) then
+		CON.Chat( ply, "Elite class selection cleared. The standard class applies on your next respawn." )
 	end
 	if ply:Alive() then
 		CON.Chat( ply, "Class change applies on your next respawn." )
@@ -754,7 +782,7 @@ end )
 function CON.SendSpawnList( ply )
 	local entries = CON.GetSpawnablesForPlayer( ply ) or {}
 	net.Start( "con_spawnlist" )
-	net.WriteUInt( #entries, 5 )
+	net.WriteUInt( #entries, 8 )
 	for _, e in ipairs( entries ) do
 		net.WriteUInt( ( e.kind == "beacon" ) and 2 or 1, 2 )
 		-- Edict INDEX, not an entity reference: markers outside a player's
@@ -805,6 +833,8 @@ net.Receive( "con_team", function( _, ply )
 
 	if CON.Squads then CON.Squads.Remove( ply ) end
 	ply:SetTeam( teamId )
+	-- Elite classes are team-specific. A team switch clears the selection.
+	if CON.ClearEliteChoice then CON.ClearEliteChoice( ply ) end
 	if CON.Squads then timer.Simple( 0, function() if IsValid( ply ) then CON.Squads.Assign( ply ) end end ) end
 	ply.conSpawnChosen = nil
 	if ply:Alive() or ply:GetObserverMode() ~= OBS_MODE_NONE then

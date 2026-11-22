@@ -719,10 +719,13 @@ function CON.Bots.UpdateBehavior( ply, state )
 		state.goalEnt = nil
 		state.stuckSince, state.stuckYaw, state.stuckAnchor, state.stuckGoal = nil, nil, nil, nil
 		state.stuckCount = 0
+		if CON.BotVehicles then CON.BotVehicles.Reset( ply, state ) end
 		return
 	end
 
 	state.goalEnt = CON.Bots.GoalPoint( ply, state )
+	-- Vehicle boarding and riding replace the walking route for this tick.
+	if CON.BotVehicles and CON.BotVehicles.Update( ply, state ) then return end
 	CON.Bots.UpdatePath( ply, state )
 
 	state.target = CON.Bots.FindTarget( ply )
@@ -765,6 +768,16 @@ function CON.Bots.Drive( ply, cmd )
 	cmd:ClearButtons()
 	cmd:ClearMovement()
 	if not state or not ply:Alive() then return end
+
+	-- Vehicle riding and boarding own the command while they are active.
+	if CON.BotVehicles then
+		if ply:InVehicle() then
+			CON.BotVehicles.Drive( ply, cmd, state )
+			return
+		elseif state.vehicleApproach then
+			if CON.BotVehicles.DriveApproach( ply, cmd, state ) then return end
+		end
+	end
 
 	-- Arrival stand-down: standing on the FINAL waypoint means the objective
 	-- is reached - stop pressing movement entirely. The old flow marched

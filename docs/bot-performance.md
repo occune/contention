@@ -1,10 +1,8 @@
-# Bot performance profiling
+# Bot Performance Profiling
 
-Contention includes an opt-in server-side profiler for measuring player-bot AI on
-real Garry's Mod listen servers. It is deliberately disabled by default and
-does not change bot decisions.
+Contention includes an optional server-side profiler. The profiler measures player-bot AI on a Garry's Mod listen server. It is disabled by default. It does not change bot decisions.
 
-## Enable and read the profiler
+## Enable and Read the Profiler
 
 Run these commands in the **server** console:
 
@@ -13,44 +11,34 @@ con_bot_profile 1
 con_bot_profile_interval 10
 ```
 
-Every reporting window, the server prints one `[Contention][BotPerf]` line.
-Disable profiling when finished:
+The server prints one `[Contention][BotPerf]` line for each reporting interval. To stop profiling, run:
 
 ```text
 con_bot_profile 0
 ```
 
-The report fields are:
+The report has these fields:
 
-- **behavior**: `CON.Bots.UpdateBehavior` calls, average and maximum milliseconds.
-  Includes objective choice, path refresh, target scans and gadget decisions.
-- **StartCommand**: per-command `CON.Bots.Drive` calls, average and maximum
-  milliseconds. This is the movement, aim and weapon-input path.
-- **A***: actual navmesh path searches, successful and failed searches, average
-  and maximum milliseconds, and average/maximum expanded nav areas.
-- **routeCacheHits**: searches avoided by reusing a shared route.
-- **directFallbacks**: route refreshes that fell back to direct steering because
-  no usable navmesh route was produced.
+- **behavior**: The number of `CON.Bots.UpdateBehavior` calls, and the average and maximum time in milliseconds. This field includes capture point selection, path refresh, target scans, and gadget decisions.
+- **StartCommand**: The number of `CON.Bots.Drive` calls per command, and the average and maximum time in milliseconds. This field covers movement, aim, and weapon input.
+- **A***: The number of navigation mesh path searches, and the number of successful and failed searches. This field also gives the average and maximum time in milliseconds. It gives the average and maximum number of expanded navigation areas.
+- **routeCacheHits**: The number of searches that the mode avoided by reusing a shared route.
+- **directFallbacks**: The number of route refreshes that used direct steering because no usable navigation mesh route was available.
 
-The profiler uses `SysTime()` around those code paths only while
-`con_bot_profile` is enabled. Compare runs with profiling off and on to
-estimate the measurement overhead as well as the AI cost.
+The profiler calls `SysTime()` around these code paths only while `con_bot_profile` is enabled. Compare a run with profiling off and a run with profiling on to estimate the measurement overhead. The report values estimate the AI cost.
 
-## Repeatable listen-server test
+## Repeatable Listen-Server Test
 
-Use a map with a loaded navmesh and enough player slots. `gm_bigcity` is a
-useful large-map candidate when installed and navmeshed; always record the
-actual map and whether `navmesh.IsLoaded()` is true.
+Use a map with a loaded navigation mesh and sufficient player slots. `gm_bigcity` is a useful large-map candidate when it is installed and has a navigation mesh. Always record the actual map and the result of `navmesh.IsLoaded()`.
 
-1. Start a listen server with **32 player slots** and load the chosen map.
-2. Confirm the build and navmesh state:
+1. Start a listen server with **32 player slots**. Load the selected map.
+2. Confirm the build and the navigation mesh state:
 
    ```text
    lua_run print("Contention build", CON.BUILD, "navmesh", navmesh.IsLoaded())
    ```
 
-3. Set a scenario, then force the round open (the admin `con_restart` command
-   intentionally bypasses the normal minimum-team population gate):
+3. Select a scenario. Then force the round to start. The admin command `con_restart` bypasses the normal minimum-team population check:
 
    | Scenario | Server command |
    |---|---|
@@ -58,42 +46,22 @@ actual map and whether `navmesh.IsLoaded()` is true.
    | 20 bots | `con_bots 10 10` |
    | 30 bots | `con_bots 15 15` |
 
-   The listen-server host also occupies a player slot, so 30 bots plus the host
-   fit within 32 slots. Let the staggered bot creation finish before measuring.
+   The listen-server host also uses one player slot. Thus 30 bots and the host fit in 32 slots. Wait until the staggered bot creation is complete before you measure.
 
-4. Enable the profiler and let each scenario run for at least two minutes.
-   Capture several consecutive profiler lines, not just one unusually busy
-   window. Repeat each scenario at least twice after a clean server restart.
-5. Repeat the scenarios with profiling disabled. Record server frame rate or
-   tick behavior alongside the profiler output; the profiler alone is not a
-   full server-performance benchmark.
+4. Enable the profiler. Let each scenario run for at least two minutes. Capture several consecutive profiler lines. Do not use one unusually busy interval. Repeat each scenario at least two times after a clean server restart.
+5. Repeat the scenarios with profiling disabled. Record the server frame rate or tick behavior together with the profiler output. The profiler alone is not a complete server performance benchmark.
 
-For reproducibility, record the GMod build, Contention build, map, navmesh
-availability, max-player setting, bot counts per team, run duration, and
-whether the server was otherwise idle. Keep map layout and bot count constant
-when comparing code revisions.
+For reproducibility, record these values: the Garry's Mod build, the Contention build, the map, and the navigation mesh availability. Also record the maximum player setting and the bot count for each team. Record the run duration and whether the server was otherwise idle. Keep the map layout and the bot count constant when you compare code revisions.
 
-## Interpreting results
+## Interpret the Results
 
-- A high **behavior** maximum suggests occasional expensive target scans or
-  route refreshes; compare it with the average before optimizing.
-- A high **StartCommand** cost points toward per-command movement/aim logic.
-  It is called more frequently than the 0.25-second behavior pass.
-- High **A*** time together with high expansion counts supports investigating
-  the open-set implementation or bounding search work. High A* time with low
-  expansions points more toward expensive navmesh calls.
-- Many **routeCacheHits** with few A* calls means route sharing is helping.
-- Repeated **directFallbacks** indicate that bots are navigating by direct
-  steering rather than following a navmesh route; a low A* cost is not useful
-  if pathfinding is failing.
-- Do not infer a universal pass/fail threshold from one map. Establish a
-  baseline on the target server hardware and compare equivalent runs.
+- A high **behavior** maximum indicates occasional expensive target scans or route refreshes. Compare it with the average before you optimize.
+- A high **StartCommand** cost indicates expensive movement or aim logic for each command. The mode calls this path more frequently than the 0.25-second behavior pass.
+- High **A*** time with a high expansion count supports an investigation of the open-set implementation or the search work limit. High A* time with a low expansion count indicates expensive navigation mesh calls.
+- Many **routeCacheHits** and few A* calls show that route sharing is effective.
+- Repeated **directFallbacks** mean that bots navigate by direct steering and do not follow a navigation mesh route. A low A* cost is not useful when pathfinding fails.
+- Do not infer a universal pass or fail threshold from one map. Establish a baseline on the target server hardware. Compare equivalent runs.
 
-## What CI does and does not prove
+## What Continuous Integration Does and Does Not Prove
 
-The GitHub Actions workflow runs `python tests/run.py` on pushes and pull
-requests. These are isolated LuaJIT tests with mocked engine APIs. They catch
-regressions in the logic covered by the harness, but they do not replace the
-live listen-server measurements above: Source movement, real navmeshes,
-physics, fake-client command timing and Garry's Mod networking still need
-in-engine verification.
+The GitHub Actions workflow runs `python tests/run.py` on pushes and pull requests. These are isolated LuaJIT tests with mocked engine APIs. The tests catch regressions in the logic that the harness covers. They do not replace the live listen-server measurements above. Source engine movement, real navigation meshes, physics, simulated client command timing, and Garry's Mod networking still need in-engine verification.

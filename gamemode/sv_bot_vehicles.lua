@@ -1,0 +1,499 @@
+-- Bot vehicle use: boarding, driving, vehicle weapons, and exit.
+-- A bot boards only a friendly or neutral live vehicle. The bot walks to a
+-- nearby vehicle when its goal is far away. The bot leaves the vehicle when
+-- the vehicle is destroyed, the vehicle is stuck, or the goal is close.
+-- Vehicle seats remain the source of truth for occupancy.
+
+CON.BotVehicles = CON.BotVehicles or {}
+local BotVehicles = CON.BotVehicles
+
+local SEARCH_RADIUS = 800
+local APPROACH_TIMEOUT = 8
+local BOARD_RADIUS = 120
+local EXIT_RADIUS = 220
+local STUCK_SPEED = 30
+local STUCK_TIME = 5
+local MAXIMUM_RIDE_TIME = 60
+local COOLDOWN = 12
+local MINIMUM_GOAL_DISTANCE = 900
+local MINIMUM_VEHICLE_GOAL_DISTANCE = 500
+
+local function networkInt( entity, key, fallback )
+	if entity and entity.GetNWInt then return entity:GetNWInt( key, fallback ) end
+	return fallback
+end
+
+local function networkFloat( entity, key, fallback )
+	if entity and entity.GetNWFloat then return entity:GetNWFloat( key, fallback ) end
+	return fallback
+end
+
+local function networkString( entity, key, fallback )
+	if entity and entity.GetNWString then return entity:GetNWString( key, fallback ) end
+	return fallback
+end
+
+-- Vehicle kind values. The helicopter value is the saved map key. Keep the
+-- saved value until a protocol version can migrate the map data.
+local VEHICLE_KIND = {
+	jeep = "jeep",
+	apc = "apc",
+	helicopter = "heli",
+}
+local LEGACY_JEEP_KIND = "jalopy"
+
+local function vehicleKind( vehicle )
+	local kind = networkString( vehicle, "con_vehtype", "" )
+	if kind == LEGACY_JEEP_KIND then kind = VEHICLE_KIND.jeep end
+	return kind
+end
+
+local function vehicleHealthFraction( vehicle )
+	local health = networkFloat( vehicle, "con_vhp", -1 )
+	local maximumHealth = networkFloat( vehicle, "con_vhpmax", -1 )
+	if health < 0 or maximumHealth <= 0 then return 1 end
+	return health / maximumHealth
+end
+
+local function isUsable( bot, vehicle )
+	if not IsValid( vehicle ) or not CON.Vehicles.Live[ vehicle ] then return false end
+	local ownerTeam = networkInt( vehicle, "con_owner", 0 )
+	if ownerTeam ~= 0 and ownerTeam ~= bot:Team() then return false end
+	return vehicleHealthFraction( vehicle ) >= 0.25
+end
+
+-- The first free seat in role order. Driver and pilot seats come first so a
+-- bot can move the vehicle. Passenger seats remain available for transport.
+local function firstFreeSeat( vehicle )
+	local kind = vehicleKind( vehicle )
+	if kind == VEHICLE_KIND.jeep then
+		if not IsValid( vehicle:GetDriver() ) then return vehicle, "driver" end
+		return nil
+	end
+	if kind == VEHICLE_KIND.apc then
+		if IsValid( vehicle.engine ) and not IsValid( vehicle.engine:GetDriver() ) then
+			return vehicle.engine, "driver"
+		end
+		local gunnerSeat = vehicle.Pods and vehicle.Pods[ 2 ]
+		if IsValid( gunnerSeat ) and not IsValid( gunnerSeat:GetDriver() ) then
+			return gunnerSeat, "gunner"
+		end
+		for index = 3, 5 do
+			local passengerSeat = vehicle.Pods and vehicle.Pods[ index ]
+			if IsValid( passengerSeat ) and not IsValid( passengerSeat:GetDriver() ) then
+				return passengerSeat, "passenger"
+			end
+		end
+		return nil
+	end
+	if kind == VEHICLE_KIND.helicopter then
+		local pilotSeat = vehicle.Pods and vehicle.Pods[ 1 ]
+		if IsValid( pilotSeat ) and not IsValid( pilotSeat:GetDriver() ) then
+			return pilotSeat, "pilot"
+		end
+		local gunnerSeat = vehicle.Pods and vehicle.Pods[ 2 ]
+		if IsValid( gunnerSeat ) and not IsValid( gunnerSeat:GetDriver() ) then
+			return gunnerSeat, "gunner"
+		end
+		return nil
+	end
+	if vehicle.GetFreeSeat then
+		local seat = vehicle:GetFreeSeat()
+		if IsValid( seat ) then return seat, "passenger" end
+	end
+	return nil
+end
+
+local function freeSeatCount( vehicle )
+	local kind = vehicleKind( vehicle )
+	local count = 0
+	if kind == VEHICLE_KIND.jeep then
+		if not IsValid( vehicle:GetDriver() ) then count = 1 end
+	elseif kind == VEHICLE_KIND.apc then
+		if IsValid( vehicle.engine ) and not IsValid( vehicle.engine:GetDriver() ) then
+			count = count + 1
+		end
+		for index = 2, 5 do
+			local seat = vehicle.Pods and vehicle.Pods[ index ]
+			if IsValid( seat ) and not IsValid( seat:GetDriver() ) then count = count + 1 end
+		end
+	elseif kind == VEHICLE_KIND.helicopter then
+		for index = 1, 2 do
+			local seat = vehicle.Pods and vehicle.Pods[ index ]
+			if IsValid( seat ) and not IsValid( seat:GetDriver() ) then count = count + 1 end
+		end
+	elseif vehicle.GetFreeSeat then
+		if IsValid( vehicle:GetFreeSeat() ) then count = 1 end
+	end
+	return count
+end
+
+-- A bot that rides or approaches a vehicle holds a seat reservation. The
+-- reservation stops two bots from selecting the same last free seat.
+local function reservedSeatCount( vehicle )
+	local count = 0
+	for _, state in pairs( CON.Bots.bots ) do
+		if state.vehicle and state.vehicle.body == vehicle then
+			count = count + 1
+		elseif state.vehicleApproach == vehicle then
+			count = count + 1
+		end
+	end
+	return count
+end
+
+local function findVehicle( bot, state )
+	local goal = state.goalEnt
+	local bestVehicle, bestDistance = nil, SEARCH_RADIUS
+	for vehicle in pairs( CON.Vehicles.Live ) do
+		if isUsable( bot, vehicle ) then
+			local seat = firstFreeSeat( vehicle )
+			if seat and reservedSeatCount( vehicle ) < freeSeatCount( vehicle ) then
+				local goalDistance = IsValid( goal )
+					and vehicle:GetPos():Distance( goal:GetPos() ) or math.huge
+				if goalDistance >= MINIMUM_VEHICLE_GOAL_DISTANCE then
+					local distance = bot:GetPos():Distance( vehicle:GetPos() )
+					if distance < bestDistance then
+						bestVehicle, bestDistance = vehicle, distance
+					end
+				end
+			end
+		end
+	end
+	return bestVehicle
+end
+
+-- The APC engine seat has no pod. The engine body carries the stub identity
+-- in con_vehicle, so the lookup also checks the live registry for hulls and
+-- pods that do not publish that reference.
+local function findVehicleBody( seat )
+	local body = seat.GetNWEntity and seat:GetNWEntity( "con_vehicle" ) or nil
+	if IsValid( body ) then return body end
+	for vehicle in pairs( CON.Vehicles.Live ) do
+		if vehicle == seat or vehicle.engine == seat then return vehicle end
+		if vehicle.Pods then
+			for _, pod in pairs( vehicle.Pods ) do
+				if pod == seat then return vehicle end
+			end
+		end
+	end
+	return seat
+end
+
+function BotVehicles.Role( body, seat )
+	local kind = vehicleKind( body )
+	if kind == VEHICLE_KIND.jeep then return "driver" end
+	if kind == VEHICLE_KIND.apc then
+		if IsValid( body.engine ) and seat == body.engine then return "driver" end
+		local gunnerSeat = body.Pods and body.Pods[ 2 ]
+		if seat == gunnerSeat then return "gunner" end
+		return "passenger"
+	end
+	if kind == VEHICLE_KIND.helicopter then
+		local pilotSeat = body.Pods and body.Pods[ 1 ]
+		if seat == pilotSeat then return "pilot" end
+		return "gunner"
+	end
+	return "passenger"
+end
+
+local function clearMotionState( state )
+	state.path = nil
+	state.pathIdent = nil
+	state.stuckSince = nil
+	state.stuckAnchor = nil
+	state.stuckCount = 0
+	state.stuckGoal = nil
+end
+
+function BotVehicles.Reset( bot, state )
+	state.vehicle = nil
+	state.vehicleApproach = nil
+	state.vehicleApproachUntil = nil
+	state.vehicleHopAt = nil
+end
+
+local function cancelApproach( state )
+	state.vehicleApproach = nil
+	state.vehicleApproachUntil = nil
+	state.vehicleHopAt = nil
+	state.vehicleCooldown = CurTime() + COOLDOWN
+end
+
+function BotVehicles.Exit( bot, state )
+	if IsValid( bot ) and bot:InVehicle() then bot:ExitVehicle() end
+	state.vehicle = nil
+	state.vehicleApproach = nil
+	state.vehicleApproachUntil = nil
+	state.vehicleCooldown = CurTime() + COOLDOWN
+	clearMotionState( state )
+end
+
+local function shouldExit( bot, state )
+	local vehicleState = state.vehicle
+	if not vehicleState or not IsValid( vehicleState.body )
+		or not IsValid( vehicleState.seat ) then return true end
+	if not isUsable( bot, vehicleState.body ) then return true end
+
+	local now = CurTime()
+	if now - ( vehicleState.enteredAt or now ) > MAXIMUM_RIDE_TIME then return true end
+
+	local goal = state.goalEnt
+	if IsValid( goal ) then
+		local hull = IsValid( vehicleState.body.engine ) and vehicleState.body.engine or vehicleState.body
+		local velocity = hull.GetVelocity and hull:GetVelocity() or Vector( 0, 0, 0 )
+		local flatSpeed = Vector( velocity.x, velocity.y, 0 ):Length()
+		if bot:GetPos():Distance( goal:GetPos() ) < EXIT_RADIUS and flatSpeed < 80 then
+			return true
+		end
+	elseif not IsValid( state.target ) then
+		-- Without a goal or a target, the seat has no purpose. Release it so
+		-- the bot can select a new goal on the next behavior pass.
+		return true
+	end
+
+	if not vehicleState.lastCheck or now - vehicleState.lastCheck >= 1 then
+		vehicleState.lastCheck = now
+		local moved = vehicleState.lastPosition
+			and bot:GetPos():Distance( vehicleState.lastPosition ) or math.huge
+		vehicleState.lastPosition = bot:GetPos()
+		local driving = vehicleState.role == "driver" or vehicleState.role == "pilot"
+		if driving and moved < STUCK_SPEED then
+			vehicleState.stuckSince = vehicleState.stuckSince or now
+		else
+			vehicleState.stuckSince = nil
+		end
+	end
+	if vehicleState.stuckSince and now - vehicleState.stuckSince > STUCK_TIME then return true end
+	return false
+end
+
+-- The behavior pass calls Update before route planning. A true return means
+-- the module owns the bot this tick.
+function BotVehicles.Update( bot, state )
+	if bot:InVehicle() then
+		local seat = bot:GetVehicle()
+		if not IsValid( seat ) then BotVehicles.Reset( bot, state ); return false end
+		local body = findVehicleBody( seat )
+		if not state.vehicle or state.vehicle.body ~= body or state.vehicle.seat ~= seat then
+			state.vehicle = {
+				body = body,
+				seat = seat,
+				role = BotVehicles.Role( body, seat ),
+				enteredAt = CurTime(),
+				lastPosition = bot:GetPos(),
+				lastCheck = CurTime(),
+			}
+		end
+		state.vehicleApproach = nil
+		state.vehicleApproachUntil = nil
+		state.target = CON.Bots.FindTarget( bot )
+		if shouldExit( bot, state ) then
+			BotVehicles.Exit( bot, state )
+			return true
+		end
+		return true
+	end
+
+	if state.vehicle then BotVehicles.Reset( bot, state ) end
+
+	if state.vehicleApproach then
+		if not isUsable( bot, state.vehicleApproach )
+			or CurTime() > ( state.vehicleApproachUntil or 0 ) then
+			cancelApproach( state )
+			return false
+		end
+		-- A goal that moved close removes the reason to board. Walk the
+		-- remaining distance instead of spending the approach time.
+		if IsValid( state.goalEnt )
+			and bot:GetPos():Distance( state.goalEnt:GetPos() ) < MINIMUM_GOAL_DISTANCE then
+			cancelApproach( state )
+			return false
+		end
+		state.target = CON.Bots.FindTarget( bot )
+		return true
+	end
+
+	if CurTime() < ( state.vehicleCooldown or 0 ) then return false end
+	if not IsValid( state.goalEnt ) then return false end
+	if bot:GetPos():Distance( state.goalEnt:GetPos() ) < MINIMUM_GOAL_DISTANCE then return false end
+
+	local vehicle = findVehicle( bot, state )
+	if not vehicle then return false end
+	state.vehicleApproach = vehicle
+	state.vehicleApproachUntil = CurTime() + APPROACH_TIMEOUT
+	state.vehicleHopAt = nil
+	state.target = CON.Bots.FindTarget( bot )
+	return true
+end
+
+-- Walk to the selected vehicle and enter the first free seat.
+function BotVehicles.DriveApproach( bot, cmd, state )
+	local vehicle = state.vehicleApproach
+	if not IsValid( vehicle ) then cancelApproach( state ); return false end
+
+	local position = bot:GetPos()
+	local targetPosition = vehicle:GetPos()
+	local flat = Vector( targetPosition.x - position.x, targetPosition.y - position.y, 0 )
+
+	if flat:Length() <= BOARD_RADIUS then
+		local seat, role = firstFreeSeat( vehicle )
+		if seat then
+			bot:EnterVehicle( seat )
+			if bot:InVehicle() then
+				local enteredSeat = bot:GetVehicle()
+				state.vehicle = {
+					body = vehicle,
+					seat = IsValid( enteredSeat ) and enteredSeat or seat,
+					role = role,
+					enteredAt = CurTime(),
+					lastPosition = position,
+					lastCheck = CurTime(),
+				}
+				state.vehicleApproach = nil
+				state.vehicleApproachUntil = nil
+				clearMotionState( state )
+				return true
+			end
+		end
+		cancelApproach( state )
+		return false
+	end
+
+	state.aimAng = LerpAngle( 0.5, state.aimAng, flat:Angle() )
+	cmd:SetViewAngles( state.aimAng )
+	bot:SetEyeAngles( state.aimAng )
+	local speed = bot:GetRunSpeed() or 400
+	cmd:SetForwardMove( speed )
+	cmd:SetSideMove( 0 )
+	cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_FORWARD, IN_SPEED ) )
+
+	local normal = flat:GetNormalized()
+	local trace = util.TraceLine( {
+		start = position + Vector( 0, 0, 44 ),
+		endpos = position + Vector( 0, 0, 44 ) + normal * 80,
+		filter = bot,
+		mask = MASK_SOLID_BRUSHONLY,
+	} )
+	if trace.Hit and bot:OnGround() and CurTime() > ( state.vehicleHopAt or 0 ) then
+		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+		state.vehicleHopAt = CurTime() + 1
+	end
+	return true
+end
+
+-- Vehicle driving and vehicle weapons. The driver or pilot steers toward the
+-- next target or goal. The gunner aims and fires the seat weapon.
+function BotVehicles.Drive( bot, cmd, state )
+	local vehicleState = state.vehicle
+	if not vehicleState or not IsValid( vehicleState.body )
+		or not IsValid( vehicleState.seat ) or not bot:InVehicle() then
+		BotVehicles.Reset( bot, state )
+		return
+	end
+
+	local role = vehicleState.role or "passenger"
+	local eyePosition = bot:EyePos()
+	local aim = state.aimAng or Angle( 0, 0, 0 )
+	local target = state.target
+	local goal = state.goalEnt
+
+	local function aimPoint()
+		if IsValid( target ) then
+			if target:IsPlayer() then return target:GetPos() end
+			return target:WorldSpaceCenter()
+		end
+		if IsValid( goal ) then return goal:GetPos() end
+		return nil
+	end
+
+	local aimPosition = aimPoint()
+
+	if role == "driver" or role == "pilot" then
+		-- The driver keeps the objective as the steering reference. The
+		-- gunner owns target engagement. A driver fires only when the target
+		-- happens to align with the driving direction.
+		local drivePosition = nil
+		if IsValid( goal ) then
+			drivePosition = goal:GetPos()
+		elseif IsValid( target ) and aimPosition then
+			drivePosition = aimPosition
+		end
+		if drivePosition then
+			local driveAngle = ( drivePosition - eyePosition ):Angle()
+			if role == "pilot" then driveAngle = Angle( 0, driveAngle.yaw, 0 ) end
+			aim = LerpAngle( 0.35, aim, driveAngle )
+		end
+		state.aimAng = aim
+		cmd:SetViewAngles( aim )
+		bot:SetEyeAngles( aim )
+		vehicleState.seat.con_aim = aim
+		vehicleState.seat.con_aim_owner = bot
+
+		-- Stop the throttle near the goal so the exit check can release the
+		-- seat. Without this the vehicle keeps rolling and the bot stays in.
+		local nearGoal = IsValid( goal ) and bot:GetPos():Distance( goal:GetPos() ) < EXIT_RADIUS
+		if not drivePosition then
+			cmd:SetForwardMove( 0 )
+			cmd:SetSideMove( 0 )
+		elseif nearGoal then
+			cmd:SetForwardMove( 0 )
+			cmd:SetSideMove( 0 )
+		else
+			local speed = bot:GetRunSpeed() or 300
+			cmd:SetForwardMove( speed )
+			cmd:SetSideMove( 0 )
+			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_FORWARD, IN_SPEED ) )
+		end
+
+		if role == "pilot" and IsValid( goal ) then
+			local height = goal:GetPos().z - bot:GetPos().z
+			if height > 150 then
+				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+			elseif height < -250 then
+				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_DUCK ) )
+			end
+		end
+
+		if IsValid( target ) and aimPosition then
+			local desired = ( aimPosition - eyePosition ):Angle()
+			local yawDifference = math.abs( math.AngleDifference( aim.yaw, desired.yaw ) )
+			local pitchDifference = math.abs( math.AngleDifference( aim.pitch, desired.pitch ) )
+			if yawDifference < 10 and pitchDifference < 10
+				and eyePosition:Distance( aimPosition ) < 2400 then
+				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_ATTACK ) )
+			end
+		end
+		return
+	end
+
+	if IsValid( target ) and aimPosition then
+		local desired = ( aimPosition - eyePosition ):Angle()
+		aim = LerpAngle( 0.5, aim, desired )
+		state.aimAng = aim
+		cmd:SetViewAngles( aim )
+		bot:SetEyeAngles( aim )
+		vehicleState.seat.con_aim = aim
+		vehicleState.seat.con_aim_owner = bot
+		-- The APC turret renderer reads con_gunaim from the engine body.
+		-- Publish the bot gunner aim with the same 0.3 degree deadzone.
+		if IsValid( vehicleState.body.engine ) then
+			local previousAim = vehicleState.lastPublishedAim
+			if not previousAim
+				or math.abs( math.NormalizeAngle( aim.pitch - previousAim.pitch ) ) > 0.3
+				or math.abs( math.NormalizeAngle( aim.yaw - previousAim.yaw ) ) > 0.3 then
+				vehicleState.lastPublishedAim = Angle( aim.pitch, aim.yaw, 0 )
+				vehicleState.body.engine:SetNWAngle( "con_gunaim", vehicleState.lastPublishedAim )
+			end
+		end
+		local yawDifference = math.abs( math.AngleDifference( aim.yaw, desired.yaw ) )
+		local pitchDifference = math.abs( math.AngleDifference( aim.pitch, desired.pitch ) )
+		if yawDifference < 8 and pitchDifference < 8
+			and eyePosition:Distance( aimPosition ) < 2600 then
+			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_ATTACK ) )
+		end
+	else
+		cmd:SetViewAngles( aim )
+		bot:SetEyeAngles( aim )
+	end
+end

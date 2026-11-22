@@ -110,6 +110,7 @@ local groups = {
 		register = weapons.Register,
 		fallback = {
 			"contention_ammo_kit.lua",
+			"contention_antlion_pheromone.lua",
 			"contention_ar2.lua",
 			"contention_base.lua",
 			"contention_beacon_kit.lua",

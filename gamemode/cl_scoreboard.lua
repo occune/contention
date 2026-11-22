@@ -96,7 +96,9 @@ local function addPlayerRow( scroll, ply, index )
 		local nameEnd = showClass and classX or ( w - 185 )
 		clippedText( self, ply:Nick(), "DermaDefaultBold", nameX, h / 2, nameEnd - nameX - 8, colors.text )
 		if showClass then
-			local class = CON.GetClassOrDefault( ply:GetNWString( "con_class", "assault" ) )
+			local eliteId = ply:GetNWString( "con_elite", "" )
+			local class = CON.GetClassOrDefault( eliteId ~= "" and eliteId
+				or ply:GetNWString( "con_class", "assault" ) )
 			clippedText( self, class.name, "DermaDefault", classX, h / 2, 90, colors.muted )
 		end
 		draw.SimpleText( tostring( ply:GetNWInt( "con_score", 0 ) ), "DermaDefaultBold", w - 160, h / 2, colors.text, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )

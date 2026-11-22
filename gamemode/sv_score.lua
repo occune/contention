@@ -25,6 +25,9 @@ function CON.AwardScore( ply, kind, amount )
 		net.WriteUInt( amount, 16 )
 		net.Send( ply )
 	end
+	-- Battle Points listen on the same confirmed award. The hook keeps the
+	-- currency rules separate from the session score rules.
+	hook.Run( "ContentionScoreAwarded", ply, kind, amount )
 	return true
 end
 

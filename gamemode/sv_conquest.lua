@@ -17,7 +17,7 @@ end
 -- rescanning every player (and resolving vehicle positions) once per flag.
 -- Capture points all evaluate the same world state for this tick.
 local function capturePresence()
-	local present = {}
+	local presence = {}
 	for _, ply in ipairs( player.GetAll() ) do
 		local teamId = ply:Team()
 		if ply:Alive() and CON.IsCombatTeam( teamId ) and not ply:GetNWBool( "con_editing", false ) then
@@ -26,13 +26,13 @@ local function capturePresence()
 				local vehicle = ply:GetVehicle()
 				if IsValid( vehicle ) then pos = vehicle:GetPos() end
 			end
-			present[ #present + 1 ] = { team = teamId, pos = pos }
+			presence[ #presence + 1 ] = { team = teamId, pos = pos }
 		end
 	end
-	return present
+	return presence
 end
 
-local function processCapture( cp, present )
+local function processCapture( cp, presence )
 	if not IsValid( cp ) then return end
 
 	local radius = cp:GetNWFloat( "con_radius", 300 )
@@ -40,7 +40,7 @@ local function processCapture( cp, present )
 	local pos = cp:GetPos()
 	local counts = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
 
-	for _, entry in ipairs( present ) do
+	for _, entry in ipairs( presence ) do
 		-- Flat squared distance ignores height and avoids allocating a Vector
 		-- or taking a square root for every player/flag pair.
 		local dx = entry.pos.x - pos.x
@@ -62,14 +62,14 @@ local function processCapture( cp, present )
 	end
 	cp:SetNWBool( "con_contested", false )
 
-	local present = a > 0 and CON.TEAM_COMBINE or ( b > 0 and CON.TEAM_RESISTANCE or nil )
+	local capturingTeam = a > 0 and CON.TEAM_COMBINE or ( b > 0 and CON.TEAM_RESISTANCE or nil )
 
-	if present then
+	if capturingTeam then
 		local speed = cp:GetNWFloat( "con_capturespeed", 1 / 14 )
 		local count = math.min( ( a > 0 ) and a or b, CON.GetConfig( "CaptureMaxCappers", 3 ) )
 		local rate = speed * ( 1 + ( count - 1 ) * 0.5 )
 
-		if owner == present then
+		if owner == capturingTeam then
 			-- already ours: any leftover enemy progress is fought back
 			if progress > 0 then
 				progress = CON.Clamp01( progress - rate * 0.2 )
@@ -78,21 +78,21 @@ local function processCapture( cp, present )
 			return
 		end
 
-		if cp.progressTeam ~= present then
-			cp.progressTeam = present
+		if cp.progressTeam ~= capturingTeam then
+			cp.progressTeam = capturingTeam
 			progress = 0
 		end
 
 		progress = CON.Clamp01( progress + rate * 0.2 )
 		cp:SetNWFloat( "con_progress", progress )
-		cp:SetNWInt( "con_capturing", present )
+		cp:SetNWInt( "con_capturing", capturingTeam )
 
 		if progress >= 1 then
-			cp:SetNWInt( "con_owner", present )
+			cp:SetNWInt( "con_owner", capturingTeam )
 			progress = 0
 			cp:SetNWFloat( "con_progress", 0 )
-			CON.ChatAll( CON.TeamName( present ) .. " captured " .. cp:GetNWString( "con_name", "a point" ) .. "!" )
-			hook.Run( "ContentionObjectiveCaptured", cp, present )
+			CON.ChatAll( CON.TeamName( capturingTeam ) .. " captured " .. cp:GetNWString( "con_name", "a point" ) .. "!" )
+			hook.Run( "ContentionObjectiveCaptured", cp, capturingTeam )
 			local fx = EffectData()
 			fx:SetOrigin( pos + Vector( 0, 0, 40 ) )
 			util.Effect( "Explosion", fx )
@@ -116,9 +116,9 @@ timer.Create( "contention_capture", 0.2, 0, function()
 	if CON.Round.state ~= 1 then return end
 	local points = CON.GetCapturePoints()
 	if #points == 0 then return end
-	local present = capturePresence()
+	local presence = capturePresence()
 	for _, cp in ipairs( points ) do
-		processCapture( cp, present )
+		processCapture( cp, presence )
 	end
 end )
 

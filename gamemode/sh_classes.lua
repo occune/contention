@@ -26,7 +26,7 @@ CON.Classes = {
 	support = {
 		id = "support",
 		name = "Support",
-		desc = "AR2 with a deployable turret. Squads bulk ammo; Combine can call an air strike or a headcrab shell swarm, and Resistance carries an RPG.",
+		desc = "AR2 with a deployable turret. The ammunition pack resupplies the squad. Combine can call an air strike or a headcrab shell, and Resistance can call antlions or carry an RPG.",
 		speeds = { walk = 155, run = 275 },
 		health = 100,
 		armor = 50,
@@ -36,7 +36,7 @@ CON.Classes = {
 		},
 		loadout = {
 			[CON.TEAM_COMBINE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_gunship_smoke", "contention_headcrab_shell", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_ammo_kit", "contention_rpg", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_ammo_kit", "contention_antlion_pheromone", "contention_rpg", "weapon_frag" },
 		},
 	},
 
@@ -79,6 +79,95 @@ CON.Classes = {
 }
 
 CON.ClassOrder = { "assault", "support", "engineer", "sniper" }
+
+-- Elite classes are one-life rewards. A player spends Battle Points to select
+-- one in the deploy menu. The class applies on the next respawn. The server
+-- checks the team and the cost again when the player spawns.
+CON.Classes.elite_soldier = {
+	id = "elite_soldier",
+	name = "Elite Soldier",
+	desc = "Combine elite. Heavy armor and an AR2. One life.",
+	elite = true,
+	team = CON.TEAM_COMBINE,
+	cost = 5,
+	speeds = { walk = 165, run = 300 },
+	health = 125,
+	armor = 100,
+	model = {
+		[CON.TEAM_COMBINE] = "models/player/combine_super_soldier.mdl",
+		[CON.TEAM_RESISTANCE] = "models/player/combine_super_soldier.mdl",
+	},
+	loadout = {
+		[CON.TEAM_COMBINE] = { "contention_ar2", "weapon_pistol", "contention_stim", "weapon_frag" },
+		[CON.TEAM_RESISTANCE] = { "contention_ar2", "weapon_pistol", "contention_stim", "weapon_frag" },
+	},
+}
+
+CON.Classes.barney = {
+	id = "barney",
+	name = "Barney",
+	desc = "Resistance security hero. Shotgun and medical kit. One life.",
+	elite = true,
+	team = CON.TEAM_RESISTANCE,
+	cost = 5,
+	speeds = { walk = 160, run = 290 },
+	health = 110,
+	armor = 75,
+	model = {
+		[CON.TEAM_COMBINE] = "models/player/barney.mdl",
+		[CON.TEAM_RESISTANCE] = "models/player/barney.mdl",
+	},
+	loadout = {
+		[CON.TEAM_COMBINE] = { "contention_shotgun", "weapon_pistol", "weapon_medkit", "weapon_frag" },
+		[CON.TEAM_RESISTANCE] = { "contention_shotgun", "weapon_pistol", "weapon_medkit", "weapon_frag" },
+	},
+}
+
+CON.Classes.alyx = {
+	id = "alyx",
+	name = "Alyx",
+	desc = "Resistance hero. Submachine gun and stimulant. One life.",
+	elite = true,
+	team = CON.TEAM_RESISTANCE,
+	cost = 7,
+	speeds = { walk = 165, run = 305 },
+	health = 100,
+	armor = 60,
+	model = {
+		[CON.TEAM_COMBINE] = "models/player/alyx.mdl",
+		[CON.TEAM_RESISTANCE] = "models/player/alyx.mdl",
+	},
+	loadout = {
+		[CON.TEAM_COMBINE] = { "contention_smg", "weapon_pistol", "contention_stim", "weapon_frag" },
+		[CON.TEAM_RESISTANCE] = { "contention_smg", "weapon_pistol", "contention_stim", "weapon_frag" },
+	},
+}
+
+CON.EliteOrder = { "elite_soldier", "barney", "alyx" }
+
+function CON.GetEliteClass( classId )
+	local eliteClass = CON.Classes[ classId ]
+	if eliteClass and eliteClass.elite then return eliteClass end
+	return nil
+end
+
+function CON.GetEliteClassesForTeam( teamId )
+	local classes = {}
+	for _, classId in ipairs( CON.EliteOrder ) do
+		local eliteClass = CON.GetEliteClass( classId )
+		if eliteClass and eliteClass.team == teamId then table.insert( classes, eliteClass ) end
+	end
+	return classes
+end
+
+-- The class that governs this life. An active elite class overrides the
+-- selected standard class until the player dies.
+function CON.GetEffectiveClassId( combatant )
+	if combatant and combatant.conEliteActive and CON.GetEliteClass( combatant.conEliteActive ) then
+		return combatant.conEliteActive
+	end
+	return ( combatant and combatant.conClass ) or "assault"
+end
 
 function CON.GetClass( id )
 	return CON.Classes[ id ]

@@ -1,291 +1,243 @@
 # Contention
 
-Battlefield-style Conquest for Garry's Mod: Combine vs Resistance, four classes per
-side, vehicles, abilities, offline bot support driven by `player.CreateNextBot`, and a
-built-in map editor for spawn points, capture points and vehicle respawn points.
+Contention is a conquest mode for Garry's Mod. Two teams fight: Combine and Resistance. Each team has four standard player classes. The mode also has one-life elite classes, vehicles, player class abilities, offline bots, and an in-game map editor. The editor places spawn points, capture points, and vehicle spawn points.
 
-**Install:** copy or symlink this whole folder into `garrysmod/gamemodes/contention`
-(the folder name must be exactly `contention` to match `contention.txt`). Start a game
-with the Contention gamemode selected in the menu, or:
+## Documentation
 
-```
+- [Glossary](docs/glossary.md)
+- [Project assessment](docs/project-assessment.md)
+- [Bot AI assessment](docs/bot-ai-assessment.md)
+- [Bot performance profiling](docs/bot-performance.md)
+- [30-bot benchmark: gm_bigcity](docs/gm-bigcity-30-bot-benchmark.md)
+
+## Installation
+
+1. Copy or link the complete `contention` folder into `garrysmod/gamemodes/contention`.
+2. Make sure the folder name is `contention`. The name must match `contention.txt`.
+3. Start Garry's Mod.
+4. Select the Contention gamemode in the menu.
+5. Start a game.
+
+Or use this command:
+
+```text
 +gamemode contention +map gm_construct
 ```
 
-## Offline play / bots
+## Offline Play and Bots
 
-Bots are real `Player` entities created with `player.CreateNextBot` and driven by the
-gamemode through `GM:StartCommand` (view angles, WASD inputs, attack/reload buttons),
-with navmesh-based waypoint paths when a navmesh exists and direct steering otherwise.
+A bot is a computer-controlled player. The mode creates each bot as a `Player` entity with `player.CreateNextBot`. The gamemode controls the bot through `GM:StartCommand`. The command sets view angles, WASD input, and attack or reload buttons. When a navigation mesh is available, the bot uses navigation mesh waypoint paths. Without a navigation mesh, the bot uses direct steering.
 
-Bots consume player slots, so they need a **listen server** — in the GMod menu use
-*Start New Game* and pick a player count above 1 (offline LAN play). They will not
-spawn in singleplayer; the gamemode prints a warning if you try. **No bots spawn
-at round start** — you build your own army:
+Bots can board friendly or neutral live vehicles. A bot walks to a nearby vehicle when its goal is far away. The bot takes the first free seat. The driver or pilot steers toward the goal. A gunner fires the seat weapon. The bot leaves the vehicle when the vehicle is destroyed or stuck. It also leaves when the goal is close or the ride time limit expires. Bots do not board enemy vehicles or vehicles below 25 percent health. The bot walks to the vehicle by direct steering. It does not plan a navigation mesh route to the vehicle.
 
-- Editor (`con_edit`): **Bot spawner** section — pick the team + count and
-  press SPAWN BOTS (queueing adds that many bots to that one team);
-  DELETE ALL BOTS removes every bot on the server.
-- Console:
-  - `con_bots 3` — 3 bots on each team (`con_bots 2 4` for uneven)
-  - `con_restart` — restart the round
+Bots use player slots. For offline play, use a listen server. In the Garry's Mod menu, select **Start New Game**. Select a player count greater than 1. Use offline LAN play.
 
-Bot movement facts:
-- climb legs hop at the ledge face; an edge that fails to mount 3 times is
-  bypassed for 20 seconds and the route reroutes around it
-- a stuck bot in front of a wall taller than chest height breaks away instead
-  of bunny-hopping in place; persistent stalls replan and eventually avoid the
-  unreachable objective until the avoidance timer expires
-- bots check line of sight before selecting or firing on a target and steer
-  toward their waypoint independently of their combat aim
-- a captured objective is HELD from a dispersal ring (one stable golden-angle
-  slot per bot, ground-probed, inside the zone) instead of the whole squad
-  stacking on the exact centre; an enemy working the point pulls everyone
-  back onto the centre again
-- a route's final waypoint is a stand-down: the bot stops pressing movement
-  when it has arrived, so no more grinding or hopping on the flag itself
-- bots respawn on their own after the respawn delay (no F4 needed)
+**WARNING:** Bots do not spawn in singleplayer. The gamemode prints a warning if you try.
 
-## Round flow (Conquest)
+The mode does not create bots at round start. You must create them.
 
-- `con_restart` is an admin override: it bypasses the player minimum and opens
-  the round right away.
-- **The round timer waits for the armies**: both teams must field at least
-  10 combat players (humans and bots both count, clamped down on small-slot
-  servers) before the countdown starts. While held, the HUD shows a
-  WAITING FOR PLAYERS banner with the current counts, capture stays idle and
-  you may roam, pick classes and deploy.
-- Each team starts with tickets. Each death costs a ticket.
-- Realistic, speed-scaled fall damage is enabled at map startup (`mp_falldamage 1`); an admin can change it afterwards.
-- Holding MORE capture points bleeds the losing team's tickets.
-- A team loses when its tickets hit 0; most tickets wins when the timer ends.
-- Respawns: dead players pick a friendly-held point or base spawn in the F4 menu, then DEPLOY respawns there after the delay.
-- While alive, DEPLOY is a **redeploy** request: it costs a normal death (ticket) and you respawn at the chosen point after the respawn delay. Zeus editing must end first.
+### Create Bots
 
-### Combat feedback
+- **Editor:** Run `con_edit`. Open the **Bot spawner** section. Select the team and the count. Press **SPAWN BOTS**. The queue adds that many bots to the selected team. Press **DELETE ALL BOTS** to remove all bots on the server.
+- **Console:** `con_bots 3` creates three bots on each team. `con_bots 2 4` creates two Combine bots and four Resistance bots. `con_restart` restarts the round.
 
-A brief kill feed shows player deaths and player-attributed hostile NPC kills.
-A Battlefield-inspired center hitmarker confirms server-registered damage to
-enemies and enemy vehicles: white for a hit, red for an elimination or vehicle
-destruction. The sound uses an existing game asset, not the original BF3 audio.
-Set `con_hitmarker 0` in the client console to hide the marker and
-`con_hitmarker_sound 0` to mute its sound; set either back to `1` to enable it.
-Friendly, blocked and self-damage do not generate hit confirmations.
+### Bot Movement
 
-### Contextual voices
+- When a bot climbs, it hops at the ledge face. If the bot fails to mount the ledge three times, it bypasses the ledge for 20 seconds. The bot then finds a new route.
+- A bot that is stuck in front of a wall taller than its chest moves away. It does not jump in place. If the bot stays stuck, it plans a new route. It can avoid the unreachable capture point until the avoidance timer expires.
+- A bot checks line of sight before it selects a target or fires. The bot steers toward its waypoint independently of its combat aim.
+- A bot holds an owned capture point at a position in a dispersal ring. Each bot has one stable position in the ring. The position uses a fixed angular offset and a ground probe. The position is inside the capture zone. The squad does not stand on the exact center. If an enemy enters the capture zone, the bots return to the center.
+- The final waypoint of a route is a stop point. The bot stops pressing movement when it arrives. It does not push against the capture point.
+- Bots respawn after the respawn delay. You do not need to press F4.
 
-During active rounds, players and bots can use nearby, positional faction
-voice lines in response to enemy damage, low health, kills, captures, visible
-enemies and hostile grenades. Dialogue also supports teammate heals from both
-the stock and Contention custom medkits.
-These are existing mounted HL2 voice assets, not newly bundled sounds. Missing
-assets are skipped. The server controls are `con_voice_enabled` (default 1),
-`con_voice_frequency` (default 1, range 0–2) and `con_voice_volume` (default
-0.8, range 0–1). Each is server-side and saved; nearby players on either team
-can hear the spatial lines. No microphone or voice-chat setting is changed.
+## Round Flow
 
-### Squads (Battlefield 4-inspired)
+- `con_restart` is an admin override. It bypasses the player minimum and starts the round immediately.
+- The round timer waits for both teams. Each team must have at least 10 combat players. Humans and bots count. The requirement is clamped on small servers.
+- While the timer is held, the HUD shows a WAITING FOR PLAYERS banner with the current counts. Capture is idle. You can roam, select a player class, and deploy.
+- Each team starts with tickets. Each death costs one ticket.
+- The mode enables speed-scaled fall damage at map startup (`mp_falldamage 1`). An admin can change it after startup.
+- When a team holds more capture points than the other team, the other team loses tickets.
+- A team loses when its tickets reach 0. The team with the most tickets wins when the timer ends. If the teams have equal tickets, the round ends in a draw.
+- **Respawn:** A dead player selects a spawn point in the F4 menu. The options are a friendly capture point, a base spawn, or an open ground spawn. Press DEPLOY. The player respawns there after the delay.
+- **Redeploy:** While alive, DEPLOY is a redeploy request. It costs one death (one ticket). The player respawns at the selected point after the respawn delay. The editor session must end first.
 
-Each team has eight NATO-designated squads (Alpha through Hotel), with a
-five-player capacity per squad. Players are automatically placed into the
-least-populated available squad when they join a combat team. Squad membership
-is team-specific; changing teams removes the player from the old squad before
-they are assigned on the new side.
+### Combat Feedback
 
-- Press **F3** or run `con_squad` to open squad management.
+- A short kill feed shows player deaths and hostile NPC kills by players.
+- A center hit marker confirms damage that the server registers against enemies and enemy vehicles. A white marker is a hit. A red marker is an elimination or a vehicle destruction.
+- The sound uses an existing game asset. The mode does not include audio from another game.
+- Set `con_hitmarker 0` in the client console to hide the marker. Set `con_hitmarker_sound 0` to mute the sound. Set either value to `1` to enable it.
+- Friendly damage, blocked damage, and self-damage do not generate hit markers.
+- When an enemy player kills you, the kill cam shows that player while you are dead. The camera stops if the killer dies. Set `con_killcam 0` in the client console to disable it.
+
+### Contextual Voices
+
+- During active rounds, players and bots can use nearby faction voice lines. The lines are positional. The mode plays them for enemy damage, low health, kills, captures, visible enemies, and hostile grenades.
+- Dialogue also supports teammate healing from stock medical kits and Contention medical kits.
+- These are existing mounted Half-Life 2 voice assets. The mode does not bundle new sounds. The mode skips missing assets.
+- Server controls: `con_voice_enabled` (default 1), `con_voice_frequency` (default 1, range 0-2), and `con_voice_volume` (default 0.8, range 0-1). Each control is server-side and saved.
+- Nearby players on either team can hear the spatial lines. The mode does not change microphone or voice-chat settings.
+
+### Squads
+
+- Each team has eight squads with NATO designations (Alpha through Hotel). Each squad has a capacity of five players.
+- The mode places a player into the least-populated available squad when the player joins a combat team.
+- Squad membership is specific to one team. When a player changes teams, the mode removes the player from the old squad. It then assigns the player to a squad on the new team.
+- Press F3 or run `con_squad` to open squad management.
 - Join another available squad or leave your current squad.
-- The first member becomes squad leader. If the leader leaves, leadership
-  passes to the next member; leaders can also promote another squad member.
-- The live HUD roster shows squad members, leader status, alive/out status,
-  and approximate distance. The team-colored roster sits at the lower-right
-  to keep the ticket/objective/health cluster clear.
-
-This is the first squad-system layer: persistent orders, spawn-on-squad,
-squad deploy beacons, and squad voice bonuses are not implemented yet.
+- The first member becomes the squad leader. If the leader leaves, leadership passes to the next member. A leader can also promote another squad member.
+- The HUD roster shows squad members, leader status, alive or out status, and approximate distance. The roster uses the team color. It sits at the lower right. It does not cover the ticket, capture point, and health display.
+- This is the first squad implementation. Persistent orders, spawn on squad, squad deploy beacons, and squad voice bonuses are not implemented.
 
 ### Scoreboard
 
-Hold `TAB` (or your bound scoreboard key) to see each team's roster and tickets.
-Rows show score, class, kills, deaths, and ping; bots show `BOT` instead of ping.
-The mouse wheel scrolls longer rosters. Session score rewards enemy player kills
-(100 points), teammate healing (1 point per HP restored), and teammates spawning
-at your beacon (50 points). Self-heals and self-spawns do not count. Points,
-kills and deaths are recorded only during active rounds and persist between
-rounds and team switches until the player disconnects. Score does not unlock
-elite classes or abilities.
+- Hold TAB or your bound scoreboard key. The scoreboard shows each team's roster and tickets.
+- Rows show score, player class, kills, deaths, and ping. Bots show `BOT` in place of ping.
+- Use the mouse wheel to scroll a long roster.
+- The mode awards session score for three actions. An enemy player kill gives 100 points. Teammate healing gives 1 point per health point restored. A teammate spawn at your beacon gives 50 points. Self-heals and self-spawns do not count.
+- The mode records points, kills, and deaths only during active rounds. They persist between rounds and team changes until the player disconnects. Session score does not unlock elite classes. Battle Points are a separate per-round currency.
 
-### Objective UI (Battlefield-style)
+### Capture Point Display
 
-- **In-world icons**: every capture point shows a diamond outline with its
-  letter (A, B, C...) — blue = your team, red = enemy, white = neutral, seen
-  from each side's own perspective — with a distance counter underneath
-  (meters). Aim straight at a flag and the text fades so it never blocks
-  your target.
-- **Capture "burn" bar**: standing inside a zone raises a segmented center-top
-  bar. CAPTURING OBJECTIVE B fills your color over the owner's; NEUTRALIZING
-  OBJECTIVE A reads the same in the defender's colors; CONTESTED freezes the
-  fill and pauses the capture tick sound until the zone clears.
+- **In-world icons:** Each capture point shows a diamond outline with a letter (A, B, C, and so on). The color shows the owner from your team's view: blue for your team, red for the enemy, white for neutral. A distance counter in meters is below the letter. If you aim directly at a capture point, the text fades. The text does not block your target.
+- **Capture bar:** When you stand inside a capture zone, a segmented bar appears at the top center. CAPTURING OBJECTIVE B fills the bar with your team color over the owner color. NEUTRALIZING OBJECTIVE A uses the enemy color. CONTESTED freezes the fill and pauses the capture sound until the zone is clear.
 
-## Classes (both teams, mirrored)
+## Player Classes
 
-| Class      | Loadout                                            | Gadget |
-|------------|----------------------------------------------------|--------|
-| Assault    | Contention SMG + Stim + Medkit                      | heal teammates |
-| Support    | Contention AR2 + Turret Kit + Ammo Pack (R) + RPG (Resistance) | Combine Support carries a Gunship Call instead of the ammo pack |
-| Engineer   | Contention SMG + Contention Shotgun + Welding Tool  | repair vehicles & turrets |
-| Sniper     | Contention Sniper (zoom) + Respawn Beacon Kit       | temporary team spawn point |
+Both teams use the same four player classes.
 
-F4 opens the deploy menu (class + spawn). Changing class while alive applies on respawn.
-The menu also has a team-switch button (switching respawns you on the other side).
-With no Contention spawn point available, the engine's own spawn selection applies.
-Spawn availability: fixed-team markers belong to that team; neutral markers belong
-to whoever owns their nearest capture point. An **unclaimed** neutral marker (no
-capture point linked, or its point not owned by anyone yet) is open ground used
-by either team as a last resort — editor test maps holding only spawn markers
-deploy there, and the F4 deploy menu lists these as "Open ground spawn".
-The F4 list is server-driven (the menu asks, the server answers), so markers
-placed in Zeus a moment ago appear immediately. Rows are addressed by entity
-index rather than an entity reference, so markers stay listed and selectable
-even when they sit outside the player's view distance (they were silently
-dropped before, reading as "No available spawn points").
-Spawn spots are de-crowded: candidates fan out to 520u on nearby walkable
-floor, without crossing solid walls. The search tries eligible markers and
-prefers 90u of space, then accepts tighter gaps only if standing hulls do not
-overlap; recent same-tick spawns also reserve their positions. If no safe
-candidate exists, the engine spawn is retained and the server logs a warning;
-that emergency fallback cannot guarantee separation. Entities
-that DO end up overlapping each other (a live-fire knot of players and bots)
-are rendered translucent until they separate — overlapping bots get periodic
-shoves (~220u/s) and pairs that stay fused for over a second get hard
-positionally untangled.
-The `con_deploy` console command opens the same menu if you've rebound F4.
+| Player class | Player class weapons and items | Role |
+|---|---|---|
+| Assault | Contention submachine gun, stock medical kit, stimulant | Heals teammates. |
+| Support | Contention AR2, turret kit. Resistance: ammunition pack, antlion pheromone, and RPG. Combine: Gunship call and headcrab shell. | Resupply, air support, antlion support, or anti-vehicle fire. |
+| Engineer | Contention submachine gun or Contention shotgun, welding tool, RPG | Repairs vehicles and turrets. Fires rockets at vehicles. |
+| Sniper | Contention sniper rifle (zoom), respawn beacon kit | Long-range fire and a temporary team spawn point. |
+
+All player classes also carry a pistol and a fragmentation grenade.
+
+### Battle Points and Elite Classes
+
+Battle Points are a per-round currency. The mode resets them at round start. A player earns one Battle Point for an enemy player kill. A teammate spawn at the player's beacon earns one Battle Point. Teammate healing earns one Battle Point per 50 health points restored. Battle Points are separate from session score.
+
+Each team has elite classes. The Combine can select Elite Soldier. The Resistance can select Barney or Alyx. The deploy menu lists the elite classes for your team and the current Battle Point total. Select an elite class to queue it for your next respawn. The server deducts the cost when you spawn. The elite class covers one life. After you die, the standard class returns.
+
+| Elite class | Team | Cost | Weapons and items |
+|---|---|---|---|
+| Elite Soldier | Combine | 5 Battle Points | Contention AR2, pistol, stimulant, fragmentation grenade. Heavy armor. |
+| Barney | Resistance | 5 Battle Points | Contention shotgun, pistol, medical kit, fragmentation grenade. |
+| Alyx | Resistance | 7 Battle Points | Contention submachine gun, pistol, stimulant, fragmentation grenade. |
+
+Select a standard class to cancel a pending elite selection. A team switch also cancels it. Elite classes are not part of the four standard class rows.
+
+The antlion pheromone is a Resistance support item. It summons three antlions at the aimed point. The antlions are friendly to the Resistance and hostile to the Combine. They expire after 90 seconds. The team limit is 12 active antlions.
+
+F4 opens the deploy menu. The menu contains the standard class selection, the elite class selection, the Battle Point total, and the spawn point selection. If you change your player class while alive, the change applies on respawn. The menu also has a team-switch button. A team switch respawns you on the other team.
+
+If no Contention spawn point is available, the engine spawn selection applies.
+
+**Spawn availability:** A fixed-team spawn point belongs to that team. A neutral spawn point binds to the nearest capture point within range and belongs to that point's owner. An unclaimed neutral spawn point has no linked capture point, or its capture point has no owner. It is open ground. Either team can use it as a last resort. Editor test maps with only spawn points deploy there. The F4 deploy menu lists these spawn points as "Open ground spawn".
+
+The F4 list is server-driven. The menu asks, and the server answers. A marker that you place in the editor appears immediately.
+
+Rows use an entity index, not an entity reference. Markers stay listed and selectable even when they are outside your view distance. Before this change, the menu silently dropped these markers and showed "No available spawn points".
+
+The mode separates spawn positions. The search spreads candidates up to 520 map units from the marker on nearby walkable floor. The search does not cross solid walls. The search tries positions around eligible markers and prefers 90 map units of space. It accepts tighter gaps only if standing hulls do not overlap. Recent spawns in the same server update also reserve their positions. If no safe candidate exists, the engine spawn is retained. The server logs a warning. The emergency fallback cannot guarantee separation.
+
+Entities that overlap (a group of players and bots in combat) are rendered translucent until they separate. Overlapping bots get periodic pushes of about 220 map units per second. A pair that stays overlapped for more than 1.2 seconds is moved apart.
+
+The `con_deploy` console command opens the same menu if you rebound F4.
 
 ## Vehicles
 
-| Vehicle            | Team       | Seats       | Notes |
-|--------------------|------------|-------------|-------|
-| Jeep (Tau Cannon)  | Resistance | 1 (driver)  | driver: left-click fires; hold right-click to charge, release to fire |
-| Combine APC        | Combine    | 5 (driver, gunner, 3 passengers) | driver handles movement; gunner fires the top pulse turret and rockets; `1`–`5` swap seats |
-| Combat Helicopter  | both       | 2 (pilot / gunner) | pilot: WASD thrust, jump/duck for altitude, left-click rockets; gunner: pulse cannon and belly bombs (solo pilot can drop bombs) |
+| Vehicle | Team | Seats | Notes |
+|---|---|---|---|
+| Jeep (Tau Cannon) | Resistance | 1 (driver) | Driver: left-click fires. Hold right-click to charge. Release to fire. |
+| Combine APC | Combine | 5 (driver, gunner, 3 passengers) | Driver moves the vehicle. Gunner fires the top pulse turret and rockets. Press 1-5 to swap seats. |
+| Combat helicopter | Both | 2 (pilot, gunner) | Pilot: WASD thrust, jump or duck for altitude, left-click rockets. Gunner: pulse cannon and belly bombs. A solo pilot can drop bombs. |
 
-Vehicle spawns are placed in the editor; destroyed vehicles respawn after a delay.
-Upright helicopter touchdowns on the lower gear area tolerate faster vertical
-impacts than other hull contacts. Very hard landings, wall impacts and tilted
-or inverted crashes can still cause significant damage.
-**Ownership**: the marker's team panel is the vehicle's owner. A marker placed
-with **no team** raises a *neutral* vehicle (white beam overhead): any team may
-climb in, and bots, turrets and gunships leave it alone. Team-picked markers
-raise that team's vehicle, and bots will legitimately hunt enemy vehicles.
-On installs with no Half-Life 2, GMod does not carry the canonical
-`scripts/vehicles/jeep.txt` — the mode auto-falls back to GMod's own
-`jeep_test.txt` buggy calibration and prints which one it picked at load
-(an unfound script would spawn a seat-less jeep the engine refuses to
-enter).
-**Entering**: press E while standing at the vehicle. Mounts are Lua-routed by
-the server: E on the jeep seats you as driver; E on an APC/helicopter body
-routes to the first free seat in order (their seats sit buried inside the
-hull, so the body itself is the target); a full vehicle says so in chat. The
-server console logs each vehicle press and confirms the mount with a
-`mounted` line — copy those lines in a bug report.
+Place vehicle spawn points in the editor. A destroyed vehicle respawns after a delay.
 
-**Seated**: APC occupants and the helicopter pilot get a third-person orbit
-camera with free mouse look; the helicopter gunner uses a first-person view
-from the cannon mount. The helicopter hull is hidden only for that gunner's
-view so it cannot obstruct the sight. The cannon and camera follow the visible
-turret's traverse: 40 degrees left or right, 20 degrees up and 90 degrees down
-relative to the hull. The helicopter's main and tail rotors animate as the
-rotor spools up and down. Press `1`–`5` to hop to any seat that is not taken without
-exiting; E exits and the server repositions you outside the hull so you never
-rematerialize inside the physics mesh. The helicopter gunner's cannon has an
-APC-style heat gauge: sustained fire can overheat it and lock the cannon while
-it vents. Bombs and pilot weapons remain available, and changing seats does not
-reset the heat.
-The vehicle HUD lists numbered seats as free, occupied or unavailable and marks
-your own seat. Directional reticles for armed seats are off by default; use the
-client console variable `con_vehicle_crosshair 1` to enable them or set it to
-`0` to hide them. They indicate aiming direction, not the exact impact point
-of an offset muzzle, spread or rockets.
-A compass above the round timer shows the view heading (map +X = east, +Y =
-north); it is available on foot and in vehicles.
-Markers only raise a vehicle on *real* ground — a solid floor close below AND a
-navmesh area within reach. The out-of-world line (marker placement refusals and
-the vehicle scrap sweep) is derived from the lowest navmesh area rather than a
-fixed z: gm_bigcity's whole playfield sits near z -11100, so absolute thresholds
-like "below -6000" wrongly scrapping legitimate street vehicles is exactly how
-"vehicles exploding seconds after spawn" started.
+An upright helicopter touchdown on the lower gear area tolerates faster vertical impacts than other hull contacts. Very hard landings, wall impacts, and tilted or inverted crashes can still cause significant damage.
 
-## Map editor (Zeus-style)
+**Ownership:** The team panel of the marker is the vehicle owner. A marker with no team raises a neutral vehicle. A neutral vehicle has a white beam overhead. Any team can enter it. Bots can board a neutral vehicle. Turrets and gunships ignore it. A team marker raises that team's vehicle. Bots will attack enemy vehicles.
 
-Type `con_edit` in console (host/admin in multiplayer — everyone in singleplayer).
-Your body is fully despawned while editing — invisible, unsolid, out of play
-(not even a frozen hull left standing) — while a detached flycam takes over:
+On an install without Half-Life 2, Garry's Mod does not include `scripts/vehicles/jeep.txt`. The mode falls back to Garry's Mod's `jeep_test.txt` calibration for the jeep model. The mode prints the selected script at load. Without a script, the engine spawns a jeep with no seats and refuses entry.
 
-- **Controls**: WASD fly, SHIFT fast, SPACE up / CTRL down, mouse freelook,
-  **LMB** uses the active tool at the crosshair, **LALT** frees the mouse for
-  the tool panel (press again to fly; closing the panel window does the same),
-  `con_edit` again to quit. The status block anchors to the top-right corner
-  so it never covers the ticket bar or the timer/flag strip.
-- **Tools**: capture / spawn / vehicle placement, delete, move; radius and
-  capture-time adjust apply to the crosshair-selected capture point.
-- **Tool markers are always visible in Zeus**: every spawn, vehicle and
-  capture marker shows a solid base sphere plus a tall team-colored beam,
-  drawn through walls at any distance. The sphere makes placement readable
-  from the downward-looking flycam, where a vertical beam is just a dot.
-- **Capture points**: place where the crosshair ray hits the ground.
-- **Spawn points**: Neutral (binds to the nearest capture point — flag becomes spawnable
-  when owned) or Team-fixed (base spawn usable anywhere).
-- **Vehicle spawns**: jeep (Tau Cannon) / APC / helicopter, team or both.
-- **Zeus marker spheres** draw from a server-streamed list (index-addressed),
-  so capture/spawn markers stay visible, selectable and movable from the
-  flycam even when they sit outside your body's network range.
-- **File panel**: SAVE (data/contention/maps/<map>.json), LOAD, WIPE, re-letter.
-- **Bot spawner**: pick the team + count; SPAWN BOTS adds that many bots to
-  that team (no split, nothing spawns at round start). DELETE ALL BOTS
-  wipes every bot.
-- Selection: aim the crosshair at a marker; green sphere = selected.
-- Round start releases any editor session still open.
+**Entering:** Press E while you stand at the vehicle. The server routes the mount through Lua. E on the jeep seats you as the driver. E on an APC or helicopter body routes to the first free seat in order. The seats are inside the hull, so the body is the target. A full vehicle sends a chat message. The server console logs each vehicle press and confirms the mount with a `mounted` line. Copy those lines into a bug report.
+
+**Seated:** APC occupants and the helicopter pilot get a third-person orbit camera with free mouse look. The helicopter gunner gets a first-person view from the cannon mount. The mode hides the helicopter hull only for that gunner's view. The hull cannot obstruct the sight.
+
+The cannon and camera follow the visible turret traverse. The traverse limit is 40 degrees left or right, 20 degrees up, and 90 degrees down relative to the hull. The main and tail rotors animate as the rotor spools up and down.
+
+Press the number key for a free seat. The APC uses keys 1-5. The helicopter uses keys 1-2. Press E to exit. The server moves you outside the hull. You do not reappear inside the physics mesh.
+
+The helicopter gunner cannon has an APC-style heat gauge. Sustained fire can overheat the cannon and lock it while it vents. Bombs and pilot weapons remain available. A seat change does not reset the heat.
+
+The vehicle HUD lists numbered seats as free, occupied, or unavailable. It marks your seat. Directional reticles for armed seats are off by default. Set the client console variable `con_vehicle_crosshair 1` to enable them. Set it to `0` to hide them. The reticles show the aim direction. They do not show the exact impact point of an offset muzzle, spread, or rockets.
+
+A compass above the round timer shows the view heading. Map +X is east. Map +Y is north. The compass is available on foot and in vehicles.
+
+Markers raise a vehicle only on solid ground. A solid floor must be close below, and a navigation mesh area must be within reach. The out-of-world limit comes from the lowest navigation mesh area. It does not use a fixed Z value. The gm_bigcity playfield is near Z -11100. A fixed limit of -6000 removed valid street vehicles. This defect caused vehicles to explode soon after spawn.
+
+## Map Editor
+
+Type `con_edit` in the console. In multiplayer, you must be the host or an admin. In singleplayer, everyone can edit.
+
+**WARNING:** The editor despawns your body. You are invisible, unsolid, and out of play. The mode does not leave a frozen hull. A free camera takes control.
+
+### Controls
+
+| Input | Action |
+|---|---|
+| WASD | Fly. |
+| SHIFT | Fly fast. |
+| SPACE | Move up. |
+| CTRL | Move down. |
+| Mouse | Look. |
+| LMB | Use the active tool at the crosshair. |
+| LALT | Free the mouse for the tool panel. Press again to fly. Closing the panel does the same. |
+| `con_edit` | Quit the editor. |
+
+The status block is at the top right. It does not cover the ticket bar or the timer and capture point strip.
+
+### Tools
+
+- Place capture points, spawn points, and vehicle spawn points.
+- Delete or move a marker.
+- Adjust the radius and capture time of the capture point at the crosshair.
+- Tool markers are always visible in the editor. Each marker shows a solid base sphere and a tall team-colored beam. This applies to spawn points, vehicle spawn points, and capture points. The marker is drawn through walls at any distance. The sphere makes placement readable from the downward-looking free camera. A vertical beam is only a dot from that view.
+- **Capture points:** Place a capture point where the crosshair ray hits the ground.
+- **Spawn points:** Neutral: The spawn point binds to the nearest capture point. The spawn point becomes available when a team owns the capture point. Team-fixed: The spawn point is a base spawn. It does not depend on capture point ownership.
+- **Vehicle spawn points:** Jeep (Tau Cannon), APC, or helicopter. Select a team or both teams.
+- Editor marker spheres draw from a server-streamed list. The list uses indexes. Capture, spawn, and vehicle markers stay visible, selectable, and movable from the free camera. This is true even when they are outside your body's network range.
+- **File panel:** SAVE (`data/contention/maps/<map>.json`), LOAD, WIPE, and reassign letters.
+- **Bot spawner:** Select the team and the count. SPAWN BOTS adds that many bots to that team. The mode does not split the count. Nothing spawns at round start. DELETE ALL BOTS removes every bot.
+- **Selection:** Aim the crosshair at a marker. A green sphere shows the selected marker.
+- Round start releases any editor session that is still open.
 
 ## Architecture
 
-```
-gamemode/            gamemode core (rounds, tickets, classes, bots, vehicles, editor);
-                     sv_spawn handles player placement; sv_conquest handles capture;
-                     sv_air_support and sv_swarm own their respective call-ins.
-                     Contains entities/ and weapons/ subfolders with the SENT/SWEP
-                     classes, hand-registered by sh_register.lua (the engine only
-                     auto-loads the lua/entities and lua/weapons workloads, and the
-                     gamemode file system only maps <name>/gamemode/**)
-gamemode/entities/    capture/spawn/vehicle points, ammo crate, beacon, APC, helicopter
-gamemode/weapons/     contention_base + 4 class guns + 7 gadgets
-```
+- `gamemode/`: Core modules for rounds, tickets, player classes, Battle Points, bots, vehicles, and the editor. `sv_spawn` handles player placement. `sv_conquest` handles capture. `sv_air_support`, `sv_swarm`, and `sv_antlion_support` contain their own hooks. `sv_battle_points` owns the per-round currency and elite selection. `sv_bot_vehicles` owns bot boarding, driving, gunnery, and exit. `entities/` and `weapons/` contain the SENT and SWEP classes. `sh_register.lua` registers them by hand. The engine auto-loads only `lua/entities` and `lua/weapons`. The gamemode file system maps only `<name>/gamemode/**`.
+- `gamemode/entities/`: Capture points, spawn points, vehicle spawn points, ammunition crate, beacon, APC, and helicopter.
+- `gamemode/weapons/`: `contention_base`, four primary weapons, and ten support weapons.
 
-Known WIP: bots do not currently board vehicles; helicopter/APC movement is arcade-style
-(both are standalone multi-seat SENTs — pod seats, `1`–`5` seat swaps, outside-hull exits);
-balance numbers live in `gamemode/sh_config.lua`.
+**Known issues:** Bot vehicle use is an initial implementation. Bots walk to the vehicle by direct steering and do not plan a navigation mesh route to it. Helicopter movement uses custom movement code. The APC uses Garry's Mod APC vehicle physics. Both vehicles have numbered seats and outside-hull exits. Balance numbers are in `gamemode/sh_config.lua`.
 
-## Regression tests
+## Regression Tests
 
-With Python 3 and the LuaJIT 5.1 shared library installed, run:
+Install Python 3 and the LuaJIT 5.1 shared library. Run:
 
 ```bash
 python3 tests/run.py
 ```
 
-These tests use mocked engine APIs and cover core lifecycle, spawn placement,
-vehicle seats, weapon reloads, combat feedback, registration and selected bot
-behaviors. They do not replace a Garry's Mod listen-server test. The bot AI
-assessment and known reproduced issues are in `docs/bot-ai-assessment.md`.
+The tests use mocked engine APIs. They cover the core lifecycle, spawn placement, vehicle seats, weapon reloads, combat feedback, and registration. They also cover Battle Point awards, elite selection, bot vehicle boarding, gunnery, and selected bot behavior. They do not replace a Garry's Mod listen-server test.
 
+The bot AI assessment and the known reproduced issues are in `docs/bot-ai-assessment.md`. The project assessment is in `docs/project-assessment.md`.
 
-## Continuous integration and bot profiling
+## Continuous Integration and Bot Profiling
 
-GitHub Actions runs the isolated LuaJIT regression suite on pushes and pull
-requests. These mocked tests catch covered logic regressions but do not replace
-a live Garry's Mod listen-server test.
+GitHub Actions runs the isolated LuaJIT regression suite on pushes and pull requests. These mocked tests catch regressions in covered logic. They do not replace a live Garry's Mod listen-server test.
 
-For repeatable large-map bot measurements, enable the server-side profiler with
-`con_bot_profile 1` and read the `[Contention][BotPerf]` reports. It measures
-the bot behavior pass, per-command driving, A* search duration and expanded
-navmesh areas, shared-route cache hits, and direct-steering fallbacks. It is
-off by default. See [Bot performance profiling](docs/bot-performance.md) for
-the 10/20/30-bot test procedure and interpretation guide.
+For repeatable large-map bot measurements, enable the server-side profiler with `con_bot_profile 1`. Read the `[Contention][BotPerf]` reports. The profiler measures the bot behavior pass, per-command driving, and A* search duration. It also measures expanded navigation mesh areas, shared route cache hits, and direct steering fallbacks. It is off by default. See [Bot performance profiling](docs/bot-performance.md) for the 10, 20, and 30 bot test procedure and the interpretation guide.

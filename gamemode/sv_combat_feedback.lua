@@ -102,6 +102,9 @@ end
 hook.Add( "PlayerDeath", "contention_combat_feed", function( victim, inflictor, attacker )
 	local last = lastPlayerDamage[ victim ]
 	lastPlayerDamage[ victim ] = nil
+	-- The kill cam reads this value. Clear it first so a suicide, an
+	-- environmental death, or a redeploy cannot show an old killer.
+	victim:SetNWEntity( "con_killer", NULL )
 	-- These are administrative/deploy transitions, not combat eliminations.
 	if victim.conRedeploy or victim.conTeamSwitch then return end
 	local credited = playerAttacker( attacker, inflictor )
@@ -117,7 +120,10 @@ hook.Add( "PlayerDeath", "contention_combat_feed", function( victim, inflictor, 
 	end
 	local killerName, killerTeam = entityName( credited or attacker )
 	broadcastDeath( killerName, killerTeam, weaponName( attacker, inflictor, credited ), victimName, victimTeam )
-	if credited and hostile( victim, credited ) then sendHit( credited, true ) end
+	if credited and hostile( victim, credited ) then
+		victim:SetNWEntity( "con_killer", credited )
+		sendHit( credited, true )
+	end
 end )
 
 hook.Add( "OnNPCKilled", "contention_combat_npc_feed", function( victim, attacker, inflictor )

@@ -12,9 +12,11 @@ function CON.Deploy.Build()
 	local self = CON.Deploy
 	if IsValid( self.frame ) then self.frame:Remove() end
 
+	local frameWidth = math.min( ScrW() - 40, 500 )
+	local frameHeight = math.min( ScrH() - 40, 640 )
 	local frame = vgui.Create( "DFrame" )
-	frame:SetSize( 420, 480 )
-	frame:SetPos( ScrW() / 2 - 210, ScrH() / 2 - 250 )
+	frame:SetSize( frameWidth, frameHeight )
+	frame:SetPos( ( ScrW() - frameWidth ) / 2, ( ScrH() - frameHeight ) / 2 )
 	frame:SetTitle( "Deploy — choose class and spawn" )
 	frame:SetDeleteOnClose( true )
 	frame.OnClose = function() self.open = false end
@@ -32,7 +34,7 @@ function CON.Deploy.Build()
 
 	local left = frame:Add( "DListLayout" )
 	left:Dock( LEFT )
-	left:SetWide( 190 )
+	left:SetWide( 220 )
 	left:DockMargin( 6, 6, 2, 6 )
 
 	local right = frame:Add( "DListLayout" )
@@ -142,6 +144,63 @@ function CON.Deploy.Build()
 		if IsValid( frame ) then frame:Close() end
 	end
 
+	-- Battle Points and elite classes. The list depends on the current team.
+	local eliteTitle = left:Add( "DLabel" )
+	eliteTitle:Dock( TOP )
+	eliteTitle:DockMargin( 0, 10, 0, 0 )
+	eliteTitle:SetText( "ELITE CLASSES" )
+	eliteTitle:SetFont( "DermaDefaultBold" )
+	eliteTitle:SizeToContents()
+
+	local battlePointsLabel = left:Add( "DLabel" )
+	battlePointsLabel:Dock( TOP )
+	battlePointsLabel:SetText( "BATTLE POINTS: " .. lp:GetNWInt( "con_battle_points", 0 ) )
+	battlePointsLabel:SetTextColor( Color( 220, 230, 240 ) )
+	battlePointsLabel:SizeToContents()
+	self.battlePointsLabel = battlePointsLabel
+
+	self.eliteButtons = {}
+	local eliteClasses = CON.GetEliteClassesForTeam( lp:Team() )
+	if #eliteClasses == 0 then
+		local emptyLabel = left:Add( "DLabel" )
+		emptyLabel:Dock( TOP )
+		emptyLabel:SetText( "Pick a team first." )
+		emptyLabel:SetTextColor( Color( 130, 130, 130 ) )
+		emptyLabel:SizeToContents()
+	end
+	for _, eliteClass in ipairs( eliteClasses ) do
+		local button = left:Add( "DButton" )
+		button:Dock( TOP )
+		button:DockMargin( 0, 2, 0, 2 )
+		button:SetTall( 28 )
+		button:SetText( eliteClass.name .. "  " .. eliteClass.cost .. " Battle Points" )
+		button.eliteClassId = eliteClass.id
+		button.cost = eliteClass.cost
+		button.DoClick = function()
+			-- A pending elite selection must not be overwritten by a stale
+			-- standard class when the player presses DEPLOY.
+			self.selectedClass = nil
+			if buildPrimRow then buildPrimRow( eliteClass.id ) end
+			net.Start( "con_elite" )
+			net.WriteString( eliteClass.id )
+			net.SendToServer()
+		end
+		table.insert( self.eliteButtons, button )
+	end
+	local standardButton = left:Add( "DButton" )
+	standardButton:Dock( TOP )
+	standardButton:DockMargin( 0, 2, 0, 2 )
+	standardButton:SetTall( 24 )
+	standardButton:SetText( "STANDARD CLASS" )
+	standardButton.DoClick = function()
+		self.selectedClass = nil
+		if buildPrimRow then buildPrimRow( lp:GetNWString( "con_class", "assault" ) ) end
+		net.Start( "con_elite" )
+		net.WriteString( "" )
+		net.SendToServer()
+	end
+	table.insert( self.eliteButtons, standardButton )
+
 	local spTitle = right:Add( "DLabel" )
 	spTitle:Dock( TOP )
 	spTitle:SetText( "SPAWN POINTS" )
@@ -198,6 +257,30 @@ function CON.Deploy.Build()
 			chat.AddText( Color( 140, 200, 255 ), "[Contention] ", color_white, "Redeploying at " .. ( self.selectedSpawnLabel or "the next respawn point" ) .. "." )
 		end
 		frame:Remove()
+	end
+
+	-- Keep the Battle Point total and the elite affordability current while
+	-- the menu stays open. The buttons do not rebuild, so the selected row
+	-- keeps its position.
+	frame.Think = function( pnl )
+		if not IsValid( lp ) then return end
+		if pnl.nextEliteRefresh and CurTime() < pnl.nextEliteRefresh then return end
+		pnl.nextEliteRefresh = CurTime() + 0.5
+		local points = lp:GetNWInt( "con_battle_points", 0 )
+		if IsValid( self.battlePointsLabel ) then
+			self.battlePointsLabel:SetText( "BATTLE POINTS: " .. points )
+		end
+		local choice = lp:GetNWString( "con_elite_choice", "" )
+		for _, button in ipairs( self.eliteButtons or {} ) do
+			if button.eliteClassId then
+				local affordable = points >= button.cost
+				button:SetEnabled( affordable or choice == button.eliteClassId )
+				button:SetTextColor( choice == button.eliteClassId and Color( 120, 255, 120 )
+					or ( affordable and Color( 40, 40, 40 ) or Color( 130, 130, 130 ) ) )
+			else
+				button:SetTextColor( choice == "" and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+			end
+		end
 	end
 
 	-- auto-refresh the spawn list every 2s while open
@@ -260,7 +343,7 @@ CON.DeployListBuild = function( entries )
 end
 
 net.Receive( "con_spawnlist", function()
-	local n = net.ReadUInt( 5 )
+	local n = net.ReadUInt( 8 )
 	local entries = {}
 	for _ = 1, n do
 		local kind = net.ReadUInt( 2 )

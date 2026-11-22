@@ -487,7 +487,8 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	end
 
 	-- class & deploy hint
-	local classId = lp:GetNWString( "con_class", "assault" )
+	local eliteId = lp:GetNWString( "con_elite", "" )
+	local classId = eliteId ~= "" and eliteId or lp:GetNWString( "con_class", "assault" )
 	local cls = CON.GetClassOrDefault( classId )
 	draw.SimpleText( "Class: " .. cls.name .. "   [F4] Deploy menu", "DermaDefault", 14, h - 44, Color( 200, 200, 200, 180 ), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
 
