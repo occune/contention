@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Lua balance checker over a char-level lexer (no luac dependency).
 
 Handles comments (-- to EOL, --[[ ]=] long), strings ("..", '..', [=[ ]=]),
