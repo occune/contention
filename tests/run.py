@@ -3,11 +3,16 @@
 
 The test files provide small engine mocks. They are not a substitute for a
 listen-server test; actual GLua extensions and engine behavior require GMod.
+
+After the suite, the three static guards run (finding C-11): a guard failure
+fails the whole run, so continuous integration covers them through this same
+entry point.
 """
 import ctypes
 import ctypes.util
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 root = Path(__file__).resolve().parent.parent
@@ -44,3 +49,39 @@ for path in files:
         print(f"PASS {path.name}", flush=True)
     finally:
         lua.lua_close(state)
+
+
+def git_tracked_lua_files():
+    """The file list lua_balance scans: git-tracked *.lua files, falling back
+    to a tree walk when git is unavailable (a checkout without metadata)."""
+    try:
+        result = subprocess.run(
+            ["git", "ls-files", "*.lua"],
+            capture_output=True, text=True, check=True,
+        )
+        tracked = [line for line in result.stdout.splitlines() if line.strip()]
+        if tracked:
+            return tracked
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return [str(path) for path in sorted(root.rglob("*.lua"))]
+
+
+# Static guards (finding C-11): run the same checks the developers run, so a
+# defect the guards catch cannot reach main through an unnoticed local run.
+# The same three commands live in docs/project-assessment.md Appendix A.
+guard_commands = [
+    ("lua_check", ["tools/guards/lua_check.py", "."]),
+    ("lua_balance", ["tools/guards/lua_balance.py"] + git_tracked_lua_files()),
+    ("deadscan", ["tools/guards/deadscan.py", "."]),
+]
+failed = False
+for guard_name, command in guard_commands:
+    print(f"GUARD {guard_name}", flush=True)
+    result = subprocess.run([sys.executable] + command)
+    if result.returncode != 0:
+        print(f"GUARD FAILED: {guard_name}", flush=True)
+        failed = True
+
+if failed:
+    sys.exit("One or more static guards failed")
