@@ -3,6 +3,8 @@ AddCSLuaFile( "shared.lua" )
 AddCSLuaFile( "sh_config.lua" )
 AddCSLuaFile( "sh_classes.lua" )
 AddCSLuaFile( "sh_util.lua" )
+AddCSLuaFile( "sh_editor_operations.lua" )
+AddCSLuaFile( "sh_protocol.lua" )
 AddCSLuaFile( "cl_flags.lua" )
 AddCSLuaFile( "cl_hud.lua" )
 AddCSLuaFile( "cl_combat_feedback.lua" )
@@ -19,6 +21,8 @@ include( "shared.lua" )
 include( "sh_config.lua" )
 include( "sh_classes.lua" )
 include( "sh_util.lua" )
+include( "sh_editor_operations.lua" )
+include( "sh_protocol.lua" )
 
 -- Register the gamemode-local entities and weapons on the server as well as
 -- shipping them to clients (see sh_register.lua).

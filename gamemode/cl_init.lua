@@ -2,6 +2,8 @@ include( "shared.lua" )
 include( "sh_config.lua" )
 include( "sh_classes.lua" )
 include( "sh_util.lua" )
+include( "sh_editor_operations.lua" )
+include( "sh_protocol.lua" )
 
 -- Client-side registration of the gamemode-local entity and weapon classes.
 include( "sh_register.lua" )

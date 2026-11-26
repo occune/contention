@@ -18,7 +18,7 @@ CON.TeamNames = {
 	[CON.TEAM_RESISTANCE] = "Resistance",
 }
 
-CON.BUILD = 156 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
+CON.BUILD = 157 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
 
 CON.Config = {
 	-- Round / tickets
@@ -61,6 +61,11 @@ CON.Config = {
 	-- Offline play / bots (need a listen server with >1 player slot, not
 	-- singleplayer). Bot armies are only created from the editor bot spawner
 	-- or the con_bots command - nothing spawns at game start.
+	-- Finding C-6: BotAllowed is enforced by CON.Bots.Sync (sv_bots.lua) --
+	-- the one queue entry point shared by the editor bot spawner and the
+	-- con_bots command - and the editor SPAWN_BOTS op refuses earlier still
+	-- (sv_editor.lua). false blocks bot CREATION; existing bots and removals
+	-- are untouched.
 	BotAllowed = true,
 }
 
