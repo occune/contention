@@ -13,102 +13,97 @@ local ANTLION_GROUND_OFFSET = 8
 CON.AntlionSupport = { active = {} }
 
 function CON.AntlionSupport.Cleanup()
-	for _, entry in ipairs( CON.AntlionSupport.active ) do
-		if IsValid( entry.ent ) then entry.ent:Remove() end
-	end
-	CON.AntlionSupport.active = {}
+        for _, entry in ipairs( CON.AntlionSupport.active ) do
+                if IsValid( entry.ent ) then entry.ent:Remove() end
+        end
+        CON.AntlionSupport.active = {}
 end
 
 local function CountAlive()
-	for i = #CON.AntlionSupport.active, 1, -1 do
-		if not IsValid( CON.AntlionSupport.active[ i ].ent ) then
-			table.remove( CON.AntlionSupport.active, i )
-		end
-	end
-	return #CON.AntlionSupport.active
+        for i = #CON.AntlionSupport.active, 1, -1 do
+                if not IsValid( CON.AntlionSupport.active[ i ].ent ) then
+                        table.remove( CON.AntlionSupport.active, i )
+                end
+        end
+        return #CON.AntlionSupport.active
 end
 
 local function ApplyRelations( ent, teamId )
-	for _, ply in ipairs( player.GetAll() ) do
-		if CON.IsCombatTeam( ply:Team() ) then
-			local disposition = ply:Team() == teamId and D_LI or D_HT
-			ent:AddEntityRelationship( ply, disposition, 99 )
-		end
-	end
-	-- Neutral vehicles stay neutral. Owned vehicles follow their owner team.
-	CON.RelateNPCToVehicles( ent, teamId, D_NT )
+        CON.RelateNPCToPlayers( ent, teamId )
+        -- Neutral vehicles stay neutral. Owned vehicles follow their owner team.
+        CON.RelateNPCToVehicles( ent, teamId, D_NT )
 end
 
 local function FindGround( targetPos, angle )
-	local offset = Vector(
-		math.cos( math.rad( angle ) ) * ANTLION_SPAWN_RADIUS,
-		math.sin( math.rad( angle ) ) * ANTLION_SPAWN_RADIUS,
-		0
-	)
-	local trace = util.TraceLine( {
-		start = targetPos + offset + Vector( 0, 0, 256 ),
-		endpos = targetPos + offset + Vector( 0, 0, -256 ),
-		mask = MASK_SOLID_BRUSHONLY,
-	} )
-	if trace.Hit then return trace.HitPos end
-	return targetPos
+        local offset = Vector(
+                math.cos( math.rad( angle ) ) * ANTLION_SPAWN_RADIUS,
+                math.sin( math.rad( angle ) ) * ANTLION_SPAWN_RADIUS,
+                0
+        )
+        local trace = util.TraceLine( {
+                start = targetPos + offset + Vector( 0, 0, 256 ),
+                endpos = targetPos + offset + Vector( 0, 0, -256 ),
+                mask = MASK_SOLID_BRUSHONLY,
+        } )
+        if trace.Hit then return trace.HitPos end
+        return targetPos
 end
 
 function CON.AntlionSupport.Summon( caller, targetPos )
-	if CountAlive() + ANTLION_COUNT > ANTLION_MAX_ALIVE then
-		CON.Chat( caller, "The antlion group is at its limit. Wait for the antlions to die." )
-		return nil
-	end
+        if CountAlive() + ANTLION_COUNT > ANTLION_MAX_ALIVE then
+                CON.Chat( caller, "The antlion group is at its limit. Wait for the antlions to die." )
+                return nil
+        end
 
-	local teamId = IsValid( caller ) and caller:Team() or CON.TEAM_RESISTANCE
-	local created = {}
+        local teamId = IsValid( caller ) and caller:Team() or CON.TEAM_RESISTANCE
+        local created = {}
 
-	for i = 1, ANTLION_COUNT do
-		local angle = ( i - 1 ) * ( 360 / ANTLION_COUNT ) + math.random( -18, 18 )
-		local position = FindGround( targetPos, angle )
-		local antlion = ents.Create( "npc_antlion" )
-		if IsValid( antlion ) then
-			antlion:SetPos( position + Vector( 0, 0, ANTLION_GROUND_OFFSET ) )
-			antlion:SetAngles( Angle( 0, math.random( 0, 359 ), 0 ) )
-			antlion:Spawn()
-			antlion:Activate()
-			antlion:SetNWInt( "con_owner", teamId )
-			antlion:SetNWEntity( "con_caller", caller )
-			ApplyRelations( antlion, teamId )
-			CON.AntlionSupport.active[ #CON.AntlionSupport.active + 1 ] = {
-				ent = antlion,
-				expires = CurTime() + ANTLION_LIFETIME,
-				team = teamId,
-			}
-			created[ #created + 1 ] = antlion
-		end
-	end
+        for i = 1, ANTLION_COUNT do
+                local angle = ( i - 1 ) * ( 360 / ANTLION_COUNT ) + math.random( -18, 18 )
+                local position = FindGround( targetPos, angle )
+                local antlion = ents.Create( "npc_antlion" )
+                if IsValid( antlion ) then
+                        antlion:SetPos( position + Vector( 0, 0, ANTLION_GROUND_OFFSET ) )
+                        antlion:SetAngles( Angle( 0, math.random( 0, 359 ), 0 ) )
+                        antlion:Spawn()
+                        antlion:Activate()
+                        antlion:SetNWInt( "con_owner", teamId )
+                        antlion:SetNWEntity( "con_caller", caller )
+                        ApplyRelations( antlion, teamId )
+                        CON.AntlionSupport.active[ #CON.AntlionSupport.active + 1 ] = {
+                                ent = antlion,
+                                expires = CurTime() + ANTLION_LIFETIME,
+                                team = teamId,
+                        }
+                        created[ #created + 1 ] = antlion
+                end
+        end
 
-	if #created == 0 then
-		print( "[Contention] antlion pheromone: no npc_antlion could be created - check the Half-Life 2 mount." )
-		CON.Chat( caller, "The antlion pheromone found no antlion path. Try open ground." )
-		return nil
-	end
+        if #created == 0 then
+                print( "[Contention] antlion pheromone: no npc_antlion could be created - check the Half-Life 2 mount." )
+                CON.Chat( caller, "The antlion pheromone found no antlion path. Try open ground." )
+                return nil
+        end
 
-	CON.Chat( caller, "Antlion pheromone released. " .. #created .. " antlions answer the call." )
-	return created
+        CON.Chat( caller, "Antlion pheromone released. " .. #created .. " antlions answer the call." )
+        return created
 end
 
 hook.Add( "Think", "contention_antlion_lifecycle", function()
-	local now = CurTime()
-	for i = #CON.AntlionSupport.active, 1, -1 do
-		local entry = CON.AntlionSupport.active[ i ]
-		if not IsValid( entry.ent ) or now >= entry.expires then
-			if IsValid( entry.ent ) then entry.ent:Remove() end
-			table.remove( CON.AntlionSupport.active, i )
-		end
-	end
+        local now = CurTime()
+        for i = #CON.AntlionSupport.active, 1, -1 do
+                local entry = CON.AntlionSupport.active[ i ]
+                if not IsValid( entry.ent ) or now >= entry.expires then
+                        if IsValid( entry.ent ) then entry.ent:Remove() end
+                        table.remove( CON.AntlionSupport.active, i )
+                end
+        end
 end )
 
 timer.Create( "contention_antlion_relations", 4, 0, function()
-	for _, entry in ipairs( CON.AntlionSupport.active ) do
-		if IsValid( entry.ent ) then
-			ApplyRelations( entry.ent, entry.team )
-		end
-	end
+        for _, entry in ipairs( CON.AntlionSupport.active ) do
+                if IsValid( entry.ent ) then
+                        ApplyRelations( entry.ent, entry.team )
+                end
+        end
 end )
