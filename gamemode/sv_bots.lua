@@ -206,6 +206,11 @@ function CON.Bots.CountTeamBots( teamId )
 end
 
 function CON.Bots.Sync()
+	-- Finding C-6: enforce the BotAllowed configuration. The editor bot
+	-- spawner and the con_bots command both queue their creation through
+	-- this one entry point. The gate blocks CREATION only: existing bots
+	-- stay in play and removals keep working.
+	local allowCreation = CON.GetConfig( "BotAllowed", true ) ~= false
 	-- a later Sync supersedes the staggered spawn timers queued by an
 	-- earlier one (matters for rapidly repeated spawner presses / delete-all)
 	CON.Bots.syncGen = ( CON.Bots.syncGen or 0 ) + 1
@@ -218,7 +223,10 @@ function CON.Bots.Sync()
 	for _, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
 		local want = CON.Bots.desired[ teamId ] or 0
 		local have = CON.Bots.CountTeamBots( teamId )
-		if have < want then
+		if have < want and not allowCreation then
+			print( string.format( "[Contention] Bot creation on %s refused: BotAllowed is false in sh_config.lua.",
+				CON.TeamName( teamId ) ) )
+		elseif have < want then
 			-- only queue as many creations as there are free player slots,
 			-- so an oversized target stalls with a console note instead of
 			-- spamming "no free player slots" chat for every pending bot
@@ -390,8 +398,17 @@ end
 -- navmesh ladders connect bottom <-> top areas as EXTRA graph edges that
 -- GetAdjacentAreas() alone never exposes; index them once per mesh load
 function CON.Bots.BuildLadders()
+	-- Finding C-5: a call before the mesh exists used to wedge an EMPTY
+	-- index in place (LADDER non-nil, so NavPath's lazy rebuild never fired)
+	-- and LADDER_FAILED never reset, so bots lost ladder links for the whole
+	-- session. Stay nil while unloaded and clear the failure flag on every
+	-- build attempt.
+	LADDER_FAILED = false
+	if not navmesh.IsLoaded() then
+		LADDER = nil
+		return
+	end
 	LADDER = { up = {}, down = {} }
-	if not navmesh.IsLoaded() then return end
 	local ok, err = pcall( function()
 		local n = navmesh.GetNavLadderCount()
 		for i = 1, n do
@@ -409,6 +426,13 @@ function CON.Bots.BuildLadders()
 	end )
 	if not ok then LADDER_FAILED = true print( "[Contention] nav ladder indexing skipped: " .. tostring( err ) ) end
 end
+
+-- Finding C-5: the mesh can finish loading AFTER the first searches already
+-- ran (map load order is not guaranteed); re-index the ladder edges the
+-- moment it does.
+hook.Add( "OnNavMeshLoad", "contention_bots_nav_ladders", function()
+	CON.Bots.BuildLadders()
+end )
 
 -- A* over nav areas, heuristic = straight distance to the goal point. The
 -- closed-set/parent tables hash on the area values themselves.
@@ -501,7 +525,10 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 		for _, nb in ipairs( cur:GetAdjacentAreas() ) do
 			relax( nb )
 		end
-		if not LADDER_FAILED then
+		-- Finding C-5: LADDER stays nil until the mesh loads, and a failed
+		-- build leaves an EMPTY index; both cases skip the ladder edges so
+		-- the next attempt can rebuild them.
+		if LADDER and not LADDER_FAILED then
 			local upList = LADDER.up[ cur ]
 			if upList then
 				for _, nb in ipairs( upList ) do relax( nb, true ) end
