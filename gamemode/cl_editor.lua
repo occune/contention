@@ -34,6 +34,13 @@ local TOOL_NAMES = {
 }
 local TOOL_ORDER = { "capture", "spawn", "vehicle", "delete", "move", "radiusPlus", "radiusMinus", "timePlus", "timeMinus" }
 
+-- Wire numbers come from the shared table (sh_editor_operations.lua) so the
+-- client and the server cannot drift apart: a changed number on one side
+-- silently called the wrong operation on the other (assessment finding C-8).
+-- The server sources the same table (sv_editor.lua); both load the module
+-- before this file (see cl_init.lua).
+local EditorOperation = CON.EditorOperation
+
 local function toolForward()
 	local cam = CON.EditorClient.cam
 	return Angle( cam.pitch, cam.yaw, 0 ):Forward()
@@ -51,9 +58,9 @@ local function closeEditor()
 	ec.aimPos = nil
 	if IsValid( ec.frame ) then ec.frame:Remove() end
 
-	-- permission handler (op 12, bool): unfreeze the body server-side
+	-- session op (SESSION, bool): unfreeze the body server-side
 	net.Start( "con_editor" )
-	net.WriteUInt( 12, 8 )
+	net.WriteUInt( EditorOperation.SESSION, 8 )
 	net.WriteBool( false )
 	net.SendToServer()
 end
@@ -70,9 +77,9 @@ local function startSession()
 	ec.cam.pitch = math.Clamp( ang.pitch, -89, 89 )
 	ec.open = true
 
-	-- op 12, bool true: freeze body + mark session (damage-ignored)
+	-- SESSION op, bool true: freeze body + mark session (damage-ignored)
 	net.Start( "con_editor" )
-	net.WriteUInt( 12, 8 )
+	net.WriteUInt( EditorOperation.SESSION, 8 )
 	net.WriteBool( true )
 	net.SendToServer()
 
@@ -96,16 +103,16 @@ local function performTool()
 	net.Start( "con_editor" )
 
 	if ec.tool == "capture" then
-		net.WriteUInt( 1, 8 )
+		net.WriteUInt( EditorOperation.PLACE_CAPTURE, 8 )
 		net.WriteVector( cam.pos )
 		net.WriteVector( fwd )
 	elseif ec.tool == "spawn" then
-		net.WriteUInt( 2, 8 )
+		net.WriteUInt( EditorOperation.PLACE_SPAWN, 8 )
 		net.WriteUInt( ec.selTeam, 3 )
 		net.WriteVector( cam.pos )
 		net.WriteVector( fwd )
 	elseif ec.tool == "vehicle" then
-		net.WriteUInt( 3, 8 )
+		net.WriteUInt( EditorOperation.PLACE_VEHICLE, 8 )
 		net.WriteString( ec.selVeh )
 		net.WriteUInt( ec.selVehTeam, 3 )
 		net.WriteVector( cam.pos )
@@ -115,14 +122,14 @@ local function performTool()
 			editorWarn( "Nothing under the crosshair to delete." )
 			return
 		end
-		net.WriteUInt( 4, 8 )
+		net.WriteUInt( EditorOperation.DELETE, 8 )
 		net.WriteUInt( ec.selIdx, 13 )
 	elseif ec.tool == "move" then
 		if not ec.selIdx then
 			editorWarn( "Nothing under the crosshair to move." )
 			return
 		end
-		net.WriteUInt( 5, 8 )
+		net.WriteUInt( EditorOperation.MOVE, 8 )
 		net.WriteUInt( ec.selIdx, 13 )
 		net.WriteVector( cam.pos )
 		net.WriteVector( fwd )
@@ -131,8 +138,9 @@ local function performTool()
 			editorWarn( "Crosshair-select a capture point first (large sphere)." )
 			return
 		end
-		-- op is 6 for the radius pair, 7 for the time pair
-		local op = ( ec.tool == "radiusPlus" or ec.tool == "radiusMinus" ) and 6 or 7
+		-- the radius pair and the time pair share one payload layout:
+		-- ADJ_RADIUS / ADJ_TIME decide which value the bool adjusts
+		local op = ( ec.tool == "radiusPlus" or ec.tool == "radiusMinus" ) and EditorOperation.ADJ_RADIUS or EditorOperation.ADJ_TIME
 		net.WriteUInt( op, 8 )
 		net.WriteUInt( ec.selIdx, 13 )
 		net.WriteBool( ( ec.tool == "radiusPlus" or ec.tool == "timePlus" ) )
@@ -276,10 +284,10 @@ function CON.EditorClient.Build()
 		net.WriteUInt( op, 8 )
 		net.SendToServer()
 	end
-	btn( "SAVE to data/contention/maps/<map>.json", function() sendOp( 8 ) end )
-	btn( "LOAD from file", function() sendOp( 9 ) end )
-	btn( "WIPE all placements (unsaved)", function() sendOp( 10 ) end )
-	btn( "Re-letter capture points", function() sendOp( 11 ) end )
+	btn( "SAVE to data/contention/maps/<map>.json", function() sendOp( EditorOperation.SAVE ) end )
+	btn( "LOAD from file", function() sendOp( EditorOperation.LOAD ) end )
+	btn( "WIPE all placements (unsaved)", function() sendOp( EditorOperation.WIPE ) end )
+	btn( "Re-letter capture points", function() sendOp( EditorOperation.RENUMBER ) end )
 
 	header( list, "BOT SPAWNER" )
 	pickTeamButtons( list, function() return ec.botTeam end, function( v ) ec.botTeam = v end,
@@ -297,14 +305,14 @@ function CON.EditorClient.Build()
 	end
 	btn( "SPAWN BOTS", function()
 		net.Start( "con_editor" )
-		net.WriteUInt( 13, 8 )
+		net.WriteUInt( EditorOperation.SPAWN_BOTS, 8 )
 		net.WriteUInt( math.max( 0, math.floor( ec.botCount or 0 ) ), 6 )
 		net.WriteUInt( ec.botTeam, 3 )
 		net.SendToServer()
 	end )
 	btn( "DELETE ALL BOTS", function()
 		net.Start( "con_editor" )
-		net.WriteUInt( 14, 8 )
+		net.WriteUInt( EditorOperation.DELETE_BOTS, 8 )
 		net.SendToServer()
 	end )
 

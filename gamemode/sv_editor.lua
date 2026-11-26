@@ -12,22 +12,10 @@ local function clampTeam( n )
 	return 0
 end
 
-local OP = {
-	PLACE_CAPTURE = 1,
-	PLACE_SPAWN = 2,
-	PLACE_VEHICLE = 3,
-	DELETE = 4,
-	MOVE = 5,
-	ADJ_RADIUS = 6,
-	ADJ_TIME = 7,
-	SAVE = 8,
-	LOAD = 9,
-	WIPE = 10,
-	RENUMBER = 11,
-	SESSION = 12, -- flycam session start/stop (freezes the editor body)
-	SPAWN_BOTS = 13, -- queue bots (count + one combat team, no split)
-	DELETE_BOTS = 14, -- remove every bot on the server
-}
+-- Wire numbers come from the shared table (sh_editor_operations.lua) so the
+-- client and the server cannot drift apart: a changed number on one side
+-- silently called the wrong operation on the other (assessment finding C-8).
+local EditorOperation = CON.EditorOperation
 
 local function canEdit( ply )
 	if not IsValid( ply ) then return false end
@@ -300,7 +288,7 @@ net.Receive( "con_editor", function( _, ply )
 	end
 
 	-- flycam session: the editor's body freezes while their camera flies
-	if op == OP.SESSION then
+	if op == EditorOperation.SESSION then
 		if net.ReadBool() then
 			enterSession( ply )
 			CON.Editor.SendMarkers( ply ) -- fresh render list from the body-parked world
@@ -358,7 +346,7 @@ net.Receive( "con_editor", function( _, ply )
 		return pos
 	end
 
-	if op == OP.PLACE_CAPTURE then
+	if op == EditorOperation.PLACE_CAPTURE then
 		local pos = okPlace()
 		if pos then
 			local e = CON.Editor.CreateCapture( pos )
@@ -368,7 +356,7 @@ net.Receive( "con_editor", function( _, ply )
 				CON.Chat( ply, "Capture point failed to create (see console)." )
 			end
 		end
-	elseif op == OP.PLACE_SPAWN then
+	elseif op == EditorOperation.PLACE_SPAWN then
 		local teamId = net.ReadUInt( 3 )
 		local pos = okPlace()
 		if pos then
@@ -379,7 +367,7 @@ net.Receive( "con_editor", function( _, ply )
 				CON.Chat( ply, "Spawn point failed to create (see console)." )
 			end
 		end
-	elseif op == OP.PLACE_VEHICLE then
+	elseif op == EditorOperation.PLACE_VEHICLE then
 		local veh = net.ReadString()
 		local teamId = net.ReadUInt( 3 )
 		local pos = okPlace( true )
@@ -392,13 +380,13 @@ net.Receive( "con_editor", function( _, ply )
 				CON.Chat( ply, "Vehicle spawn failed to create (see console)." )
 			end
 		end
-	elseif op == OP.DELETE then
+	elseif op == EditorOperation.DELETE then
 		local e = readMarker()
 		if IsValid( e ) then
 			e:Remove()
 			confirmed( "Removed." )
 		end
-	elseif op == OP.MOVE then
+	elseif op == EditorOperation.MOVE then
 		local e = readMarker()
 		local isVehicle = IsValid( e ) and e:GetClass() == "contention_vehicle_spawn"
 		local pos = okPlace( isVehicle )
@@ -408,7 +396,7 @@ net.Receive( "con_editor", function( _, ply )
 			if e.ReassignLink then e:ReassignLink() end
 			confirmed( "Moved." )
 		end
-	elseif op == OP.ADJ_RADIUS then
+	elseif op == EditorOperation.ADJ_RADIUS then
 		local e = readMarker( true )
 		local sign = net.ReadBool()
 		if IsValid( e ) and e.SetNWFloat then
@@ -418,7 +406,7 @@ net.Receive( "con_editor", function( _, ply )
 			CON.Chat( ply, "Capture radius: " .. math.Round( r ) )
 			CON.Editor.Broadcast()
 		end
-	elseif op == OP.ADJ_TIME then
+	elseif op == EditorOperation.ADJ_TIME then
 		local e = readMarker( true )
 		local dir = net.ReadBool()
 		if IsValid( e ) then
@@ -427,7 +415,11 @@ net.Receive( "con_editor", function( _, ply )
 			e:SetNWFloat( "con_capturespeed", 1 / t )
 			CON.Chat( ply, "Capture time: " .. math.Round( t ) .. "s" )
 		end
-	elseif op == OP.SPAWN_BOTS then
+	elseif op == EditorOperation.SPAWN_BOTS then
+		if CON.GetConfig( "BotAllowed", true ) ~= true then
+			CON.Chat( ply, "Bots are disabled by the BotAllowed configuration." )
+			return
+		end
 		-- desired counts are the standing army: the count goes to ONE team
 		-- (no split) and accumulates on repeated presses. CON.Bots.Sync tops
 		-- the team up to that target with a 0.4s stagger per bot.
@@ -449,7 +441,7 @@ net.Receive( "con_editor", function( _, ply )
 		CON.Bots.desired[ teamId ] = want
 		CON.Bots.Sync()
 		CON.Chat( ply, string.format( "Bots queued: +%d %s (target %d, was %d).", count, teamName, want, base ) )
-	elseif op == OP.DELETE_BOTS then
+	elseif op == EditorOperation.DELETE_BOTS then
 		CON.Bots.desired[ CON.TEAM_COMBINE ] = 0
 		CON.Bots.desired[ CON.TEAM_RESISTANCE ] = 0
 		CON.Bots.Sync() -- kicks every registered bot + cancels queued spawns
@@ -458,17 +450,17 @@ net.Receive( "con_editor", function( _, ply )
 			if IsValid( bot ) then bot:Kick( "Bots removed" ) end
 		end
 		CON.Chat( ply, "All bots removed." )
-	elseif op == OP.SAVE then
+	elseif op == EditorOperation.SAVE then
 		if CON.Editor.Save() then
 			CON.Chat( ply, "Saved map data." )
 		end
-	elseif op == OP.LOAD then
+	elseif op == EditorOperation.LOAD then
 		CON.Editor.LoadMapData()
 		confirmed( "Attempted to load map data (see console for result)." )
-	elseif op == OP.WIPE then
+	elseif op == EditorOperation.WIPE then
 		CON.Editor.Wipe()
 		confirmed( "All placements cleared (unsaved)." )
-	elseif op == OP.RENUMBER then
+	elseif op == EditorOperation.RENUMBER then
 		for _, cp in ipairs( CON.Register.capture ) do
 			if IsValid( cp ) then cp:SetNWString( "con_name", "" ) end
 		end

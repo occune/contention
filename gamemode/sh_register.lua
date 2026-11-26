@@ -52,7 +52,7 @@ local function FindClassFiles( folder )
 	}
 
 	for _, s in ipairs( searches ) do
-		local files = file.Find( s[1], s[2] )
+		local files = file.Find( s[ 1 ], s[ 2 ] )
 		local names = {}
 
 		if istable( files ) then
