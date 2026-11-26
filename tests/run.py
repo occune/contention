@@ -73,7 +73,7 @@ def git_tracked_lua_files():
 guard_commands = [
     ("lua_check", ["tools/guards/lua_check.py", "."]),
     ("lua_balance", ["tools/guards/lua_balance.py"] + git_tracked_lua_files()),
-    ("deadscan", ["tools/guards/deadscan.py", "."]),
+    ("dead_code_scan", ["tools/guards/dead_code_scan.py", "."]),
 ]
 failed = False
 for guard_name, command in guard_commands:
