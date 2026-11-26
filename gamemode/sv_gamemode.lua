@@ -22,138 +22,138 @@ CON.Register = { capture = {}, spawn = {}, vehicle = {} } -- filled by entities
 local CFG = CON.Config
 
 local function GetKey( id )
-	return "con_tickets_" .. id
+        return "con_tickets_" .. id
 end
 
 function CON.UpdateTicketGlobals()
-	for _, t in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
-		SetGlobalInt( GetKey( t ), math.max( CON.Tickets[ t ] or 0, 0 ) )
-	end
+        for _, t in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
+                SetGlobalInt( GetKey( t ), math.max( CON.Tickets[ t ] or 0, 0 ) )
+        end
 end
 
 function CON.RegisterCapture( ent )
-	if table.HasValue( CON.Register.capture, ent ) then return end
-	table.insert( CON.Register.capture, ent )
+        if table.HasValue( CON.Register.capture, ent ) then return end
+        table.insert( CON.Register.capture, ent )
 end
 
 function CON.RegisterSpawn( ent )
-	if table.HasValue( CON.Register.spawn, ent ) then return end
-	table.insert( CON.Register.spawn, ent )
+        if table.HasValue( CON.Register.spawn, ent ) then return end
+        table.insert( CON.Register.spawn, ent )
 end
 
 function CON.RegisterVehicleSpawn( ent )
-	if table.HasValue( CON.Register.vehicle, ent ) then return end
-	table.insert( CON.Register.vehicle, ent )
+        if table.HasValue( CON.Register.vehicle, ent ) then return end
+        table.insert( CON.Register.vehicle, ent )
 end
 
 function CON.GetCapturePoints()
-	local out = {}
-	for _, e in ipairs( CON.Register.capture ) do
-		if IsValid( e ) then table.insert( out, e ) end
-	end
-	return out
+        local out = {}
+        for _, e in ipairs( CON.Register.capture ) do
+                if IsValid( e ) then table.insert( out, e ) end
+        end
+        return out
 end
 
 function CON.CountFlags( teamId )
-	local n = 0
-	for _, cp in ipairs( CON.GetCapturePoints() ) do
-		if cp:GetNWInt( "con_owner", 0 ) == teamId then n = n + 1 end
-	end
-	return n
+        local n = 0
+        for _, cp in ipairs( CON.GetCapturePoints() ) do
+                if cp:GetNWInt( "con_owner", 0 ) == teamId then n = n + 1 end
+        end
+        return n
 end
 
 -- Teams ---------------------------------------------------------------------
 function CON.SetupTeams()
-	team.SetUp( CON.TEAM_COMBINE, "Combine", CON.Colors[ CON.TEAM_COMBINE ] )
-	team.SetUp( CON.TEAM_RESISTANCE, "Resistance", CON.Colors[ CON.TEAM_RESISTANCE ] )
+        team.SetUp( CON.TEAM_COMBINE, "Combine", CON.Colors[ CON.TEAM_COMBINE ] )
+        team.SetUp( CON.TEAM_RESISTANCE, "Resistance", CON.Colors[ CON.TEAM_RESISTANCE ] )
 end
 CON.SetupTeams()
 
 -- Round lifecycle -----------------------------------------------------------
 function CON.CleanupDynamic()
-	-- support turrets are real floor-turret NPCs; only OURS carry a con_owner
-	-- (never touches one an admin spawned outside the mode)
-	for _, e in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
-		if e:GetNWInt( "con_owner", 0 ) ~= 0 then e:Remove() end
-	end
-	for _, c in ipairs( { "contention_ammo_crate", "contention_respawn_beacon" } ) do
-		for _, e in ipairs( ents.FindByClass( c ) ) do e:Remove() end
-	end
-	CON.Vehicles.Cleanup()
-	-- Combine air support: the Think hook only prunes gunships on expiry,
-	-- so without this they survive a con_restart into the fresh round
-	if CON.AirSupport and CON.AirSupport.Cleanup then
-		CON.AirSupport.Cleanup()
-	end
-	-- same owed to the headcrab swarm: tracked crabs and falling shells
-	-- both die with the round, nothing feral carries over
-	if CON.Swarm and CON.Swarm.Cleanup then
-		CON.Swarm.Cleanup()
-	end
-	-- Resistance antlion groups expire with the round as well.
-	if CON.AntlionSupport and CON.AntlionSupport.Cleanup then
-		CON.AntlionSupport.Cleanup()
-	end
+        -- support turrets are real floor-turret NPCs; only OURS carry a con_owner
+        -- (never touches one an admin spawned outside the mode)
+        for _, e in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
+                if e:GetNWInt( "con_owner", 0 ) ~= 0 then e:Remove() end
+        end
+        for _, c in ipairs( { "contention_ammo_crate", "contention_respawn_beacon" } ) do
+                for _, e in ipairs( ents.FindByClass( c ) ) do e:Remove() end
+        end
+        CON.Vehicles.Cleanup()
+        -- Combine air support: the Think hook only prunes gunships on expiry,
+        -- so without this they survive a con_restart into the fresh round
+        if CON.AirSupport and CON.AirSupport.Cleanup then
+                CON.AirSupport.Cleanup()
+        end
+        -- same owed to the headcrab swarm: tracked crabs and falling shells
+        -- both die with the round, nothing feral carries over
+        if CON.Swarm and CON.Swarm.Cleanup then
+                CON.Swarm.Cleanup()
+        end
+        -- Resistance antlion groups expire with the round as well.
+        if CON.AntlionSupport and CON.AntlionSupport.Cleanup then
+                CON.AntlionSupport.Cleanup()
+        end
 end
 
 function CON.StartRound()
-	CON.CleanupDynamic()
-	CON.Tickets[ CON.TEAM_COMBINE ] = CFG.StartTickets
-	CON.Tickets[ CON.TEAM_RESISTANCE ] = CFG.StartTickets
-	CON.UpdateTicketGlobals()
-	CON.Round = { state = 1, startedAt = CurTime(), winner = 0, overAt = 0 }
-	SetGlobalInt( "con_round_state", 1 )
-	SetGlobalFloat( "con_round_endat", CurTime() + CFG.RoundTime )
-	SetGlobalInt( "con_round_winner", 0 )
-	CON.ResetFlags()
+        CON.CleanupDynamic()
+        CON.Tickets[ CON.TEAM_COMBINE ] = CFG.StartTickets
+        CON.Tickets[ CON.TEAM_RESISTANCE ] = CFG.StartTickets
+        CON.UpdateTicketGlobals()
+        CON.Round = { state = 1, startedAt = CurTime(), winner = 0, overAt = 0 }
+        SetGlobalInt( "con_round_state", 1 )
+        SetGlobalFloat( "con_round_endat", CurTime() + CFG.RoundTime )
+        SetGlobalInt( "con_round_winner", 0 )
+        CON.ResetFlags()
 
-	for _, ply in ipairs( player.GetAll() ) do
-		ply.conSpawnChosen = nil
-		ply.conReady = false
-		-- PlayerDeath consumes conTeamSwitch only inside an active round,
-		-- so a warmup-picker's pick-kill leaves the flag stale past this
-		-- gate - without the reset here their first active-round death
-		-- would dodge a ticket it actually owed (fresh joins now pick a
-		-- side during warmup through the join menu by design)
-		ply.conTeamSwitch = nil
-		-- release any live Zeus editor session so the frozen body rejoins
-		if ply:GetNWBool( "con_editing", false ) then
-			-- restore the despawned editor body, then the combat respawn
-			-- below puts them back in the world properly
-			CON.EditorEndSession( ply )
-		end
-		-- Battle Points and elite selections belong to one round.
-		if CON.ClearEliteState then CON.ClearEliteState( ply, true ) end
-		if CON.IsCombatTeam( ply:Team() ) then ply:Spawn() end
-	end
+        for _, ply in ipairs( player.GetAll() ) do
+                ply.conSpawnChosen = nil
+                ply.conReady = false
+                -- PlayerDeath consumes conTeamSwitch only inside an active round,
+                -- so a warmup-picker's pick-kill leaves the flag stale past this
+                -- gate - without the reset here their first active-round death
+                -- would dodge a ticket it actually owed (fresh joins now pick a
+                -- side during warmup through the join menu by design)
+                ply.conTeamSwitch = nil
+                -- release any live Zeus editor session so the frozen body rejoins
+                if ply:GetNWBool( "con_editing", false ) then
+                        -- restore the despawned editor body, then the combat respawn
+                        -- below puts them back in the world properly
+                        CON.EditorEndSession( ply )
+                end
+                -- Battle Points and elite selections belong to one round.
+                if CON.ClearEliteState then CON.ClearEliteState( ply, true ) end
+                if CON.IsCombatTeam( ply:Team() ) then ply:Spawn() end
+        end
 
-	CON.ChatAll( "Conquest started! Capture and hold control points to bleed the enemy tickets." )
-	hook.Run( "ContentionRoundStart" )
+        CON.ChatAll( "Conquest started! Capture and hold control points to bleed the enemy tickets." )
+        hook.Run( "ContentionRoundStart" )
 end
 
 function CON.EndRound( winner )
-	if CON.Round.state ~= 1 then return end
-	CON.Round.state = 2
-	CON.Round.winner = winner or 0
-	CON.Round.overAt = CurTime()
-	SetGlobalInt( "con_round_state", 2 )
-	SetGlobalInt( "con_round_winner", CON.Round.winner )
-	SetGlobalFloat( "con_round_endat", 0 )
-	if CON.Round.winner == 0 then
-		CON.ChatAll( "The round ended in a draw." )
-	else
-		CON.ChatAll( CON.TeamName( CON.Round.winner ) .. " has won the round!" )
-	end
-	hook.Run( "ContentionRoundEnd", CON.Round.winner )
+        if CON.Round.state ~= 1 then return end
+        CON.Round.state = 2
+        CON.Round.winner = winner or 0
+        CON.Round.overAt = CurTime()
+        SetGlobalInt( "con_round_state", 2 )
+        SetGlobalInt( "con_round_winner", CON.Round.winner )
+        SetGlobalFloat( "con_round_endat", 0 )
+        if CON.Round.winner == 0 then
+                CON.ChatAll( "The round ended in a draw." )
+        else
+                CON.ChatAll( CON.TeamName( CON.Round.winner ) .. " has won the round!" )
+        end
+        hook.Run( "ContentionRoundEnd", CON.Round.winner )
 end
 
 function CON.RestartRound( delay )
-	timer.Simple( delay or 8, function()
-		-- the next round also honours the minimum-team rule: instead of
-		-- launching immediately it re-enters the waiting state and opens
-		-- once both sides reach the population requirement
-		if CON.Round.state == 2 then CON.WaitForRound() end
-	end )
+        timer.Simple( delay or 8, function()
+                -- the next round also honours the minimum-team rule: instead of
+                -- launching immediately it re-enters the waiting state and opens
+                -- once both sides reach the population requirement
+                if CON.Round.state == 2 then CON.WaitForRound() end
+        end )
 end
 
 -- Minimum team population -----------------------------------------------------
@@ -162,20 +162,20 @@ end
 -- NextBot bots occupy real player slots. The requirement is clamped to what
 -- the server can actually hold so a small-slot server is never locked out.
 function CON.CountCombatTeam( teamId )
-	local n = 0
-	for _, ply in ipairs( player.GetAll() ) do
-		if ply:Team() == teamId then n = n + 1 end
-	end
-	return n
+        local n = 0
+        for _, ply in ipairs( player.GetAll() ) do
+                if ply:Team() == teamId then n = n + 1 end
+        end
+        return n
 end
 
 function CON.TeamsReadyForRound()
-	local need = math.min( CFG.MinPlayersPerTeam or 10, math.max( 1, math.floor( ( game.MaxPlayers() - 2 ) / 2 ) ) )
-	SetGlobalInt( "con_wait_need", need )
-	for _, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
-		if CON.CountCombatTeam( teamId ) < need then return false end
-	end
-	return true
+        local need = math.min( CFG.MinPlayersPerTeam or 10, math.max( 1, math.floor( ( game.MaxPlayers() - 2 ) / 2 ) ) )
+        SetGlobalInt( "con_wait_need", need )
+        for _, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
+                if CON.CountCombatTeam( teamId ) < need then return false end
+        end
+        return true
 end
 
 -- Waiting state: the round global stays 0 (warmup) - the HUD shows a
@@ -183,100 +183,100 @@ end
 -- pick classes - while a 2s poll opens the round the moment both sides
 -- qualify. Chat keeps everyone posted about the deficit.
 function CON.WaitForRound()
-	CON.Round = { state = 0, startedAt = 0, winner = 0, overAt = 0 }
-	SetGlobalInt( "con_round_state", 0 )
-	SetGlobalFloat( "con_round_endat", 0 )
-	SetGlobalInt( "con_round_winner", 0 )
-	CON.Tickets[ CON.TEAM_COMBINE ] = 0
-	CON.Tickets[ CON.TEAM_RESISTANCE ] = 0
-	CON.UpdateTicketGlobals()
+        CON.Round = { state = 0, startedAt = 0, winner = 0, overAt = 0 }
+        SetGlobalInt( "con_round_state", 0 )
+        SetGlobalFloat( "con_round_endat", 0 )
+        SetGlobalInt( "con_round_winner", 0 )
+        CON.Tickets[ CON.TEAM_COMBINE ] = 0
+        CON.Tickets[ CON.TEAM_RESISTANCE ] = 0
+        CON.UpdateTicketGlobals()
 
-	local announced = 0
-	timer.Remove( "contention_roundwait" )
-	timer.Create( "contention_roundwait", 2, 0, function()
-		if CON.Round.state ~= 0 then
-			timer.Remove( "contention_roundwait" )
-			return
-		end
-		if not CON.TeamsReadyForRound() then
-			if CurTime() - announced > 20 then
-				announced = CurTime()
-				CON.ChatAll( string.format( "Waiting for players - Combine %d, Resistance %d. The round timer starts when both sides field %d.",
-					CON.CountCombatTeam( CON.TEAM_COMBINE ),
-					CON.CountCombatTeam( CON.TEAM_RESISTANCE ),
-					GetGlobalInt( "con_wait_need", CFG.MinPlayersPerTeam or 10 ) ) )
-			end
-			return
-		end
-		timer.Remove( "contention_roundwait" )
-		CON.StartRound()
-	end )
+        local announced = 0
+        timer.Remove( "contention_roundwait" )
+        timer.Create( "contention_roundwait", 2, 0, function()
+                if CON.Round.state ~= 0 then
+                        timer.Remove( "contention_roundwait" )
+                        return
+                end
+                if not CON.TeamsReadyForRound() then
+                        if CurTime() - announced > 20 then
+                                announced = CurTime()
+                                CON.ChatAll( string.format( "Waiting for players - Combine %d, Resistance %d. The round timer starts when both sides field %d.",
+                                        CON.CountCombatTeam( CON.TEAM_COMBINE ),
+                                        CON.CountCombatTeam( CON.TEAM_RESISTANCE ),
+                                        GetGlobalInt( "con_wait_need", CFG.MinPlayersPerTeam or 10 ) ) )
+                        end
+                        return
+                end
+                timer.Remove( "contention_roundwait" )
+                CON.StartRound()
+        end )
 end
 
 -- Chat helpers --------------------------------------------------------------
 function CON.ChatAll( msg )
-	for _, ply in ipairs( player.GetAll() ) do
-		ply:ChatPrint( "[Contention] " .. msg )
-	end
-	print( "[Contention] " .. msg )
+        for _, ply in ipairs( player.GetAll() ) do
+                ply:ChatPrint( "[Contention] " .. msg )
+        end
+        print( "[Contention] " .. msg )
 end
 
 function CON.CenterNotifyAll( msg, life )
-	net.Start( "con_notify" )
-	net.WriteString( msg )
-	net.WriteFloat( life or 4 )
-	net.Broadcast()
+        net.Start( "con_notify" )
+        net.WriteString( msg )
+        net.WriteFloat( life or 4 )
+        net.Broadcast()
 end
 
 function CON.Chat( ply, msg )
-	if IsValid( ply ) then ply:ChatPrint( "[Contention] " .. msg ) end
+        if IsValid( ply ) then ply:ChatPrint( "[Contention] " .. msg ) end
 end
 
 -- Tickets -------------------------------------------------------------------
 function CON.AddTickets( teamId, delta )
-	CON.Tickets[ teamId ] = math.max( ( CON.Tickets[ teamId ] or 0 ) + delta, 0 )
-	CON.UpdateTicketGlobals()
+        CON.Tickets[ teamId ] = math.max( ( CON.Tickets[ teamId ] or 0 ) + delta, 0 )
+        CON.UpdateTicketGlobals()
 end
 
 local bleedAccum = 0
 
 function GM:Think()
-	if CON.Round.state ~= 1 then return end
+        if CON.Round.state ~= 1 then return end
 
-	local timeLeft = GetGlobalFloat( "con_round_endat", 0 ) - CurTime()
-	if timeLeft <= 0 then
-		local a = CON.Tickets[ CON.TEAM_COMBINE ]
-		local b = CON.Tickets[ CON.TEAM_RESISTANCE ]
-		if a > b then
-			CON.EndRound( CON.TEAM_COMBINE )
-		elseif b > a then
-			CON.EndRound( CON.TEAM_RESISTANCE )
-		else
-			CON.EndRound( 0 )
-		end
-		CON.RestartRound( 10 )
-		return
-	end
+        local timeLeft = GetGlobalFloat( "con_round_endat", 0 ) - CurTime()
+        if timeLeft <= 0 then
+                local a = CON.Tickets[ CON.TEAM_COMBINE ]
+                local b = CON.Tickets[ CON.TEAM_RESISTANCE ]
+                if a > b then
+                        CON.EndRound( CON.TEAM_COMBINE )
+                elseif b > a then
+                        CON.EndRound( CON.TEAM_RESISTANCE )
+                else
+                        CON.EndRound( 0 )
+                end
+                CON.RestartRound( 10 )
+                return
+        end
 
-	bleedAccum = bleedAccum + FrameTime()
-	if bleedAccum >= CFG.BleedInterval then
-		bleedAccum = 0
-		local f1 = CON.CountFlags( CON.TEAM_COMBINE )
-		local f2 = CON.CountFlags( CON.TEAM_RESISTANCE )
-		if f1 > f2 then
-			CON.AddTickets( CON.TEAM_RESISTANCE, -CFG.TicketsPerFlagAdvantage * ( f1 - f2 ) )
-		elseif f2 > f1 then
-			CON.AddTickets( CON.TEAM_COMBINE, -CFG.TicketsPerFlagAdvantage * ( f2 - f1 ) )
-		end
+        bleedAccum = bleedAccum + FrameTime()
+        if bleedAccum >= CFG.BleedInterval then
+                bleedAccum = 0
+                local f1 = CON.CountFlags( CON.TEAM_COMBINE )
+                local f2 = CON.CountFlags( CON.TEAM_RESISTANCE )
+                if f1 > f2 then
+                        CON.AddTickets( CON.TEAM_RESISTANCE, -CFG.TicketsPerFlagAdvantage * ( f1 - f2 ) )
+                elseif f2 > f1 then
+                        CON.AddTickets( CON.TEAM_COMBINE, -CFG.TicketsPerFlagAdvantage * ( f2 - f1 ) )
+                end
 
-		if CON.Tickets[ CON.TEAM_COMBINE ] <= 0 then
-			CON.EndRound( CON.TEAM_RESISTANCE )
-			CON.RestartRound( 10 )
-		elseif CON.Tickets[ CON.TEAM_RESISTANCE ] <= 0 then
-			CON.EndRound( CON.TEAM_COMBINE )
-			CON.RestartRound( 10 )
-		end
-	end
+                if CON.Tickets[ CON.TEAM_COMBINE ] <= 0 then
+                        CON.EndRound( CON.TEAM_RESISTANCE )
+                        CON.RestartRound( 10 )
+                elseif CON.Tickets[ CON.TEAM_RESISTANCE ] <= 0 then
+                        CON.EndRound( CON.TEAM_COMBINE )
+                        CON.RestartRound( 10 )
+                end
+        end
 end
 
 -- Overlap ghosting ------------------------------------------------------------
@@ -286,156 +286,156 @@ end
 -- living combat player whose hull intersects another's is rendered translucent
 -- until they clear each other again.
 local function hullsOverlap( a, b )
-	local pa, pb = a:GetPos(), b:GetPos()
-	if math.abs( pa.x - pb.x ) >= 32 then return false end
-	if math.abs( pa.y - pb.y ) >= 32 then return false end
-	return math.abs( pa.z - pb.z ) < 72
+        local pa, pb = a:GetPos(), b:GetPos()
+        if math.abs( pa.x - pb.x ) >= 32 then return false end
+        if math.abs( pa.y - pb.y ) >= 32 then return false end
+        return math.abs( pa.z - pb.z ) < 72
 end
 
 timer.Create( "contention_ghost_overlap", 0.33, 0, function()
-	local living = {}
-	for _, e in ipairs( player.GetAll() ) do
-		if e:Alive() and CON.IsCombatTeam( e:Team() ) then table.insert( living, e ) end
-	end
+        local living = {}
+        for _, e in ipairs( player.GetAll() ) do
+                if e:Alive() and CON.IsCombatTeam( e:Team() ) then table.insert( living, e ) end
+        end
 
-	local ghosted = {}
+        local ghosted = {}
 
-	-- live-tester follow-up: ghosted bots kept knotting INSIDE each other --
-	-- transparency fixes the look, not the overlapping hulls. Overlapping
-	-- bot pairs get a horizontal separation impulse each pass; humans keep
-	-- control of their own movement.
-	local function shove( e, from )
-		if not e:IsBot() or not e:OnGround() then return end
-		local push = e:GetPos() - from:GetPos()
-		push.z = 0
-		if push:LengthSqr() < 1 then push = VectorRand() end
-		push:Normalize()
-		-- Player:SetVelocity is additive for players; offsetting by current
-		-- horizontal speed keeps this a steady ~220u/s kick either way
-		local cur = e:GetVelocity()
-		e:SetVelocity( push * 220 - Vector( cur.x, cur.y, 0 ) )
-	end
+        -- live-tester follow-up: ghosted bots kept knotting INSIDE each other --
+        -- transparency fixes the look, not the overlapping hulls. Overlapping
+        -- bot pairs get a horizontal separation impulse each pass; humans keep
+        -- control of their own movement.
+        local function shove( e, from )
+                if not e:IsBot() or not e:OnGround() then return end
+                local push = e:GetPos() - from:GetPos()
+                push.z = 0
+                if push:LengthSqr() < 1 then push = VectorRand() end
+                push:Normalize()
+                -- Player:SetVelocity is additive for players; offsetting by current
+                -- horizontal speed keeps this a steady ~220u/s kick either way
+                local cur = e:GetVelocity()
+                e:SetVelocity( push * 220 - Vector( cur.x, cur.y, 0 ) )
+        end
 
-	-- second layer: pairs that stay fused out-walk the shove when both keep
-	-- pressing toward the same objective (shared-route piles), so knots get
-	-- a POSITIONAL fix after they refuse to separate on their own
-	local function separate( e, other )
-		local pos = e:GetPos()
-		local dirs = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } }
-		for _, d in ipairs( dirs ) do
-			local cand = pos + Vector( d[ 1 ] * 60, d[ 2 ] * 60, 0 )
-			local tr = util.TraceHull( {
-				start = pos + Vector( 0, 0, 4 ),
-				endpos = cand + Vector( 0, 0, 4 ),
-				mins = Vector( -16, -16, 0 ),
-				maxs = Vector( 16, 16, 72 ),
-				mask = MASK_SOLID,
-				filter = { e, other },
-			} )
-			if not tr.StartSolid and not tr.Hit then
-				e:SetPos( cand )
-				local cur = e:GetVelocity()
-				e:SetVelocity( -Vector( cur.x, cur.y, 0 ) )
-				return true
-			end
-		end
-		return false
-	end
+        -- second layer: pairs that stay fused out-walk the shove when both keep
+        -- pressing toward the same objective (shared-route piles), so knots get
+        -- a POSITIONAL fix after they refuse to separate on their own
+        local function separate( e, other )
+                local pos = e:GetPos()
+                local dirs = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } }
+                for _, d in ipairs( dirs ) do
+                        local cand = pos + Vector( d[ 1 ] * 60, d[ 2 ] * 60, 0 )
+                        local tr = util.TraceHull( {
+                                start = pos + Vector( 0, 0, 4 ),
+                                endpos = cand + Vector( 0, 0, 4 ),
+                                mins = Vector( -16, -16, 0 ),
+                                maxs = Vector( 16, 16, 72 ),
+                                mask = MASK_SOLID,
+                                filter = { e, other },
+                        } )
+                        if not tr.StartSolid and not tr.Hit then
+                                e:SetPos( cand )
+                                local cur = e:GetVelocity()
+                                e:SetVelocity( -Vector( cur.x, cur.y, 0 ) )
+                                return true
+                        end
+                end
+                return false
+        end
 
-	for i = 1, #living do
-		for j = i + 1, #living do
-			local a, b = living[ i ], living[ j ]
-			if hullsOverlap( a, b ) then
-				ghosted[ a ] = true
-				ghosted[ b ] = true
-				shove( a, b )
-				shove( b, a )
-				a.conOverlapSince = a.conOverlapSince or CurTime()
-				b.conOverlapSince = b.conOverlapSince or CurTime()
-				-- fused for over a second: hard-untangle ONE of the pair
-				-- (bots only, humans are in control of their own body)
-				local mover = ( a:IsBot() and a ) or ( b:IsBot() and b )
-				if mover and CurTime() - ( mover.conOverlapSince or CurTime() ) > 1.2 then
-					separate( mover, ( mover == a ) and b or a )
-					mover.conOverlapSince = CurTime()
-				end
-			end
-		end
-	end
+        for i = 1, #living do
+                for j = i + 1, #living do
+                        local a, b = living[ i ], living[ j ]
+                        if hullsOverlap( a, b ) then
+                                ghosted[ a ] = true
+                                ghosted[ b ] = true
+                                shove( a, b )
+                                shove( b, a )
+                                a.conOverlapSince = a.conOverlapSince or CurTime()
+                                b.conOverlapSince = b.conOverlapSince or CurTime()
+                                -- fused for over a second: hard-untangle ONE of the pair
+                                -- (bots only, humans are in control of their own body)
+                                local mover = ( a:IsBot() and a ) or ( b:IsBot() and b )
+                                if mover and CurTime() - ( mover.conOverlapSince or CurTime() ) > 1.2 then
+                                        separate( mover, ( mover == a ) and b or a )
+                                        mover.conOverlapSince = CurTime()
+                                end
+                        end
+                end
+        end
 
-	-- separated pairs drop their fuse clocks
-	for _, e in ipairs( living ) do
-		if not ghosted[ e ] and e.conOverlapSince then e.conOverlapSince = nil end
-	end
+        -- separated pairs drop their fuse clocks
+        for _, e in ipairs( living ) do
+                if not ghosted[ e ] and e.conOverlapSince then e.conOverlapSince = nil end
+        end
 
-	-- only touch rendering on state changes so a stable overlap never
-	-- re-networks color updates
-	local function setGhost( e, ghost )
-		e.conGhost = ghost and true or nil
-		e:SetRenderMode( ghost and RENDERMODE_TRANSALPHA or RENDERMODE_NORMAL )
-		e:SetColor( ghost and Color( 255, 255, 255, 70 ) or color_white )
-	end
+        -- only touch rendering on state changes so a stable overlap never
+        -- re-networks color updates
+        local function setGhost( e, ghost )
+                e.conGhost = ghost and true or nil
+                e:SetRenderMode( ghost and RENDERMODE_TRANSALPHA or RENDERMODE_NORMAL )
+                e:SetColor( ghost and Color( 255, 255, 255, 70 ) or color_white )
+        end
 
-	for _, e in ipairs( living ) do
-		if ghosted[ e ] and not e.conGhost then
-			setGhost( e, true )
-		elseif not ghosted[ e ] and e.conGhost then
-			setGhost( e, false )
-		end
-	end
+        for _, e in ipairs( living ) do
+                if ghosted[ e ] and not e.conGhost then
+                        setGhost( e, true )
+                elseif not ghosted[ e ] and e.conGhost then
+                        setGhost( e, false )
+                end
+        end
 
-	-- dead or respawned entities drop any ghost state they were carrying
-	for _, e in ipairs( player.GetAll() ) do
-		if e.conGhost and ( not e:Alive() or not CON.IsCombatTeam( e:Team() ) ) then
-			setGhost( e, false )
-		end
-		if e.conOverlapSince and ( not e:Alive() or not CON.IsCombatTeam( e:Team() ) ) then
-			e.conOverlapSince = nil
-		end
-	end
+        -- dead or respawned entities drop any ghost state they were carrying
+        for _, e in ipairs( player.GetAll() ) do
+                if e.conGhost and ( not e:Alive() or not CON.IsCombatTeam( e:Team() ) ) then
+                        setGhost( e, false )
+                end
+                if e.conOverlapSince and ( not e:Alive() or not CON.IsCombatTeam( e:Team() ) ) then
+                        e.conOverlapSince = nil
+                end
+        end
 end )
 
 -- Loadout -------------------------------------------------------------------
 -- Reserves for the stock HL2 sidearm entries (engine SWEPs carry no
 -- ContentionReserve); keyed by weapon class.
 local HL2_RESERVES = {
-	["weapon_pistol"] = 72,
-	["weapon_frag"] = 3,
+        ["weapon_pistol"] = 72,
+        ["weapon_frag"] = 3,
 }
 
 function CON.GiveLoadout( ply )
-	local classId = CON.GetEffectiveClassId( ply )
-	local teamId = ply:Team()
-	ply:StripWeapons()
-	ply:StripAmmo()
+        local classId = CON.GetEffectiveClassId( ply )
+        local teamId = ply:Team()
+        ply:StripWeapons()
+        ply:StripAmmo()
 
-	local primary
-	for _, wepClass in ipairs( CON.OrderLoadout( classId, teamId, ply.conPrim ) ) do
-		local wep = ply:Give( wepClass )
-		if IsValid( wep ) then
-			local reserve = wep.ContentionReserve or HL2_RESERVES[ wepClass ]
-			local at = wep:GetPrimaryAmmoType()
-			if reserve and at and at >= 0 then
-				if HL2_RESERVES[ wepClass ] then
-					-- SET, not top: the engine's own give ALSO applies its
-					-- default-ammo grant on top of ours (build-56 diag: the
-					-- pistol landed 72 + 160 of engine default, the frag
-					-- landed 3 + 1), so adding would double-count
-					ply:SetAmmo( reserve, at )
-				else
-					ply:GiveAmmo( reserve, at, true )
-				end
-			end
-			-- deterministic first mag for the engine sidearms: fill to clip
-			-- size right away (frags carry no clip and skip this)
-			if HL2_RESERVES[ wepClass ] and wep:GetMaxClip1() > 0 then
-				wep:SetClip1( wep:GetMaxClip1() )
-			end
-			if not primary then primary = wepClass end
-		end
-	end
+        local primary
+        for _, wepClass in ipairs( CON.OrderLoadout( classId, teamId, ply.conPrim ) ) do
+                local wep = ply:Give( wepClass )
+                if IsValid( wep ) then
+                        local reserve = wep.ContentionReserve or HL2_RESERVES[ wepClass ]
+                        local at = wep:GetPrimaryAmmoType()
+                        if reserve and at and at >= 0 then
+                                if HL2_RESERVES[ wepClass ] then
+                                        -- SET, not top: the engine's own give ALSO applies its
+                                        -- default-ammo grant on top of ours (build-56 diag: the
+                                        -- pistol landed 72 + 160 of engine default, the frag
+                                        -- landed 3 + 1), so adding would double-count
+                                        ply:SetAmmo( reserve, at )
+                                else
+                                        ply:GiveAmmo( reserve, at, true )
+                                end
+                        end
+                        -- deterministic first mag for the engine sidearms: fill to clip
+                        -- size right away (frags carry no clip and skip this)
+                        if HL2_RESERVES[ wepClass ] and wep:GetMaxClip1() > 0 then
+                                wep:SetClip1( wep:GetMaxClip1() )
+                        end
+                        if not primary then primary = wepClass end
+                end
+        end
 
-	if primary then ply:SelectWeapon( primary ) end
+        if primary then ply:SelectWeapon( primary ) end
 end
 
 -- Shared NPC-vs-vehicle relation sweep: turret, air support and the headcrab
@@ -443,16 +443,16 @@ end
 -- owned ones match-or-hate, priority 90, self excluded). One sweep keeps the
 -- copies from drifting; each caller passes its own owner-0 disposition.
 function CON.RelateNPCToVehicles( ent, teamId, neutralDisp )
-	for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
-		if other ~= ent then
-			local otherOwner = other.GetNWInt and other:GetNWInt( "con_owner", 0 ) or 0
-			if otherOwner == 0 then
-				ent:AddEntityRelationship( other, neutralDisp, 90 )
-			else
-				ent:AddEntityRelationship( other, otherOwner == teamId and D_LI or D_HT, 90 )
-			end
-		end
-	end
+        for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
+                if other ~= ent then
+                        local otherOwner = other.GetNWInt and other:GetNWInt( "con_owner", 0 ) or 0
+                        if otherOwner == 0 then
+                                ent:AddEntityRelationship( other, neutralDisp, 90 )
+                        else
+                                ent:AddEntityRelationship( other, otherOwner == teamId and D_LI or D_HT, 90 )
+                        end
+                end
+        end
 end
 
 -- Support turret -------------------------------------------------------------
@@ -461,235 +461,231 @@ end
 -- bots and our vehicles) and settle placer bookkeeping whenever a turret
 -- leaves the world for any reason.
 function CON.TurretRelations()
-	for _, t in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
-		local teamId = t:GetNWInt( "con_owner", 0 )
-		if teamId ~= 0 then
-			for _, ply in ipairs( player.GetAll() ) do
-				if CON.IsCombatTeam( ply:Team() ) then
-					t:AddEntityRelationship( ply, ply:Team() == teamId and D_LI or D_HT, 99 )
-				end
-			end
-			-- vehicles are prop-based scripted ents; the shared sweep covers
-			-- them. NEUTRAL vehicles (owner 0, e.g. an unteammed helicopter
-			-- marker) must NOT read D_HT or every deployed turret blasts
-			-- parked unclaimed helis (live report: "bots attack it (its
-			-- neutral)") - the sweep's D_NU argument carries that lesson
-			CON.RelateNPCToVehicles( t, teamId, D_NU )
-		end
-	end
+        for _, t in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
+                local teamId = t:GetNWInt( "con_owner", 0 )
+                if teamId ~= 0 then
+                        CON.RelateNPCToPlayers( t, teamId )
+                        -- vehicles are prop-based scripted ents; the shared sweep covers
+                        -- them. NEUTRAL vehicles (owner 0, e.g. an unteammed helicopter
+                        -- marker) must NOT read D_HT or every deployed turret blasts
+                        -- parked unclaimed helis (live report: "bots attack it (its
+                        -- neutral)") - the sweep's D_NU argument carries that lesson
+                        CON.RelateNPCToVehicles( t, teamId, D_NU )
+                end
+        end
 end
 
 timer.Create( "contention_turret_relations", 4, 0, function()
-	CON.TurretRelations()
+        CON.TurretRelations()
 end )
 
 hook.Add( "EntityRemoved", "contention_turret_account", function( ent )
-	if not ent.conContention then return end
-	local placer = ent.conContention
-	if IsValid( placer ) then
-		placer:SetNWInt( "con_turrets", math.max( 0, placer:GetNWInt( "con_turrets", 0 ) - 1 ) )
-	end
+        if not ent.conContention then return end
+        local placer = ent.conContention
+        if IsValid( placer ) then
+                placer:SetNWInt( "con_turrets", math.max( 0, placer:GetNWInt( "con_turrets", 0 ) - 1 ) )
+        end
 end )
 
 -- Used by the ammo pack crate's resupply pulse.
 local REFILL = {
-	["SMG1"] = 120,
-	["AR2"] = 90,
-	["RPG_Round"] = 4,
-	["Buckshot"] = 32,
-	["357"] = 18,
-	["Pistol"] = 72,
-	["Grenade"] = 3,
+        ["SMG1"] = 120,
+        ["AR2"] = 90,
+        ["RPG_Round"] = 4,
+        ["Buckshot"] = 32,
+        ["357"] = 18,
+        ["Pistol"] = 72,
+        ["Grenade"] = 3,
 }
 
 function CON.RefillPlayerAmmo( ply )
-	if not IsValid( ply ) or not ply:Alive() then return end
-	for ammo, amount in pairs( REFILL ) do
-		local cur = ply:GetAmmoCount( ammo )
-		ply:GiveAmmo( amount, ammo, true )
-		if ply:GetAmmoCount( ammo ) < cur then
-			ply:GiveAmmo( cur, ammo, true ) -- never reduce existing reserves
-		end
-	end
-	for _, wep in ipairs( ply:GetWeapons() ) do
-		if IsValid( wep ) and wep.ContentionGun then
-			wep:SetClip1( wep:GetMaxClip1() )
-		end
-	end
+        if not IsValid( ply ) or not ply:Alive() then return end
+        for ammo, amount in pairs( REFILL ) do
+                local cur = ply:GetAmmoCount( ammo )
+                ply:GiveAmmo( amount, ammo, true )
+                if ply:GetAmmoCount( ammo ) < cur then
+                        ply:GiveAmmo( cur, ammo, true ) -- never reduce existing reserves
+                end
+        end
+        for _, wep in ipairs( ply:GetWeapons() ) do
+                if IsValid( wep ) and wep.ContentionGun then
+                        wep:SetClip1( wep:GetMaxClip1() )
+                end
+        end
 end
 
 -- Player hooks --------------------------------------------------------------
 function GM:PlayerInitialSpawn( ply )
-	-- team balance: a spawned bot joins its queued side (CON.BotsTakePending,
-	-- sv_bots middleware over CreateNextBot), an un-queued bot auto-balances
-	-- to the lower-count side, a fresh join of an existing combat team keeps
-	-- its side - and a fresh HUMAN join is left team 0 on purpose: the join
-	-- menu (cl_teamselect) turns the decision over to the joiner via
-	-- "PLAY AS RESISTANCE / PLAY AS COMBINE", the old silent lower-count
-	-- assignment chose for them with no say in it. con_team's first-pick
-	-- branch below resolves the menu.
-	local pending = CON.BotsTakePending( ply )
-	if pending then
-		ply:SetTeam( pending )
-	elseif ply:IsBot() then
-		local n1 = 0
-		local n2 = 0
-		for _, other in ipairs( player.GetAll() ) do
-			if other ~= ply then
-				if other:Team() == CON.TEAM_COMBINE then n1 = n1 + 1 end
-				if other:Team() == CON.TEAM_RESISTANCE then n2 = n2 + 1 end
-			end
-		end
-		ply:SetTeam( n1 <= n2 and CON.TEAM_COMBINE or CON.TEAM_RESISTANCE )
-	elseif CON.IsCombatTeam( ply:Team() ) then
-		-- keep
-	end
+        -- team balance: a spawned bot joins its queued side (CON.BotsTakePending,
+        -- sv_bots middleware over CreateNextBot), an un-queued bot auto-balances
+        -- to the lower-count side, a fresh join of an existing combat team keeps
+        -- its side - and a fresh HUMAN join is left team 0 on purpose: the join
+        -- menu (cl_teamselect) turns the decision over to the joiner via
+        -- "PLAY AS RESISTANCE / PLAY AS COMBINE", the old silent lower-count
+        -- assignment chose for them with no say in it. con_team's first-pick
+        -- branch below resolves the menu.
+        local pending = CON.BotsTakePending( ply )
+        if pending then
+                ply:SetTeam( pending )
+        elseif ply:IsBot() then
+                local n1 = 0
+                local n2 = 0
+                for _, other in ipairs( player.GetAll() ) do
+                        if other ~= ply then
+                                if other:Team() == CON.TEAM_COMBINE then n1 = n1 + 1 end
+                                if other:Team() == CON.TEAM_RESISTANCE then n2 = n2 + 1 end
+                        end
+                end
+                ply:SetTeam( n1 <= n2 and CON.TEAM_COMBINE or CON.TEAM_RESISTANCE )
+        elseif CON.IsCombatTeam( ply:Team() ) then
+                -- keep
+        end
 
-	ply.conClass = ply.conClass or "assault"
-	ply:SetNWString( "con_class", ply.conClass )
-	ply.conReady = false
-	ply.conSpawnChosen = nil
-	ply:SetNWInt( "con_score", 0 )
-	-- Battle Points and elite selections belong to one round.
-	if CON.ClearEliteState then CON.ClearEliteState( ply, true ) end
+        ply.conClass = ply.conClass or "assault"
+        ply:SetNWString( "con_class", ply.conClass )
+        ply.conReady = false
+        ply.conSpawnChosen = nil
+        ply:SetNWInt( "con_score", 0 )
+        -- Battle Points and elite selections belong to one round.
+        if CON.ClearEliteState then CON.ClearEliteState( ply, true ) end
 end
 
 function GM:PlayerSpawn( ply )
-	local teamId = ply:Team()
-	ply:UnSpectate()
-	ply:GodDisable()
-	ply:SetupHands()
+        local teamId = ply:Team()
+        ply:UnSpectate()
+        ply:GodDisable()
+        ply:SetupHands()
 
-	-- An elite selection applies to this life only. The helper deducts the
-	-- cost and clears the selection before the loadout is built.
-	local eliteId = CON.TakeEliteForSpawn and CON.TakeEliteForSpawn( ply ) or nil
-	ply.conEliteActive = eliteId
-	ply:SetNWString( "con_elite", eliteId or "" )
-	local classId = eliteId or ply.conClass or "assault"
+        -- An elite selection applies to this life only. The helper deducts the
+        -- cost and clears the selection before the loadout is built.
+        local eliteId = CON.TakeEliteForSpawn and CON.TakeEliteForSpawn( ply ) or nil
+        ply.conEliteActive = eliteId
+        ply:SetNWString( "con_elite", eliteId or "" )
+        local classId = eliteId or ply.conClass or "assault"
 
-	local class = CON.GetClassOrDefault( classId )
-	ply:SetModel( CON.GetClassModel( classId, teamId ) )
-	ply:SetWalkSpeed( class.speeds.walk )
-	ply:SetRunSpeed( class.speeds.run )
-	ply:SetJumpPower( 190 )
-	ply:SetHealth( class.health )
-	ply:SetMaxHealth( class.health )
-	if class.armor > 0 then ply:SetArmor( class.armor ) else ply:SetArmor( 0 ) end
-	ply:SetNWString( "con_class", ply.conClass or "assault" )
-	ply:SetNWFloat( "con_spawnedat", CurTime() )
-	ply.conReady = false
+        local class = CON.GetClassOrDefault( classId )
+        ply:SetModel( CON.GetClassModel( classId, teamId ) )
+        ply:SetWalkSpeed( class.speeds.walk )
+        ply:SetRunSpeed( class.speeds.run )
+        ply:SetJumpPower( 190 )
+        ply:SetHealth( class.health )
+        ply:SetMaxHealth( class.health )
+        if class.armor > 0 then ply:SetArmor( class.armor ) else ply:SetArmor( 0 ) end
+        ply:SetNWString( "con_class", ply.conClass or "assault" )
+        ply:SetNWFloat( "con_spawnedat", CurTime() )
+        ply.conReady = false
 
-	-- clear overlap ghosting carried across a death/respawn
-	if ply.conGhost then
-		ply.conGhost = nil
-		ply:SetRenderMode( RENDERMODE_NORMAL )
-		ply:SetColor( color_white )
-	end
-	ply.conOverlapSince = nil
+        -- clear overlap ghosting carried across a death/respawn
+        if ply.conGhost then
+                ply.conGhost = nil
+                ply:SetRenderMode( RENDERMODE_NORMAL )
+                ply:SetColor( color_white )
+        end
+        ply.conOverlapSince = nil
 
-	CON.GiveLoadout( ply )
+        CON.GiveLoadout( ply )
 
-	local pos, ang, spawnSource = CON.ChooseSpawnPos( ply )
-	if pos then
-		ply:SetPos( pos )
-		ply:SetAngles( ang or angle_zero )
-		ply:SetEyeAngles( ang or angle_zero )
-		CON.ScoreBeaconSpawn( ply, spawnSource )
-	end
-	ply.conSpawnChosen = nil
+        local pos, ang, spawnSource = CON.ChooseSpawnPos( ply )
+        if pos then
+                ply:SetPos( pos )
+                ply:SetAngles( ang or angle_zero )
+                ply:SetEyeAngles( ang or angle_zero )
+                CON.ScoreBeaconSpawn( ply, spawnSource )
+        end
+        ply.conSpawnChosen = nil
 
-	hook.Run( "ContentionPlayerSpawned", ply )
+        hook.Run( "ContentionPlayerSpawned", ply )
 end
 
 function GM:PlayerSetHandsModel( ply, ent )
-	if ply:Team() == CON.TEAM_COMBINE then
-		ent:SetModel( "models/weapons/c_arms_combine.mdl" )
-	else
-		ent:SetModel( "models/weapons/c_arms_citizen.mdl" )
-	end
-	return true
+        if ply:Team() == CON.TEAM_COMBINE then
+                ent:SetModel( "models/weapons/c_arms_combine.mdl" )
+        else
+                ent:SetModel( "models/weapons/c_arms_citizen.mdl" )
+        end
+        return true
 end
 
 function GM:PlayerDeath( victim, inflictor, attacker )
-	victim.conDiedAt = CurTime()
-	victim.conReady = false
-	victim:SetNWFloat( "con_diedat", CurTime() )
-	-- The elite class covers one life. Clear the active grant here so the
-	-- next respawn returns to the selected standard class.
-	if CON.ClearEliteActive then CON.ClearEliteActive( victim ) end
+        victim.conDiedAt = CurTime()
+        victim.conReady = false
+        victim:SetNWFloat( "con_diedat", CurTime() )
+        -- The elite class covers one life. Clear the active grant here so the
+        -- next respawn returns to the selected standard class.
+        if CON.ClearEliteActive then CON.ClearEliteActive( victim ) end
 
-	-- alive F4 DEPLOY = redeploy request (see the con_deploy receiver):
-	-- re-arm respawn immediately while the executing kill runs, so the
-	-- redeploy comes back after the plain respawn delay at the queued point
-	if victim.conRedeploy then
-		victim.conRedeploy = nil
-		victim.conReady = true
-	end
-	-- conSpawnChosen deliberately SURVIVES death: the natural flow is
-	-- "click Combine Base, click DEPLOY" and the F4 DEPLOY click only sets
-	-- conReady while dead - wiping the choice here sent the respawn to an
-	-- auto-picked point instead (live report: "Choose Base" listed but
-	-- deploying elsewhere). PlayerSpawn consumes-and-clears it; StartRound
-	-- and team switching are the only thing that resets it.
+        -- alive F4 DEPLOY = redeploy request (see the con_deploy receiver):
+        -- re-arm respawn immediately while the executing kill runs, so the
+        -- redeploy comes back after the plain respawn delay at the queued point
+        if victim.conRedeploy then
+                victim.conRedeploy = nil
+                victim.conReady = true
+        end
+        -- conSpawnChosen deliberately SURVIVES death: the natural flow is
+        -- "click Combine Base, click DEPLOY" and the F4 DEPLOY click only sets
+        -- conReady while dead - wiping the choice here sent the respawn to an
+        -- auto-picked point instead (live report: "Choose Base" listed but
+        -- deploying elsewhere). PlayerSpawn consumes-and-clears it; StartRound
+        -- and team switching are the only thing that resets it.
 
-	if CON.Round.state ~= 1 then return end
-	if not CON.IsCombatTeam( victim:Team() ) then return end
+        if CON.Round.state ~= 1 then return end
+        if not CON.IsCombatTeam( victim:Team() ) then return end
 
-	-- deaths triggered by team switching do not charge the (new) team a ticket
-	local teamSwitch = victim.conTeamSwitch
-	if teamSwitch then
-		victim.conTeamSwitch = nil
-	else
-		CON.AddTickets( victim:Team(), -CFG.TicketsPerDeath )
-	end
+        -- deaths triggered by team switching do not charge the (new) team a ticket
+        local teamSwitch = victim.conTeamSwitch
+        if teamSwitch then
+                victim.conTeamSwitch = nil
+        else
+                CON.AddTickets( victim:Team(), -CFG.TicketsPerDeath )
+        end
 
-	if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim and CON.IsCombatTeam( attacker:Team() ) and attacker:Team() ~= victim:Team() then
-		attacker:SetNWInt( "con_kills", attacker:GetNWInt( "con_kills", 0 ) + 1 )
-		if not teamSwitch then CON.AwardScore( attacker, "kill", CON.ScoreRewards.kill ) end
-	end
-	victim:SetNWInt( "con_deaths", victim:GetNWInt( "con_deaths", 0 ) + 1 )
+        if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim and CON.IsCombatTeam( attacker:Team() ) and attacker:Team() ~= victim:Team() then
+                attacker:SetNWInt( "con_kills", attacker:GetNWInt( "con_kills", 0 ) + 1 )
+                if not teamSwitch then CON.AwardScore( attacker, "kill", CON.ScoreRewards.kill ) end
+        end
+        victim:SetNWInt( "con_deaths", victim:GetNWInt( "con_deaths", 0 ) + 1 )
 
-	if CON.Tickets[ victim:Team() ] <= 0 then
-		local winner = victim:Team() == CON.TEAM_COMBINE and CON.TEAM_RESISTANCE or CON.TEAM_COMBINE
-		CON.EndRound( winner )
-		CON.RestartRound( 10 )
-	end
+        if CON.Tickets[ victim:Team() ] <= 0 then
+                local winner = victim:Team() == CON.TEAM_COMBINE and CON.TEAM_RESISTANCE or CON.TEAM_COMBINE
+                CON.EndRound( winner )
+                CON.RestartRound( 10 )
+        end
 end
 
 function GM:PlayerDeathThink( ply )
-	if not CON.IsCombatTeam( ply:Team() ) then return false end
-	if CON.Round.state == 2 then return false end
+        if not CON.IsCombatTeam( ply:Team() ) then return false end
+        if CON.Round.state == 2 then return false end
 
-	local diedAt = ply.conDiedAt or CurTime()
-	-- the delay applies in every open state - warmup has live fire too, so
-	-- the old blanket state-0 fast-respawn is unified with the normal flow
-	if CurTime() - diedAt < CFG.RespawnDelay then return false end
+        local diedAt = ply.conDiedAt or CurTime()
+        -- the delay applies in every open state - warmup has live fire too, so
+        -- the old blanket state-0 fast-respawn is unified with the normal flow
+        if CurTime() - diedAt < CFG.RespawnDelay then return false end
 
-	if ply:IsBot() then
-		-- bots have no F4 deploy menu: fake clients are NOT respawned by
-		-- acknowledging readiness (the boolean return parks clients in a
-		-- respawnable state only - live report: dead bots stayed corpses
-		-- forever). They spawn themselves once the delay lapses.
-		ply.conReady = true
-		ply:Spawn()
-		return true
-	end
+        if ply:IsBot() then
+                -- bots have no F4 deploy menu: fake clients are NOT respawned by
+                -- acknowledging readiness (the boolean return parks clients in a
+                -- respawnable state only - live report: dead bots stayed corpses
+                -- forever). They spawn themselves once the delay lapses.
+                ply.conReady = true
+                ply:Spawn()
+                return true
+        end
 
-	if not ply.conReady then
-		-- humans: wait for deploy selection (deploy button sets conReady)
-		if CurTime() - diedAt > CFG.RespawnDelay + CFG.AutoDeployExtra then
-			ply.conReady = true
-		else
-			return false
-		end
-	end
+        if not ply.conReady then
+                -- humans: wait for deploy selection (deploy button sets conReady)
+                if CurTime() - diedAt > CFG.RespawnDelay + CFG.AutoDeployExtra then
+                        ply.conReady = true
+                else
+                        return false
+                end
+        end
 
-	-- READY: the boolean return does NOT spawn real clients either (the
-	-- same engine quirk the bots hit - live report: a dead human stayed a
-	-- corpse even after clicking DEPLOY on the chosen base). Spawn
-	-- directly, exactly like the bot branch.
-	if not ply:Alive() then ply:Spawn() end
-	return true
+        -- READY: the boolean return does NOT spawn real clients either (the
+        -- same engine quirk the bots hit - live report: a dead human stayed a
+        -- corpse even after clicking DEPLOY on the chosen base). Spawn
+        -- directly, exactly like the bot branch.
+        if not ply:Alive() then ply:Spawn() end
+        return true
 end
 
 -- Respawn sweep: PlayerDeathThink is the primary path, but the engine
@@ -699,17 +695,17 @@ end
 -- enforcement floor: bots auto-respawn after the delay, humans spawn on
 -- their DEPLOY readiness, everything falls through to auto-deploy.
 timer.Create( "contention_respawn_sweep", 0.5, 0, function()
-	if CON.Round.state == 2 then return end
-	for _, ply in ipairs( player.GetAll() ) do
-		if ply.conDiedAt and not ply:Alive() and CON.IsCombatTeam( ply:Team() )
-			and not ply:GetNWBool( "con_editing", false ) then
-			local elapsed = CurTime() - ply.conDiedAt
-			local ready = ply.conReady or ply:IsBot()
-			if elapsed >= CFG.RespawnDelay and ( ready or elapsed >= CFG.RespawnDelay + CFG.AutoDeployExtra ) then
-				ply:Spawn()
-			end
-		end
-	end
+        if CON.Round.state == 2 then return end
+        for _, ply in ipairs( player.GetAll() ) do
+                if ply.conDiedAt and not ply:Alive() and CON.IsCombatTeam( ply:Team() )
+                        and not ply:GetNWBool( "con_editing", false ) then
+                        local elapsed = CurTime() - ply.conDiedAt
+                        local ready = ply.conReady or ply:IsBot()
+                        if elapsed >= CFG.RespawnDelay and ( ready or elapsed >= CFG.RespawnDelay + CFG.AutoDeployExtra ) then
+                                ply:Spawn()
+                        end
+                end
+        end
 end )
 
 -- Ground pickups stay contention-only. The engine's own give path consults
@@ -718,61 +714,61 @@ end )
 -- see any new weapons" - the pistol/frags fell out at exactly this gate).
 -- They never drop on death either, so there is no new loot leak.
 function GM:PlayerCanPickupWeapon( ply, wep )
-	local cls = wep:GetClass()
-	if string.find( cls, "^contention_", 1, false ) then return true end
-	-- the vanilla sandbox medkit is loadout-given like the sidearms, so the
-	-- same give allowance applies to it
-	if HL2_RESERVES[ cls ] or cls == "weapon_medkit" then return true end
-	return false
+        local cls = wep:GetClass()
+        if string.find( cls, "^contention_", 1, false ) then return true end
+        -- the vanilla sandbox medkit is loadout-given like the sidearms, so the
+        -- same give allowance applies to it
+        if HL2_RESERVES[ cls ] or cls == "weapon_medkit" then return true end
+        return false
 end
 
 function GM:PlayerShouldTakeDamage( victim, attacker )
-	-- the parked editor body (Zeus flycam session) is out of the fight
-	if victim:GetNWBool( "con_editing", false ) then return false end
-	if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim then
-		if attacker:Team() ~= CON.TEAM_NONE and attacker:Team() == victim:Team() then return false end
-	end
-	return true
+        -- the parked editor body (Zeus flycam session) is out of the fight
+        if victim:GetNWBool( "con_editing", false ) then return false end
+        if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim then
+                if attacker:Team() ~= CON.TEAM_NONE and attacker:Team() == victim:Team() then return false end
+        end
+        return true
 end
 
 function GM:CanPlayerSuicide( ply )
-	return CON.Round.state ~= 2
+        return CON.Round.state ~= 2
 end
 
 -- Client -> server receivers ------------------------------------------------
 net.Receive( "con_class", function( _, ply )
-	local id = net.ReadString()
-	local picked = CON.GetClass( id )
-	if not picked or picked.elite then return end
-	local changed = ply.conClass ~= id
-	ply.conClass = id
-	ply:SetNWString( "con_class", id )
-	-- a real class change re-folds the primary pick (it belongs to the
-	-- previous class); the DEPLOY button also re-sends the CURRENT class,
-	-- and that repeat must not wipe the pick
-	if changed then
-		ply.conPrim = nil
-		ply:SetNWString( "con_prim", "" )
-	end
-	-- A standard class selection cancels a pending elite selection. The
-	-- active elite class still covers the current life.
-	if CON.ClearEliteChoice and CON.ClearEliteChoice( ply ) then
-		CON.Chat( ply, "Elite class selection cleared. The standard class applies on your next respawn." )
-	end
-	if ply:Alive() then
-		CON.Chat( ply, "Class change applies on your next respawn." )
-	end
+        local id = net.ReadString()
+        local picked = CON.GetClass( id )
+        if not picked or picked.elite then return end
+        local changed = ply.conClass ~= id
+        ply.conClass = id
+        ply:SetNWString( "con_class", id )
+        -- a real class change re-folds the primary pick (it belongs to the
+        -- previous class); the DEPLOY button also re-sends the CURRENT class,
+        -- and that repeat must not wipe the pick
+        if changed then
+                ply.conPrim = nil
+                ply:SetNWString( "con_prim", "" )
+        end
+        -- A standard class selection cancels a pending elite selection. The
+        -- active elite class still covers the current life.
+        if CON.ClearEliteChoice and CON.ClearEliteChoice( ply ) then
+                CON.Chat( ply, "Elite class selection cleared. The standard class applies on your next respawn." )
+        end
+        if ply:Alive() then
+                CON.Chat( ply, "Class change applies on your next respawn." )
+        end
 end )
 
 net.Receive( "con_prim", function( _, ply )
-	local id = net.ReadString()
-	local c = CON.GetClass( ply.conClass or "assault" )
-	if not c or not c.primaries or not table.HasValue( c.primaries, id ) then return end
-	ply.conPrim = id
-	ply:SetNWString( "con_prim", id )
-	if ply:Alive() then
-		CON.Chat( ply, "Primary change applies on your next respawn." )
-	end
+        local id = net.ReadString()
+        local c = CON.GetClass( ply.conClass or "assault" )
+        if not c or not c.primaries or not table.HasValue( c.primaries, id ) then return end
+        ply.conPrim = id
+        ply:SetNWString( "con_prim", id )
+        if ply:Alive() then
+                CON.Chat( ply, "Primary change applies on your next respawn." )
+        end
 end )
 
 -- Deploy-menu list: SERVER-DRIVEN. The F4 menu asks and the reply carries
@@ -780,133 +776,133 @@ end )
 -- Zeus a second ago show up immediately instead of drifting behind a
 -- clientside copy of the availability rules (live report).
 function CON.SendSpawnList( ply )
-	local entries = CON.GetSpawnablesForPlayer( ply ) or {}
-	net.Start( "con_spawnlist" )
-	net.WriteUInt( #entries, 8 )
-	for _, e in ipairs( entries ) do
-		net.WriteUInt( ( e.kind == "beacon" ) and 2 or 1, 2 )
-		-- Edict INDEX, not an entity reference: markers outside a player's
-		-- PVS never reach the client, so net.ReadEntity returned NULL there
-		-- and the deploy menu silently dropped each such row (live report:
-		-- "No available spawn points." with markers placed all over the map
-		-- from the editor flycam - PVS-distant markers are the norm). The
-		-- index resolves server-side on selection, where full knowledge lives.
-		net.WriteUInt( ( IsValid( e.ent ) and e.ent:EntIndex() or 0 ), 13 )
-		net.WriteString( e.label or "Spawn" )
-	end
-	net.Send( ply )
+        local entries = CON.GetSpawnablesForPlayer( ply ) or {}
+        net.Start( "con_spawnlist" )
+        net.WriteUInt( #entries, 8 )
+        for _, e in ipairs( entries ) do
+                net.WriteUInt( ( e.kind == "beacon" ) and 2 or 1, 2 )
+                -- Edict INDEX, not an entity reference: markers outside a player's
+                -- PVS never reach the client, so net.ReadEntity returned NULL there
+                -- and the deploy menu silently dropped each such row (live report:
+                -- "No available spawn points." with markers placed all over the map
+                -- from the editor flycam - PVS-distant markers are the norm). The
+                -- index resolves server-side on selection, where full knowledge lives.
+                net.WriteUInt( ( IsValid( e.ent ) and e.ent:EntIndex() or 0 ), 13 )
+                net.WriteString( e.label or "Spawn" )
+        end
+        net.Send( ply )
 end
 
 function CON.BroadcastSpawnList()
-	for _, other in ipairs( player.GetAll() ) do
-		CON.SendSpawnList( other )
-	end
+        for _, other in ipairs( player.GetAll() ) do
+                CON.SendSpawnList( other )
+        end
 end
 
 net.Receive( "con_spawnlist", function( _, ply )
-	CON.SendSpawnList( ply )
+        CON.SendSpawnList( ply )
 end )
 
 net.Receive( "con_spawn_sel", function( _, ply )
-	local idx = net.ReadUInt( 13 )
-	local sp = ( idx ~= 0 ) and Entity( idx ) or nil
-	if not IsValid( sp ) then return end
-	local cls = sp:GetClass()
-	if cls ~= "contention_spawn_point" and cls ~= "contention_respawn_beacon" then return end
-	-- selection must come from the sender's OWN filtered list (the index
-	-- form means the client never validated identity - a raw message could
-	-- otherwise pick another team's bases or beacons straight off the wire)
-	for _, e in ipairs( CON.GetSpawnablesForPlayer( ply ) or {} ) do
-		if e.ent == sp then
-			ply.conSpawnChosen = sp
-			return
-		end
-	end
+        local idx = net.ReadUInt( 13 )
+        local sp = ( idx ~= 0 ) and Entity( idx ) or nil
+        if not IsValid( sp ) then return end
+        local cls = sp:GetClass()
+        if cls ~= "contention_spawn_point" and cls ~= "contention_respawn_beacon" then return end
+        -- selection must come from the sender's OWN filtered list (the index
+        -- form means the client never validated identity - a raw message could
+        -- otherwise pick another team's bases or beacons straight off the wire)
+        for _, e in ipairs( CON.GetSpawnablesForPlayer( ply ) or {} ) do
+                if e.ent == sp then
+                        ply.conSpawnChosen = sp
+                        return
+                end
+        end
 end )
 
 net.Receive( "con_team", function( _, ply )
-	local teamId = net.ReadUInt( 3 )
-	if not CON.IsCombatTeam( teamId ) then return end
-	if CON.Round.state == 2 then return end
-	local fresh = not CON.IsCombatTeam( ply:Team() )
-	if ply:Team() == teamId then return end
+        local teamId = net.ReadUInt( 3 )
+        if not CON.IsCombatTeam( teamId ) then return end
+        if CON.Round.state == 2 then return end
+        local fresh = not CON.IsCombatTeam( ply:Team() )
+        if ply:Team() == teamId then return end
 
-	if CON.Squads then CON.Squads.Remove( ply ) end
-	ply:SetTeam( teamId )
-	-- Elite classes are team-specific. A team switch clears the selection.
-	if CON.ClearEliteChoice then CON.ClearEliteChoice( ply ) end
-	if CON.Squads then timer.Simple( 0, function() if IsValid( ply ) then CON.Squads.Assign( ply ) end end ) end
-	ply.conSpawnChosen = nil
-	if ply:Alive() or ply:GetObserverMode() ~= OBS_MODE_NONE then
-		-- A fresh join lands the pick on the live teamless body the engine
-		-- spawns at connect (no side exists yet, so no match check ran there).
-		-- The kill carries conTeamSwitch, which the death pipeline reads to
-		-- keep the switch ticket-free for warmup picks and mid-round switches
-		-- alike (StartRound clears the flag so it cannot leak across rounds).
-		ply.conTeamSwitch = true
-		ply:Kill()
-	end
-	if fresh then
-		-- First pick arms the spawn immediately: no F4 needed, delay still
-		-- applies, keep the class/spawn menu fully usable while dead. This is
-		-- the join-menu path, not a mid-round team switch.
-		ply.conReady = true
-		CON.Chat( ply, "You will respawn on " .. CON.TeamName( teamId ) .. " - F4 opens the class and spawn point menu." )
-	else
-		CON.Chat( ply, "Team switched. You will respawn on " .. CON.TeamName( teamId ) .. "." )
-	end
+        if CON.Squads then CON.Squads.Remove( ply ) end
+        ply:SetTeam( teamId )
+        -- Elite classes are team-specific. A team switch clears the selection.
+        if CON.ClearEliteChoice then CON.ClearEliteChoice( ply ) end
+        if CON.Squads then timer.Simple( 0, function() if IsValid( ply ) then CON.Squads.Assign( ply ) end end ) end
+        ply.conSpawnChosen = nil
+        if ply:Alive() or ply:GetObserverMode() ~= OBS_MODE_NONE then
+                -- A fresh join lands the pick on the live teamless body the engine
+                -- spawns at connect (no side exists yet, so no match check ran there).
+                -- The kill carries conTeamSwitch, which the death pipeline reads to
+                -- keep the switch ticket-free for warmup picks and mid-round switches
+                -- alike (StartRound clears the flag so it cannot leak across rounds).
+                ply.conTeamSwitch = true
+                ply:Kill()
+        end
+        if fresh then
+                -- First pick arms the spawn immediately: no F4 needed, delay still
+                -- applies, keep the class/spawn menu fully usable while dead. This is
+                -- the join-menu path, not a mid-round team switch.
+                ply.conReady = true
+                CON.Chat( ply, "You will respawn on " .. CON.TeamName( teamId ) .. " - F4 opens the class and spawn point menu." )
+        else
+                CON.Chat( ply, "Team switched. You will respawn on " .. CON.TeamName( teamId ) .. "." )
+        end
 end )
 
 net.Receive( "con_deploy", function( _, ply )
-	if CON.Round.state == 2 then return end
-	if not ply:Alive() then
-		ply.conReady = true
-		return
-	end
-	-- alive DEPLOY is a redeploy request, not a teleport: it charges the
-	-- normal death (PlayerDeath takes the ticket), and the respawn delay
-	-- still runs before you come back. The queued spawn choice survives
-	-- the kill (PlayerDeath no longer wipes it) so the redeploy lands
-	-- exactly on the F4 row that was picked.
-	if ply:GetNWBool( "con_editing", false ) then
-		CON.Chat( ply, "Finish the Zeus edit before deploying." )
-		return
-	end
-	-- consumed in GM:PlayerDeath, which re-arms conReady immediately -
-	-- safer than setting it after Kill() here, because whether the death
-	-- pipeline runs synchronously inside the call varies by build
-	ply.conRedeploy = true
-	ply:Kill()
+        if CON.Round.state == 2 then return end
+        if not ply:Alive() then
+                ply.conReady = true
+                return
+        end
+        -- alive DEPLOY is a redeploy request, not a teleport: it charges the
+        -- normal death (PlayerDeath takes the ticket), and the respawn delay
+        -- still runs before you come back. The queued spawn choice survives
+        -- the kill (PlayerDeath no longer wipes it) so the redeploy lands
+        -- exactly on the F4 row that was picked.
+        if ply:GetNWBool( "con_editing", false ) then
+                CON.Chat( ply, "Finish the Zeus edit before deploying." )
+                return
+        end
+        -- consumed in GM:PlayerDeath, which re-arms conReady immediately -
+        -- safer than setting it after Kill() here, because whether the death
+        -- pipeline runs synchronously inside the call varies by build
+        ply.conRedeploy = true
+        ply:Kill()
 end )
 
 -- Startup -------------------------------------------------------------------
 function GM:InitPostEntity()
-	-- Enable the base gamemode's speed-scaled (Source-style) fall damage.
-	-- Set once per map; admins can still change mp_falldamage afterwards.
-	-- This is an engine convar, so its Lua ConVar:SetBool method cannot write it.
-	RunConsoleCommand( "mp_falldamage", "1" )
-	CON.Editor.LoadMapData()
-	-- the round never opens straight away: it waits in the warmup state
-	-- until both teams reach the population minimum
-	CON.WaitForRound()
-	hook.Run( "ContentionInitialized" )
+        -- Enable the base gamemode's speed-scaled (Source-style) fall damage.
+        -- Set once per map; admins can still change mp_falldamage afterwards.
+        -- This is an engine convar, so its Lua ConVar:SetBool method cannot write it.
+        RunConsoleCommand( "mp_falldamage", "1" )
+        CON.Editor.LoadMapData()
+        -- the round never opens straight away: it waits in the warmup state
+        -- until both teams reach the population minimum
+        CON.WaitForRound()
+        hook.Run( "ContentionInitialized" )
 end
 
 -- Admin console commands ----------------------------------------------------
 concommand.Add( "con_restart", function( ply )
-	if IsValid( ply ) and not ply:IsAdmin() then return end
-	-- admin override: strips the pending wait poll and opens right away,
-	-- bypassing the minimum-team rule on purpose
-	timer.Remove( "contention_roundwait" )
-	CON.StartRound()
-	CON.CenterNotifyAll( "Round restarted", 3 )
+        if IsValid( ply ) and not ply:IsAdmin() then return end
+        -- admin override: strips the pending wait poll and opens right away,
+        -- bypassing the minimum-team rule on purpose
+        timer.Remove( "contention_roundwait" )
+        CON.StartRound()
+        CON.CenterNotifyAll( "Round restarted", 3 )
 end )
 
 -- Fallback: overwritten by sv_bots when it loads.
 function CON.BotsTakePending( ply )
-	return nil
+        return nil
 end
 
 concommand.Add( "con_tickets", function( ply )
-	print( "Combine tickets: " .. CON.Tickets[ CON.TEAM_COMBINE ] .. " | Resistance: " .. CON.Tickets[ CON.TEAM_RESISTANCE ] )
+        print( "Combine tickets: " .. CON.Tickets[ CON.TEAM_COMBINE ] .. " | Resistance: " .. CON.Tickets[ CON.TEAM_RESISTANCE ] )
 end )
