@@ -1,5 +1,5 @@
 -- Antlion support ------------------------------------------------------------
--- Resistance support item. The pheromone releases a small group of real
+-- Resistance support item. Bugbait releases a small group of real
 -- antlion NPCs at the aimed point. The group is friendly to the caller's team
 -- and hostile to the enemy team. The group expires after a fixed lifetime, or
 -- at the end of the round. The module tracks only the antlions that it
@@ -45,8 +45,8 @@ local function FindGround( targetPos, angle )
                 endpos = targetPos + offset + Vector( 0, 0, -256 ),
                 mask = MASK_SOLID_BRUSHONLY,
         } )
-        if trace.Hit then return trace.HitPos end
-        return targetPos
+        if trace.Hit then return trace.HitPos, true end
+        return targetPos, false
 end
 
 function CON.AntlionSupport.Summon( caller, targetPos )
@@ -60,16 +60,19 @@ function CON.AntlionSupport.Summon( caller, targetPos )
 
         for i = 1, ANTLION_COUNT do
                 local angle = ( i - 1 ) * ( 360 / ANTLION_COUNT ) + math.random( -18, 18 )
-                local position = FindGround( targetPos, angle )
+                local position, groundFound = FindGround( targetPos, angle )
                 local antlion = ents.Create( "npc_antlion" )
                 if IsValid( antlion ) then
                         antlion:SetPos( position + Vector( 0, 0, ANTLION_GROUND_OFFSET ) )
                         antlion:SetAngles( Angle( 0, math.random( 0, 359 ), 0 ) )
+                        -- Native Source antlion burrow animation and dirt effects.
+                        if groundFound then antlion:SetKeyValue( "startburrowed", "1" ) end
                         antlion:Spawn()
                         antlion:Activate()
                         antlion:SetNWInt( "con_owner", teamId )
                         antlion:SetNWEntity( "con_caller", caller )
                         ApplyRelations( antlion, teamId )
+                        if groundFound then antlion:Fire( "Unburrow", "", ( i - 1 ) * 0.2 ) end
                         CON.AntlionSupport.active[ #CON.AntlionSupport.active + 1 ] = {
                                 ent = antlion,
                                 expires = CurTime() + ANTLION_LIFETIME,
@@ -80,12 +83,14 @@ function CON.AntlionSupport.Summon( caller, targetPos )
         end
 
         if #created == 0 then
-                print( "[Contention] antlion pheromone: no npc_antlion could be created - check the Half-Life 2 mount." )
-                CON.Chat( caller, "The antlion pheromone found no antlion path. Try open ground." )
+                print( "[Contention] bugbait: no npc_antlion could be created - check the Half-Life 2 mount." )
+                CON.Chat( caller, "The bugbait found no antlion path. Try open ground." )
                 return nil
         end
 
-        CON.Chat( caller, "Antlion pheromone released. " .. #created .. " antlions answer the call." )
+        -- Refresh both directions immediately, including turrets placed earlier.
+        if CON.TurretRelations then CON.TurretRelations() end
+        CON.Chat( caller, "Bugbait landed. " .. #created .. " antlions answer the call." )
         return created
 end
 

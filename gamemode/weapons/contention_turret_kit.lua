@@ -56,6 +56,8 @@ function SWEP:PrimaryAttack()
 	turret:SetHealth( 350 )
 
 	turret:SetNWInt( "con_owner", ply:Team() )
+	-- Match active antlion teams immediately, before the periodic sweep.
+	if CON.TurretRelations then CON.TurretRelations() end
 	-- placer bookkeeping travels on plain fields: the EntityRemoved hook
 	-- (sv_gamemode) reads these after the NPC dies/expires/gets swept -
 	-- NWtables are not guaranteed readable in that hook

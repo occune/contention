@@ -117,6 +117,13 @@ if SERVER then
                 } )
         end
 
+        -- Support abilities aim at the hit point, or a shorter point along
+        -- the same aim vector when the trace does not hit anything.
+        function CON.SupportTarget( ply )
+                local trace = CON.TraceAim( ply, 4000, MASK_SOLID )
+                return trace.Hit and trace.HitPos or ply:GetShootPos() + ply:GetAimVector() * 2000
+        end
+
         -- Team gate carrying the shared Combine-only chat copy.
         function CON.RequireTeam( ply, teamId, why )
                 if ply:Team() == teamId then return true end

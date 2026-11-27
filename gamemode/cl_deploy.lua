@@ -32,10 +32,12 @@ function CON.Deploy.Build()
 	self.frame = frame
 	self.open = true
 
-	local left = frame:Add( "DListLayout" )
-	left:Dock( LEFT )
-	left:SetWide( 220 )
-	left:DockMargin( 6, 6, 2, 6 )
+	local leftScroll = frame:Add( "DScrollPanel" )
+	leftScroll:Dock( LEFT )
+	leftScroll:SetWide( 220 )
+	leftScroll:DockMargin( 6, 6, 2, 6 )
+	local left = leftScroll:Add( "DListLayout" )
+	left:Dock( TOP )
 
 	local right = frame:Add( "DListLayout" )
 	right:Dock( FILL )
@@ -51,7 +53,7 @@ function CON.Deploy.Build()
 
 	-- declared before clickClass references it; assigned after the class
 	-- button block (the picker row docks below those buttons)
-	local buildPrimRow
+	local buildPrimRow, buildGadgetRow
 
 	local clickClass = function( id )
 		self.selectedClass = id
@@ -62,6 +64,7 @@ function CON.Deploy.Build()
 			b:SetTextColor( b.classId == id and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
 		end
 		if buildPrimRow then buildPrimRow( id ) end
+		if buildGadgetRow then buildGadgetRow( id ) end
 	end
 
 	self.classButtons = {}
@@ -129,6 +132,45 @@ function CON.Deploy.Build()
 	end
 	buildPrimRow( lp:GetNWString( "con_class", "assault" ) )
 
+	-- Support carries one of its team-specific gadgets per life.
+	local gadgetTitle = left:Add( "DLabel" )
+	gadgetTitle:Dock( TOP )
+	gadgetTitle:DockMargin( 0, 10, 0, 0 )
+	gadgetTitle:SetText( "SUPPORT GADGET" )
+	gadgetTitle:SetFont( "DermaDefaultBold" )
+	gadgetTitle:SizeToContents()
+	local gadgetRow = left:Add( "DListLayout" )
+	gadgetRow:Dock( TOP )
+	self.gadgetButtons = {}
+	buildGadgetRow = function( id )
+		gadgetRow:Clear()
+		self.gadgetButtons = {}
+		local choices = CON.GetGadgets( id, lp:Team() )
+		gadgetTitle:SetVisible( choices ~= nil and #choices > 1 )
+		if not choices or #choices < 2 then return end
+		local selected = lp:GetNWString( "con_support_gadget", "" )
+		if not table.HasValue( choices, selected ) then selected = choices[ 1 ] end
+		local labels = { contention_turret_kit = "TURRET", contention_antlion_pheromone = "BUGBAIT", contention_headcrab_shell = "HEADCRAB SHELL" }
+		for _, weapon in ipairs( choices ) do
+			local b = gadgetRow:Add( "DButton" )
+			b:Dock( TOP )
+			b:DockMargin( 0, 2, 0, 2 )
+			b:SetTall( 26 )
+			b:SetText( labels[ weapon ] or weapon )
+			b:SetTextColor( weapon == selected and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+			b.DoClick = function( pnl )
+				net.Start( "con_support_gadget" )
+				net.WriteString( weapon )
+				net.SendToServer()
+				for _, other in ipairs( self.gadgetButtons ) do
+					other:SetTextColor( other == pnl and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+				end
+			end
+			table.insert( self.gadgetButtons, b )
+		end
+	end
+	buildGadgetRow( lp:GetNWString( "con_class", "assault" ) )
+
 	-- Team switching: server respawns the player on the chosen side
 	local otherTeam = ( lp:Team() == CON.TEAM_COMBINE ) and CON.TEAM_RESISTANCE or CON.TEAM_COMBINE
 	local teamBtn = left:Add( "DButton" )
@@ -181,6 +223,7 @@ function CON.Deploy.Build()
 			-- standard class when the player presses DEPLOY.
 			self.selectedClass = nil
 			if buildPrimRow then buildPrimRow( eliteClass.id ) end
+			if buildGadgetRow then buildGadgetRow( eliteClass.id ) end
 			net.Start( "con_elite" )
 			net.WriteString( eliteClass.id )
 			net.SendToServer()
@@ -195,6 +238,7 @@ function CON.Deploy.Build()
 	standardButton.DoClick = function()
 		self.selectedClass = nil
 		if buildPrimRow then buildPrimRow( lp:GetNWString( "con_class", "assault" ) ) end
+		if buildGadgetRow then buildGadgetRow( lp:GetNWString( "con_class", "assault" ) ) end
 		net.Start( "con_elite" )
 		net.WriteString( "" )
 		net.SendToServer()

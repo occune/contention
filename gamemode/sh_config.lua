@@ -49,6 +49,7 @@ CON.Config = {
 	BeaconLifetime = 180,
 	BeaconHealth = 120,
 	AmmoCrateUses = 6,
+	AmmoCrateHealth = 100,
 	GunshipDuration = 90,
 
 	-- Assault stim

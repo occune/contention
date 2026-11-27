@@ -10,8 +10,8 @@ SWEP.Spawnable = false
 SWEP.Slot = 2
 SWEP.SlotPos = 2
 SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
-SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
+SWEP.ViewModel = "models/weapons/v_slam.mdl"
+SWEP.WorldModel = "models/items/ammocrate_smg1.mdl"
 
 function SWEP:Initialize()
 	CON.KitInit( self )

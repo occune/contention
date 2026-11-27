@@ -34,6 +34,7 @@ lua.lua_close.argtypes = [ctypes.c_void_p]
 files = sorted((root / "tests").glob("test_*.lua"))
 if not files:
     sys.exit("No Lua tests found")
+test_failures = []
 for path in files:
     state = lua.luaL_newstate()
     if not state:
@@ -45,8 +46,11 @@ for path in files:
             result = lua.lua_pcall(state, 0, 0, 0)
         if result:
             message = lua.lua_tolstring(state, -1, None)
-            sys.exit(f"{path.name}: {message.decode(errors='replace') if message else 'unknown Lua error'}")
-        print(f"PASS {path.name}", flush=True)
+            detail = message.decode(errors="replace") if message else "unknown Lua error"
+            test_failures.append((path.name, detail))
+            print(f"FAIL {path.name}: {detail}", flush=True)
+        else:
+            print(f"PASS {path.name}", flush=True)
     finally:
         lua.lua_close(state)
 
@@ -83,5 +87,6 @@ for guard_name, command in guard_commands:
         print(f"GUARD FAILED: {guard_name}", flush=True)
         failed = True
 
-if failed:
-    sys.exit("One or more static guards failed")
+if test_failures or failed:
+    sys.exit(f"{len(test_failures)} regression test(s) failed; "
+             f"static guards {'failed' if failed else 'passed'}")

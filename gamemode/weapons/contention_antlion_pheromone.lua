@@ -1,10 +1,8 @@
 AddCSLuaFile()
 
--- Resistance-only Support: releases antlion pheromone at the aimed point.
--- Consumed on use. The antlion group is friendly to the Resistance and
--- hostile to the Combine. The group expires after a fixed lifetime.
-
-SWEP.PrintName = "Antlion Pheromone"
+-- Resistance Support throws bugbait. A successful impact summons a group;
+-- the item remains available if projectile creation or summoning fails.
+SWEP.PrintName = "Bugbait"
 SWEP.Author = "contention"
 SWEP.Base = "weapon_base"
 SWEP.Category = "Contention Tools"
@@ -12,9 +10,9 @@ SWEP.Spawnable = false
 SWEP.Slot = 2
 SWEP.SlotPos = 5
 SWEP.AdminOnly = false
-SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
-SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
+SWEP.HoldType = "grenade"
+SWEP.ViewModel = "models/weapons/v_bugbait.mdl"
+SWEP.WorldModel = "models/weapons/w_bugbait.mdl"
 
 function SWEP:Initialize()
 	CON.KitInit( self )
@@ -24,22 +22,53 @@ function SWEP:Deploy()
 	return CON.KitDeploy( self )
 end
 
-if SERVER then
+local THROW_SPEED = 900
+local PROJECTILE_LIFETIME = 10
 
 function SWEP:PrimaryAttack()
+	-- Override weapon_base in both realms. Only the server creates the bait.
+	if CLIENT then return end
 	local ply = self:GetOwner()
-	if not IsValid( ply ) or not ply:Alive() then return end
+	if not IsValid( ply ) or not ply:Alive() or self.conBugbaitInFlight then return end
 	self:SetNextPrimaryFire( CurTime() + 1.2 )
-
 	if not CON.RequireTeam( ply, CON.TEAM_RESISTANCE, "This gear is Resistance-only." ) then return end
 
-	local trace = CON.TraceAim( ply, 4000, MASK_SOLID )
-	local position = trace.Hit and trace.HitPos or ply:GetShootPos() + ply:GetAimVector() * 2000
+	local bait = ents.Create( "prop_physics" )
+	if not IsValid( bait ) then return end
+	bait:SetModel( "models/weapons/w_bugbait.mdl" )
+	bait:SetPos( ply:GetShootPos() + ply:GetAimVector() * 24 )
+	bait:SetOwner( ply )
+	bait:Spawn()
+	bait:PhysicsInitSphere( 4, "flesh" )
+	bait:SetMoveType( MOVETYPE_VPHYSICS )
+	bait:SetSolid( SOLID_VPHYSICS )
+	bait:SetCollisionGroup( COLLISION_GROUP_PROJECTILE )
+	local physics = bait:GetPhysicsObject()
+	if not IsValid( physics ) then bait:Remove(); return end
 
-	local group = CON.AntlionSupport.Summon( ply, position )
-	if group then
-		ply:StripWeapon( "contention_antlion_pheromone" )
+	self.conBugbaitInFlight = true
+	local resolved = false
+	local function finish( position )
+		if resolved then return end
+		resolved = true
+		if IsValid( bait ) then bait:Remove() end
+		if not IsValid( self ) then return end
+		self.conBugbaitInFlight = false
+		if not position or not IsValid( ply ) or ply:Team() ~= CON.TEAM_RESISTANCE then return end
+		if CON.AntlionSupport.Summon( ply, position ) then
+			ply:StripWeapon( "contention_antlion_pheromone" )
+		end
 	end
+	local impactQueued = false
+	bait:AddCallback( "PhysicsCollide", function( _, data )
+		if data.HitEntity == ply or impactQueued or resolved then return end
+		impactQueued = true
+		local position = data.HitPos
+		-- Do not remove physics entities from inside a collision callback.
+		timer.Simple( 0, function() finish( position ) end )
+	end )
+	timer.Simple( PROJECTILE_LIFETIME, function() finish() end )
+	physics:Wake()
+	physics:SetVelocity( ply:GetAimVector() * THROW_SPEED + ply:GetVelocity() )
+	self:SendWeaponAnim( ACT_VM_THROW )
 end
-
-end -- SERVER

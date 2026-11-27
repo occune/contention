@@ -26,7 +26,11 @@ CON.Classes = {
 	support = {
 		id = "support",
 		name = "Support",
-		desc = "AR2 with a deployable turret. The ammunition pack resupplies the squad. Combine can call an air strike or a headcrab shell, and Resistance can call antlions or carry an RPG.",
+		desc = "AR2 and support equipment. Choose a turret or faction support gadget.",
+		gadgets = {
+			[CON.TEAM_COMBINE] = { "contention_turret_kit", "contention_headcrab_shell" },
+			[CON.TEAM_RESISTANCE] = { "contention_turret_kit", "contention_antlion_pheromone" },
+		},
 		speeds = { walk = 155, run = 275 },
 		health = 100,
 		armor = 50,
@@ -36,7 +40,7 @@ CON.Classes = {
 		},
 		loadout = {
 			[CON.TEAM_COMBINE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_gunship_smoke", "contention_headcrab_shell", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_ammo_kit", "contention_antlion_pheromone", "contention_rpg", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_ammo_kit", "contention_antlion_pheromone", "weapon_frag" },
 		},
 	},
 
@@ -188,18 +192,27 @@ function CON.GetPrimaries( id )
 	return c.primaries
 end
 
--- Spawn-order copy honouring the BF4 primary pick: the kit carries
--- EXACTLY ONE primary - the F4-validated pick, or the first listed
--- primary by default - and every other class primary is dropped. Classes
--- without a primaries list pass the authored array back untouched.
-function CON.OrderLoadout( id, teamId, chosen )
+-- Optional per-team gadget choice. The first option is the default.
+function CON.GetGadgets( id, teamId )
+	local c = CON.GetClassOrDefault( id )
+	return c.gadgets and c.gadgets[ teamId ] or nil
+end
+
+-- Keep the selected primary first and include only the selected team gadget.
+-- Invalid or missing choices use the first listed option. Other equipment
+-- retains its authored order, and classes without choices remain unchanged.
+function CON.OrderLoadout( id, teamId, chosen, gadget )
 	local base = CON.GetLoadout( id, teamId )
 	local c = CON.GetClassOrDefault( id )
-	if not c.primaries then return base end
-	local pick = ( table.HasValue( c.primaries, chosen ) and chosen ) or c.primaries[ 1 ]
-	local list = { pick }
+	local choices = CON.GetGadgets( id, teamId )
+	local selectedGadget = choices and ( table.HasValue( choices, gadget ) and gadget or choices[ 1 ] )
+	local selectedPrimary = c.primaries and ( table.HasValue( c.primaries, chosen ) and chosen or c.primaries[ 1 ] )
+	if not selectedPrimary and not selectedGadget then return base end
+	local list = {}
+	if selectedPrimary then table.insert( list, selectedPrimary ) end
 	for _, w in ipairs( base ) do
-		if not table.HasValue( c.primaries, w ) then
+		if not ( c.primaries and table.HasValue( c.primaries, w ) )
+			and ( not choices or not table.HasValue( choices, w ) or w == selectedGadget ) then
 			table.insert( list, w )
 		end
 	end

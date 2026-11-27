@@ -49,6 +49,8 @@ ents = {
                 local ent = { nw = {}, relations = {}, calls = {} }
                 function ent:SetPos( pos ) self.calls.SetPos = pos end
                 function ent:SetAngles( angles ) self.calls.SetAngles = angles end
+                function ent:SetKeyValue( key, value ) self.calls[key] = value end
+                function ent:Fire( input, value, delay ) self.calls[input] = delay end
                 function ent:Spawn() self.calls.Spawn = true end
                 function ent:Activate() self.calls.Activate = true end
                 function ent:SetNWInt( key, value ) self.nw[ key ] = value end
@@ -66,15 +68,22 @@ util = { TraceLine = function() return { Hit = true, HitPos = Vector( 0, 0, 0 ) 
 
 local caller = { Team = function() return 2 end, Nick = function() return "Caller" end }
 
+local relationRefreshes = 0
+CON.TurretRelations = function()
+        relationRefreshes = relationRefreshes + 1
+        assert( #CON.AntlionSupport.active > 0, "antlions are registered before turret relationships refresh" )
+end
 dofile( "gamemode/sv_antlion_support.lua" )
 local group = assert( CON.AntlionSupport.Summon( caller, Vector( 0, 0, 0 ) ) )
 assert( #group == 3 and #created == 3 and #CON.AntlionSupport.active == 3 )
+assert( relationRefreshes == 1, "summoning immediately refreshes turret relationships" )
 assert( chats[ #chats ]:find( "3 antlions", 1, true ), "summon reports the antlion count" )
 
 for _, antlion in ipairs( created ) do
         assert( antlion.nw.con_owner == CON.TEAM_RESISTANCE )
         assert( antlion.nw.con_caller == caller )
         assert( antlion.calls.Spawn and antlion.calls.Activate and antlion.calls.SetPos )
+        assert( antlion.calls.startburrowed == "1" and antlion.calls.Unburrow ~= nil, "spawn with native unburrow input" )
         local friendly, hostile = false, false
         for _, relation in ipairs( antlion.relations ) do
                 if relation.target == resistance then friendly = relation.disposition == D_LI end
@@ -112,5 +121,14 @@ assert( #CON.AntlionSupport.active == 3 )
 CON.AntlionSupport.Cleanup()
 assert( #CON.AntlionSupport.active == 0 )
 for _, antlion in ipairs( created ) do assert( antlion.removed ) end
+
+-- If no ground can be traced, retain the previous normal-spawn fallback.
+created = {}
+util.TraceLine = function() return { Hit = false } end
+assert( CON.AntlionSupport.Summon( caller, Vector( 0, 0, 0 ) ) )
+for _, antlion in ipairs( created ) do
+        assert( not antlion.calls.startburrowed and antlion.calls.Unburrow == nil, "no unburrow without ground" )
+end
+CON.AntlionSupport.Cleanup()
 
 print( "Antlion summon, relations, limit, expiry and cleanup passed" )

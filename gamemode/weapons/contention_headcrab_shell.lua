@@ -33,9 +33,7 @@ function SWEP:PrimaryAttack()
 
 	if not CON.RequireTeam( ply, CON.TEAM_COMBINE, "This gear is Combine-only." ) then return end
 
-	local tr = CON.TraceAim( ply, 4000, MASK_SOLID )
-
-	local pos = tr.Hit and tr.HitPos or ply:GetShootPos() + ply:GetAimVector() * 2000
+	local pos = CON.SupportTarget( ply )
 
 	-- the swarm module saturates (cap) by refusing itself with a chat
 	-- line - the weapon stays until a real shell goes out

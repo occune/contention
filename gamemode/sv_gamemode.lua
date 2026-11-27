@@ -4,6 +4,7 @@
 util.AddNetworkString( "con_fx_beam" )
 util.AddNetworkString( "con_class" )        -- client -> server: choose class
 util.AddNetworkString( "con_prim" )         -- client -> server: pick the acting primary (engineer)
+util.AddNetworkString( "con_support_gadget" ) -- client -> server: team-specific Support gadget
 util.AddNetworkString( "con_spawn_sel" )    -- client -> server: choose spawn point
 util.AddNetworkString( "con_team" )         -- client -> server: team switch
 util.AddNetworkString( "con_deploy" )       -- client -> server: spawn now
@@ -410,7 +411,7 @@ function CON.GiveLoadout( ply )
         ply:StripAmmo()
 
         local primary
-        for _, wepClass in ipairs( CON.OrderLoadout( classId, teamId, ply.conPrim ) ) do
+        for _, wepClass in ipairs( CON.OrderLoadout( classId, teamId, ply.conPrim, ply.conSupportGadget ) ) do
                 local wep = ply:Give( wepClass )
                 if IsValid( wep ) then
                         local reserve = wep.ContentionReserve or HL2_RESERVES[ wepClass ]
@@ -465,6 +466,15 @@ function CON.TurretRelations()
                 local teamId = t:GetNWInt( "con_owner", 0 )
                 if teamId ~= 0 then
                         CON.RelateNPCToPlayers( t, teamId )
+                        -- Only summoned antlions are team-owned; leave map NPCs alone.
+                        for _, entry in ipairs( CON.AntlionSupport and CON.AntlionSupport.active or {} ) do
+                                local antlion = entry.ent
+                                if IsValid( antlion ) then
+                                        local disposition = entry.team == teamId and D_LI or D_HT
+                                        t:AddEntityRelationship( antlion, disposition, 99 )
+                                        antlion:AddEntityRelationship( t, disposition, 99 )
+                                end
+                        end
                         -- vehicles are prop-based scripted ents; the shared sweep covers
                         -- them. NEUTRAL vehicles (owner 0, e.g. an unteammed helicopter
                         -- marker) must NOT read D_HT or every deployed turret blasts
@@ -499,19 +509,25 @@ local REFILL = {
 }
 
 function CON.RefillPlayerAmmo( ply )
-        if not IsValid( ply ) or not ply:Alive() then return end
+        if not IsValid( ply ) or not ply:Alive() then return false end
+        local changed = false
         for ammo, amount in pairs( REFILL ) do
                 local cur = ply:GetAmmoCount( ammo )
                 ply:GiveAmmo( amount, ammo, true )
-                if ply:GetAmmoCount( ammo ) < cur then
-                        ply:GiveAmmo( cur, ammo, true ) -- never reduce existing reserves
+                local after = ply:GetAmmoCount( ammo )
+                if after < cur then
+                        ply:GiveAmmo( cur - after, ammo, true ) -- never reduce existing reserves
+                elseif after > cur then
+                        changed = true
                 end
         end
         for _, wep in ipairs( ply:GetWeapons() ) do
-                if IsValid( wep ) and wep.ContentionGun then
+                if IsValid( wep ) and wep.ContentionGun and wep:Clip1() < wep:GetMaxClip1() then
                         wep:SetClip1( wep:GetMaxClip1() )
+                        changed = true
                 end
         end
+        return changed
 end
 
 -- Player hooks --------------------------------------------------------------
@@ -768,6 +784,17 @@ net.Receive( "con_prim", function( _, ply )
         ply:SetNWString( "con_prim", id )
         if ply:Alive() then
                 CON.Chat( ply, "Primary change applies on your next respawn." )
+        end
+end )
+
+net.Receive( "con_support_gadget", function( _, ply )
+        local id = net.ReadString()
+        local choices = CON.GetGadgets( ply.conClass or "assault", ply:Team() )
+        if not choices or not table.HasValue( choices, id ) then return end
+        ply.conSupportGadget = id
+        ply:SetNWString( "con_support_gadget", id )
+        if ply:Alive() then
+                CON.Chat( ply, "Support gadget change applies on your next respawn." )
         end
 end )
 

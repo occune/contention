@@ -110,7 +110,7 @@ Both teams use the same four player classes.
 | Player class | Player class weapons and items | Role |
 |---|---|---|
 | Assault | Contention submachine gun, stock medical kit, stimulant | Heals teammates. |
-| Support | Contention AR2, turret kit. Resistance: ammunition pack, antlion pheromone, and RPG. Combine: Gunship call and headcrab shell. | Resupply, air support, antlion support, or anti-vehicle fire. |
+| Support | Contention AR2. Resistance: turret kit or bugbait, plus ammunition pack. Combine: turret kit or headcrab shell, plus gunship call. | Resupply, air support, or antlion support. |
 | Engineer | Contention submachine gun or Contention shotgun, welding tool, RPG | Repairs vehicles and turrets. Fires rockets at vehicles. |
 | Sniper | Contention sniper rifle (zoom), respawn beacon kit | Long-range fire and a temporary team spawn point. |
 
@@ -130,7 +130,11 @@ Each team has elite classes. The Combine can select Elite Soldier. The Resistanc
 
 Select a standard class to cancel a pending elite selection. A team switch also cancels it. Elite classes are not part of the four standard class rows.
 
-The antlion pheromone is a Resistance support item. It summons three antlions at the aimed point. The antlions are friendly to the Resistance and hostile to the Combine. They expire after 90 seconds. The team limit is 12 active antlions.
+Support selects a turret or faction gadget in the F4 deploy menu. Resistance can choose bugbait. Combine can choose a headcrab shell. The turret is the default. Changes apply on the next respawn.
+
+Bugbait is a Resistance support item. Throw it to summon three antlions that emerge from the ground near its impact. The antlions are friendly to the Resistance and hostile to the Combine. They expire after 90 seconds. The team limit is 12 active antlions.
+
+The Resistance ammunition pack resupplies nearby teammates when they need ammunition. Enemy damage can destroy it, while friendly damage is ignored.
 
 F4 opens the deploy menu. The menu contains the standard class selection, the elite class selection, the Battle Point total, and the spawn point selection. If you change your player class while alive, the change applies on respawn. The menu also has a team-switch button. A team switch respawns you on the other team.
 

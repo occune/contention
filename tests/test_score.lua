@@ -48,7 +48,7 @@ CON.Tickets[2]=1; GM:PlayerDeath(foe,nil,a); assert(a.stats.con_score==178 and C
 CON.Round.state=1; CON.Tickets[2]=5; foe.conTeamSwitch=true; GM:PlayerDeath(foe,nil,a); assert(a.stats.con_score==178,'team-switch deaths do not award score')
 GM:PlayerDeath(b,nil,a); GM:PlayerDeath(a,nil,a); assert(a.stats.con_score==178,'friendly kills and suicides do not score')
 -- Exercise the real placement/award portion of PlayerSpawn, including failure.
-local spawnStart=assert(src:find('\tlocal pos, ang, spawnSource = CON.ChooseSpawnPos',1,true))
+local spawnStart=assert(src:find('local pos, ang, spawnSource = CON.ChooseSpawnPos',1,true))
 local spawnEnd=assert(src:find('\nend',spawnStart,true))
 local place=assert(loadstring('return function(ply)\n'..src:sub(spawnStart,spawnEnd-1)..'\nend'))()
 function b:SetPos(v) self.pos=v end; function b:SetAngles() end; function b:SetEyeAngles() end
