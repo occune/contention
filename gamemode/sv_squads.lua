@@ -45,6 +45,7 @@ local function removeMember( ply )
 		if IsValid( squad.leader ) then squad.leader:SetNWBool( "con_squad_leader", true ) end
 	end
 	setPlayerSquad( ply, 0, false )
+	if IsValid( ply ) and CON.SendSpawnList then CON.SendSpawnList( ply ) end
 	return squad, index
 end
 
@@ -60,6 +61,7 @@ local function joinSquad( ply, index )
 	table.insert( target.members, ply )
 	if not IsValid( target.leader ) then target.leader = ply end
 	setPlayerSquad( ply, index, target.leader == ply )
+	if CON.SendSpawnList then CON.SendSpawnList( ply ) end
 	return true, "Joined " .. target.name .. " squad."
 end
 

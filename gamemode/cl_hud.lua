@@ -68,6 +68,8 @@ end )
 -- Opt-in per player; keep the preference across sessions.
 local vehicleCrosshair = CreateClientConVar( "con_vehicle_crosshair", "0", true, false,
 	"Show directional crosshairs in armed Contention vehicle seats", 0, 1 )
+local debugWatermark = CreateClientConVar( "con_debug_watermark", "0", true, false,
+	"Show debug build watermark on the HUD", 0, 1 )
 
 -- hide stock HL2 HUD pieces; we draw our own
 local vehicleHudInfo
@@ -77,8 +79,12 @@ hook.Add( "HUDShouldDraw", "contention_hidehud", function( name )
 	end
 	-- Keep the stock crosshair hidden in our vehicles even when the optional
 	-- replacement is off; it must not defeat the player's HUD preference.
-	if name == "CHudCrosshair" and vehicleHudInfo and vehicleHudInfo( LocalPlayer() ) then
-		return false
+	-- Leave it enabled for the jeep passenger who fires handheld weapons.
+	if name == "CHudCrosshair" and vehicleHudInfo then
+		local body, kind, index = vehicleHudInfo( LocalPlayer() )
+		if body and not ( kind == "jeep" and index == 2 ) then
+			return false
+		end
 	end
 end )
 
@@ -166,7 +172,8 @@ end
 -- being worked, PAUSED while the point is contested (Battlefield-style)
 timer.Create( "contention_capture_tick", 0.4, 0, function()
 	local lp = LocalPlayer()
-	if not IsValid( lp ) or not lp:Alive() then return end
+	if not IsValid( lp ) or not lp:Alive() or lp:GetNWBool( "con_editing", false ) then return end
+	if CON.EditorClient and CON.EditorClient.open then return end
 	if GetGlobalInt( "con_round_state", 0 ) ~= 1 then return end
 	local cp = zoneTarget( lp )
 	if not IsValid( cp ) then return end
@@ -181,7 +188,7 @@ end )
 local vehicleRoles = {
 	apc = { "DRIVER", "GUNNER", "PASSENGER", "PASSENGER", "PASSENGER" },
 	heli = { "PILOT", "GUNNER" },
-	jeep = { "DRIVER" },
+	jeep = { "DRIVER", "PASSENGER" },
 }
 vehicleHudInfo = function( lp )
 	if not IsValid( lp ) or not lp:Alive() or lp:GetNWBool( "con_editing", false ) or not lp:InVehicle() then return end
@@ -193,7 +200,7 @@ vehicleHudInfo = function( lp )
 	if kind == "jalopy" then kind = "jeep" end
 	if not vehicleRoles[ kind ] then return end
 	local index = math.floor( seat:GetNWFloat( "con_seatnum", 1 ) )
-	local armed = kind == "jeep" or ( kind == "apc" and index == 2 ) or ( kind == "heli" and ( index == 1 or index == 2 ) )
+	local armed = ( kind == "jeep" and index == 1 ) or ( kind == "apc" and index == 2 ) or ( kind == "heli" and ( index == 1 or index == 2 ) )
 	return body, kind, index, armed
 end
 
@@ -261,11 +268,12 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	if not IsValid( lp ) then return end
 	local w, h = ScrW(), ScrH()
 
-	-- Subtle build watermark: identify the current client in captured screenshots.
-	local watermark = Color( 210, 220, 230, 155 )
-	draw.SimpleText( "ALPHA", "DermaDefaultBold", 14, 54, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-	draw.SimpleText( lp:SteamID64(), "DermaDefault", 14, 69, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-	draw.SimpleText( lp:Nick(), "DermaDefault", 14, 84, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+	if debugWatermark:GetBool() then
+		local watermark = Color( 210, 220, 230, 155 )
+		draw.SimpleText( "ALPHA", "DermaDefaultBold", 14, 54, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		draw.SimpleText( lp:SteamID64(), "DermaDefault", 14, 69, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		draw.SimpleText( lp:Nick(), "DermaDefault", 14, 84, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+	end
 
 	if not lp:GetNWBool( "con_editing", false ) then drawCompass( w ) end
 	local vehicleBody, vehicleKind, seatIndex, armed = vehicleHudInfo( lp )
@@ -586,7 +594,9 @@ hook.Add( "HUDPaint", "contention_hud", function()
 				drawMeter( w, h - 66, 14, math.ceil( 276 * frac ), r, g, 60, 230 )
 			end
 		end
-	else
+	end
+
+	if not lp:InVehicle() or ( vehicleKind == "jeep" and seatIndex == 2 ) then
 		local wep = lp:GetActiveWeapon()
 		if IsValid( wep ) then
 			local clip = wep:Clip1()
@@ -707,6 +717,13 @@ hook.Add( "HUDPaint", "contention_welder_hud", function()
 		draw.SimpleText( label .. tostring( math.ceil( hp ) ) .. " / " .. tostring( math.ceil( max ) ),
 			"DermaDefault", w / 2, h - 98, Color( 255, 255, 255 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 	end
+end )
+
+net.Receive( "con_overwatch_vo", function()
+	local path = net.ReadString()
+	if not isstring( path ) or path == "" then return end
+	if file and file.Exists and not file.Exists( "sound/" .. path, "GAME" ) then return end
+	surface.PlaySound( path )
 end )
 
 -- ready banner when HUD finishes loading

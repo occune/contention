@@ -18,16 +18,28 @@ hook.Add( "EntityTakeDamage", "contention_combat_damage_cause", function( target
 end )
 
 local function playerAttacker( attacker, inflictor )
-	if IsValid( attacker ) and attacker:IsPlayer() then return attacker end
-	-- Only follow the actual damaging entity's owner (e.g. an RPG missile).
-	-- Do not substitute someone's currently held weapon or an unrelated owner.
-	if IsValid( attacker ) and attacker.GetOwner then
-		local owner = attacker:GetOwner()
-		if IsValid( owner ) and owner:IsPlayer() then return owner end
+	local function resolve( ent )
+		if not IsValid( ent ) then return nil end
+		if ent:IsPlayer() then return ent end
+		if IsValid( ent.conContention ) and ent.conContention.IsPlayer and ent.conContention:IsPlayer() then
+			return ent.conContention
+		end
+		if ent.GetNWEntity and ( not ent.GetNWInt or ent:GetNWInt( "con_owner", -1 ) ~= 0 ) then
+			local caller = ent:GetNWEntity( "con_caller" )
+			if IsValid( caller ) and caller.IsPlayer and caller:IsPlayer() then return caller end
+		end
+		-- Only follow the actual damaging entity's owner (e.g. an RPG missile).
+		-- Do not substitute someone's currently held weapon or an unrelated owner.
+		if ent.GetOwner then
+			local owner = ent:GetOwner()
+			if IsValid( owner ) and owner:IsPlayer() then return owner end
+		end
+		return nil
 	end
-	if IsValid( inflictor ) and ( not IsValid( attacker ) or attacker == game.GetWorld() or attacker == inflictor ) and inflictor.GetOwner then
-		local owner = inflictor:GetOwner()
-		if IsValid( owner ) and owner:IsPlayer() then return owner end
+	local credited = resolve( attacker )
+	if credited then return credited end
+	if IsValid( inflictor ) and ( not IsValid( attacker ) or attacker == game.GetWorld() or attacker == inflictor ) then
+		return resolve( inflictor )
 	end
 	return nil
 end
@@ -60,6 +72,8 @@ local names = {
 	weapon_frag = "Grenade", npc_grenade_frag = "Grenade", rpg_missile = "RPG",
 	contention_veh_apc = "APC", prop_vehicle_apc = "APC", contention_veh_heli = "Helicopter",
 	prop_vehicle_jeep = "Jeep", npc_turret_floor = "Turret", npc_combinegunship = "Gunship",
+	npc_antlion = "Antlion", npc_headcrab = "Headcrab", npc_headcrab_fast = "Fast Headcrab",
+	npc_headcrab_black = "Poison Headcrab",
 	grenade_helicopter = "Bomb", trigger_hurt = "Environment", worldspawn = "World",
 }
 
@@ -77,6 +91,9 @@ local function weaponName( attacker, inflictor, credited )
 	if IsValid( source ) and source == attacker and source:IsPlayer() then
 		local active = source:GetActiveWeapon()
 		if IsValid( active ) then source = active end
+	end
+	if ( not IsValid( source ) or source == game.GetWorld() ) and IsValid( attacker ) then
+		source = attacker
 	end
 	if not IsValid( source ) or source == game.GetWorld() then return "World" end
 	local class = source:GetClass()

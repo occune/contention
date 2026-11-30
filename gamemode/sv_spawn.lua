@@ -16,6 +16,26 @@ local function spawnOpen( sp )
 	return not IsValid( link ) or link:GetNWInt( "con_owner", 0 ) == 0
 end
 
+local function beaconAvailable( beacon, ply )
+	if not IsValid( beacon ) or beacon:GetNWInt( "con_owner", 0 ) ~= ply:Team() then return false end
+	local beaconSquad = beacon:GetNWInt( "con_squad", 0 )
+	if beaconSquad <= 0 or not ply.GetNWInt then return true end
+	return ply:GetNWInt( "con_squad", 0 ) == beaconSquad
+end
+
+local function squadMateAvailable( member, ply )
+	if not IsValid( member ) or member == ply then return false end
+	if not ( member.IsPlayer and member:IsPlayer() ) then return false end
+	if not member:Alive() or member:Team() ~= ply:Team() then return false end
+	if member.InVehicle and member:InVehicle() then return false end
+	if member.GetNWBool and member:GetNWBool( "con_editing", false ) then return false end
+	if not ( ply.GetNWInt and member.GetNWInt ) then return false end
+	local squadId = ply:GetNWInt( "con_squad", 0 )
+	if squadId <= 0 or member:GetNWInt( "con_squad", 0 ) ~= squadId then return false end
+	if CON.OutOfWorld and CON.OutOfWorld( member:GetPos() ) then return false end
+	return true
+end
+
 -- Out-of-world: a position below the low extreme of the playfield is void.
 -- The test uses the navigation mesh on purpose. The gm_bigcity street level
 -- sits near z -11100, so an absolute threshold (the old fixed z<-6000
@@ -47,6 +67,7 @@ end
 function CON.GetSpawnablesForPlayer( ply )
 	local teamId = ply:Team()
 	local out = {}
+	local linkedCapturePoints = {}
 	for _, sp in ipairs( CON.Register.spawn ) do
 		if IsValid( sp ) and spawnAvailable( sp, teamId ) then
 			local fixed = sp:GetNWInt( "con_team", 0 )
@@ -55,14 +76,53 @@ function CON.GetSpawnablesForPlayer( ply )
 				label = CON.TeamName( fixed ) .. " Base"
 			else
 				local link = sp:GetNWEntity( "con_link" )
-				label = "Point " .. ( IsValid( link ) and link:GetNWString( "con_name", "?" ) or "?" )
+				if IsValid( link ) then
+					linkedCapturePoints[ link ] = true
+					local name = link:GetNWString( "con_name", "?" )
+					label = ( string.sub( name, 1, 6 ) == "Point " ) and name or ( "Point " .. name )
+				else
+					label = "Point ?"
+				end
 			end
 			table.insert( out, { ent = sp, label = label, kind = "spawn" } )
 		end
 	end
+	-- Owned capture points act as direct respawn points when no neutral spawn
+	-- marker is linked to them.
+	if CON.GetCapturePoints then
+		for _, cp in ipairs( CON.GetCapturePoints() ) do
+			if IsValid( cp ) and cp:GetNWInt( "con_owner", 0 ) == teamId and not linkedCapturePoints[ cp ] then
+				table.insert( out, { ent = cp, label = cp:GetNWString( "con_name", "Capture Point" ), kind = "spawn" } )
+			end
+		end
+	end
 	for _, b in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
-		if b:GetNWInt( "con_owner", 0 ) == teamId then
-			table.insert( out, { ent = b, label = "Squad Beacon", kind = "beacon" } )
+		if beaconAvailable( b, ply ) then
+			local bSquad = b:GetNWInt( "con_squad", 0 )
+			local squadName = bSquad > 0 and CON.Squads and CON.Squads.Names and CON.Squads.Names[ bSquad ]
+			local label = squadName and ( squadName .. " Beacon" ) or "Squad Beacon"
+			table.insert( out, { ent = b, label = label, kind = "beacon" } )
+		end
+	end
+	if ply.GetNWInt and ply:GetNWInt( "con_squad", 0 ) > 0 then
+		local mates = {}
+		for _, member in ipairs( player.GetAll() ) do
+			if squadMateAvailable( member, ply ) then
+				mates[ #mates + 1 ] = member
+			end
+		end
+		table.sort( mates, function( a, b )
+			local aLead = a:GetNWBool( "con_squad_leader", false )
+			local bLead = b:GetNWBool( "con_squad_leader", false )
+			if aLead ~= bLead then return aLead end
+			local aName = a.Nick and a:Nick() or ""
+			local bName = b.Nick and b:Nick() or ""
+			return aName < bName
+		end )
+		for _, member in ipairs( mates ) do
+			local nick = member.Nick and member:Nick() or "Squadmate"
+			local suffix = member:GetNWBool( "con_squad_leader", false ) and " (Lead)" or ""
+			table.insert( out, { ent = member, label = "Squad: " .. nick .. suffix, kind = "squad" } )
 		end
 	end
 	-- unclaimed neutral markers: open ground, listed so the deploy menu
@@ -178,29 +238,50 @@ function CON.ChooseSpawnPos( ply )
 	local function add( ent, angles )
 		if IsValid( ent ) and not seen[ ent ] then
 			seen[ ent ] = true
-			candidates[ #candidates + 1 ] = { pos = ent:GetPos(), ang = angles or ent:GetAngles(), ent = ent }
+			candidates[ #candidates + 1 ] = {
+				pos = ent:GetPos(),
+				ang = angles or ( ent.GetAngles and ent:GetAngles() or angle_zero ),
+				ent = ent,
+			}
 		end
 	end
 
 	-- An explicit deploy selection is tried first, but must still be valid.
 	local chosen = ply.conSpawnChosen
 	if IsValid( chosen ) then
-		if chosen:GetClass() == "contention_respawn_beacon" and chosen:GetNWInt( "con_owner", 0 ) == teamId then
+		local cls = chosen.GetClass and chosen:GetClass() or nil
+		if chosen.IsPlayer and chosen:IsPlayer() and squadMateAvailable( chosen, ply ) then
+			add( chosen, chosen.GetAngles and chosen:GetAngles() or angle_zero )
+		elseif cls == "contention_respawn_beacon" and beaconAvailable( chosen, ply ) then
 			add( chosen, angle_zero )
-		elseif chosen:GetClass() == "contention_spawn_point" and ( spawnAvailable( chosen, teamId )
+		elseif cls == "contention_capture_point" and chosen:GetNWInt( "con_owner", 0 ) == teamId then
+			add( chosen, angle_zero )
+		elseif cls == "contention_spawn_point" and ( spawnAvailable( chosen, teamId )
 			or ( chosen:GetNWInt( "con_team", 0 ) == 0 and spawnOpen( chosen ) ) ) then
 			add( chosen )
 		end
 	end
 
 	local bases, owned, open = {}, {}, {}
+	local linkedCapturePoints = {}
 	for _, sp in ipairs( CON.Register.spawn ) do
 		if IsValid( sp ) then
 			local fixed = sp:GetNWInt( "con_team", 0 )
 			if spawnAvailable( sp, teamId ) then
+				if fixed == 0 then
+					local link = sp:GetNWEntity( "con_link" )
+					if IsValid( link ) then linkedCapturePoints[ link ] = true end
+				end
 				table.insert( fixed ~= 0 and bases or owned, sp )
 			elseif fixed == 0 and spawnOpen( sp ) then
 				table.insert( open, sp )
+			end
+		end
+	end
+	if CON.GetCapturePoints then
+		for _, cp in ipairs( CON.GetCapturePoints() ) do
+			if IsValid( cp ) and cp:GetNWInt( "con_owner", 0 ) == teamId and not linkedCapturePoints[ cp ] then
+				table.insert( owned, cp )
 			end
 		end
 	end
@@ -211,7 +292,7 @@ function CON.ChooseSpawnPos( ply )
 	addRotated( bases )
 	addRotated( owned )
 	for _, beacon in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
-		if IsValid( beacon ) and beacon:GetNWInt( "con_owner", 0 ) == teamId then add( beacon, angle_zero ) end
+		if beaconAvailable( beacon, ply ) then add( beacon, angle_zero ) end
 	end
 	addRotated( open )
 

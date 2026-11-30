@@ -683,9 +683,26 @@ function GM:PlayerDeath( victim, inflictor, attacker )
                 CON.AddTickets( victim:Team(), -CFG.TicketsPerDeath )
         end
 
-        if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim and CON.IsCombatTeam( attacker:Team() ) and attacker:Team() ~= victim:Team() then
-                attacker:SetNWInt( "con_kills", attacker:GetNWInt( "con_kills", 0 ) + 1 )
-                if not teamSwitch then CON.AwardScore( attacker, "kill", CON.ScoreRewards.kill ) end
+        local function resolveKiller( ent )
+                if not IsValid( ent ) then return nil end
+                if ent.IsPlayer and ent:IsPlayer() then return ent end
+                if IsValid( ent.conContention ) and ent.conContention.IsPlayer and ent.conContention:IsPlayer() then
+                        return ent.conContention
+                end
+                if ent.GetNWEntity and ( not ent.GetNWInt or ent:GetNWInt( "con_owner", -1 ) ~= 0 ) then
+                        local caller = ent:GetNWEntity( "con_caller" )
+                        if IsValid( caller ) and caller.IsPlayer and caller:IsPlayer() then return caller end
+                end
+                if ent.GetOwner then
+                        local owner = ent:GetOwner()
+                        if IsValid( owner ) and owner.IsPlayer and owner:IsPlayer() then return owner end
+                end
+                return nil
+        end
+        local credited = resolveKiller( attacker ) or resolveKiller( inflictor )
+        if IsValid( credited ) and credited ~= victim and CON.IsCombatTeam( credited:Team() ) and credited:Team() ~= victim:Team() then
+                credited:SetNWInt( "con_kills", credited:GetNWInt( "con_kills", 0 ) + 1 )
+                if not teamSwitch then CON.AwardScore( credited, "kill", CON.ScoreRewards.kill ) end
         end
         victim:SetNWInt( "con_deaths", victim:GetNWInt( "con_deaths", 0 ) + 1 )
 
@@ -830,7 +847,8 @@ function CON.SendSpawnList( ply )
         net.Start( "con_spawnlist" )
         net.WriteUInt( #entries, 8 )
         for _, e in ipairs( entries ) do
-                net.WriteUInt( ( e.kind == "beacon" ) and 2 or 1, 2 )
+                local kindCode = ( e.kind == "beacon" ) and 2 or ( e.kind == "squad" and 3 or 1 )
+                net.WriteUInt( kindCode, 2 )
                 -- Edict INDEX, not an entity reference: markers outside a player's
                 -- PVS never reach the client, so net.ReadEntity returned NULL there
                 -- and the deploy menu silently dropped each such row (live report:
@@ -860,8 +878,14 @@ net.Receive( "con_spawn_sel", function( _, ply )
         local idx = net.ReadUInt( 13 )
         local sp = ( idx ~= 0 ) and Entity( idx ) or nil
         if not IsValid( sp ) then return end
-        local cls = sp:GetClass()
-        if cls ~= "contention_spawn_point" and cls ~= "contention_respawn_beacon" then return end
+        local cls = sp.GetClass and sp:GetClass() or nil
+        local isSquadMate = sp.IsPlayer and sp:IsPlayer()
+        if not isSquadMate
+                and cls ~= "contention_spawn_point"
+                and cls ~= "contention_respawn_beacon"
+                and cls ~= "contention_capture_point" then
+                return
+        end
         -- selection must come from the sender's OWN filtered list (the index
         -- form means the client never validated identity - a raw message could
         -- otherwise pick another team's bases or beacons straight off the wire)

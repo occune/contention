@@ -68,6 +68,10 @@ local function firstFreeSeat( vehicle )
 	local kind = vehicleKind( vehicle )
 	if kind == VEHICLE_KIND.jeep then
 		if not IsValid( vehicle:GetDriver() ) then return vehicle, "driver" end
+		local passengerSeat = vehicle.Pods and vehicle.Pods[ 2 ]
+		if IsValid( passengerSeat ) and not IsValid( passengerSeat:GetDriver() ) then
+			return passengerSeat, "passenger"
+		end
 		return nil
 	end
 	if kind == VEHICLE_KIND.apc then
@@ -108,7 +112,11 @@ local function freeSeatCount( vehicle )
 	local kind = vehicleKind( vehicle )
 	local count = 0
 	if kind == VEHICLE_KIND.jeep then
-		if not IsValid( vehicle:GetDriver() ) then count = 1 end
+		if not IsValid( vehicle:GetDriver() ) then count = count + 1 end
+		local passengerSeat = vehicle.Pods and vehicle.Pods[ 2 ]
+		if IsValid( passengerSeat ) and not IsValid( passengerSeat:GetDriver() ) then
+			count = count + 1
+		end
 	elseif kind == VEHICLE_KIND.apc then
 		if IsValid( vehicle.engine ) and not IsValid( vehicle.engine:GetDriver() ) then
 			count = count + 1
@@ -182,7 +190,9 @@ end
 
 function BotVehicles.Role( body, seat )
 	local kind = vehicleKind( body )
-	if kind == VEHICLE_KIND.jeep then return "driver" end
+	if kind == VEHICLE_KIND.jeep then
+		return seat == body and "driver" or "passenger"
+	end
 	if kind == VEHICLE_KIND.apc then
 		if IsValid( body.engine ) and seat == body.engine then return "driver" end
 		local gunnerSeat = body.Pods and body.Pods[ 2 ]
@@ -266,6 +276,8 @@ local function shouldExit( bot, state )
 			elseif kind == VEHICLE_KIND.helicopter then
 				local pilotPod = vehicleState.body.Pods and vehicleState.body.Pods[ 1 ]
 				hasDriver = IsValid( pilotPod ) and IsValid( pilotPod:GetDriver() )
+			elseif kind == VEHICLE_KIND.jeep then
+				hasDriver = IsValid( vehicleState.body:GetDriver() )
 			end
 		end
 		-- Also bail stranded gunners/passengers when nobody is driving.
@@ -506,6 +518,39 @@ function BotVehicles.Drive( bot, cmd, state )
 	end
 
 	if role ~= "gunner" then
+		if vehicleKind( vehicleState.body ) == VEHICLE_KIND.jeep and IsValid( target ) and aimPosition then
+			local desired = ( aimPosition - eyePosition ):Angle()
+			aim = LerpAngle( 0.5, aim, desired )
+			state.aimAng = aim
+			cmd:SetViewAngles( aim )
+			bot:SetEyeAngles( aim )
+
+			local yawDifference = math.abs( math.AngleDifference( aim.yaw, desired.yaw ) )
+			local pitchDifference = math.abs( math.AngleDifference( aim.pitch, desired.pitch ) )
+			local clearLos = true
+			if MASK_SHOT and util and util.TraceLine then
+				local tr = util.TraceLine( {
+					start = eyePosition,
+					endpos = aimPosition,
+					filter = { bot, vehicleState.seat, vehicleState.body },
+					mask = MASK_SHOT,
+				} )
+				clearLos = not tr.Hit or tr.Entity == target or ( IsValid( target.engine ) and tr.Entity == target.engine )
+			end
+
+			local wep = bot.GetActiveWeapon and bot:GetActiveWeapon() or nil
+			local clip = ( IsValid( wep ) and wep.Clip1 ) and wep:Clip1() or 1
+			if clip == 0 and IN_RELOAD and wep and wep.GetPrimaryAmmoType and bot.GetAmmoCount then
+				local ammoType = wep:GetPrimaryAmmoType()
+				if type( ammoType ) == "number" and ammoType >= 0 and bot:GetAmmoCount( ammoType ) > 0 then
+					cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_RELOAD ) )
+				end
+			elseif clearLos and clip > 0 and yawDifference < 10 and pitchDifference < 10
+				and eyePosition:Distance( aimPosition ) < 2400 then
+				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_ATTACK ) )
+			end
+			return
+		end
 		cmd:SetViewAngles( aim )
 		bot:SetEyeAngles( aim )
 		return

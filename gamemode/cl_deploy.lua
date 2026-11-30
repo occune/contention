@@ -189,63 +189,68 @@ function CON.Deploy.Build()
 	end
 
 	-- Battle Points and elite classes. The list depends on the current team.
-	local eliteTitle = left:Add( "DLabel" )
-	eliteTitle:Dock( TOP )
-	eliteTitle:DockMargin( 0, 10, 0, 0 )
-	eliteTitle:SetText( "ELITE CLASSES" )
-	eliteTitle:SetFont( "DermaDefaultBold" )
-	eliteTitle:SizeToContents()
+	if not CON.AreEliteClassesEnabled or CON.AreEliteClassesEnabled() then
+		local eliteTitle = left:Add( "DLabel" )
+		eliteTitle:Dock( TOP )
+		eliteTitle:DockMargin( 0, 10, 0, 0 )
+		eliteTitle:SetText( "ELITE CLASSES" )
+		eliteTitle:SetFont( "DermaDefaultBold" )
+		eliteTitle:SizeToContents()
 
-	local battlePointsLabel = left:Add( "DLabel" )
-	battlePointsLabel:Dock( TOP )
-	battlePointsLabel:SetText( "BATTLE POINTS: " .. lp:GetNWInt( "con_battle_points", 0 ) )
-	battlePointsLabel:SetTextColor( Color( 220, 230, 240 ) )
-	battlePointsLabel:SizeToContents()
-	self.battlePointsLabel = battlePointsLabel
+		local battlePointsLabel = left:Add( "DLabel" )
+		battlePointsLabel:Dock( TOP )
+		battlePointsLabel:SetText( "BATTLE POINTS: " .. lp:GetNWInt( "con_battle_points", 0 ) )
+		battlePointsLabel:SetTextColor( Color( 220, 230, 240 ) )
+		battlePointsLabel:SizeToContents()
+		self.battlePointsLabel = battlePointsLabel
 
-	self.eliteButtons = {}
-	local eliteClasses = CON.GetEliteClassesForTeam( lp:Team() )
-	if #eliteClasses == 0 then
-		local emptyLabel = left:Add( "DLabel" )
-		emptyLabel:Dock( TOP )
-		emptyLabel:SetText( "Pick a team first." )
-		emptyLabel:SetTextColor( Color( 130, 130, 130 ) )
-		emptyLabel:SizeToContents()
-	end
-	for _, eliteClass in ipairs( eliteClasses ) do
-		local button = left:Add( "DButton" )
-		button:Dock( TOP )
-		button:DockMargin( 0, 2, 0, 2 )
-		button:SetTall( 28 )
-		button:SetText( eliteClass.name .. "  " .. eliteClass.cost .. " Battle Points" )
-		button.eliteClassId = eliteClass.id
-		button.cost = eliteClass.cost
-		button.DoClick = function()
-			-- A pending elite selection must not be overwritten by a stale
-			-- standard class when the player presses DEPLOY.
+		self.eliteButtons = {}
+		local eliteClasses = CON.GetEliteClassesForTeam( lp:Team() )
+		if #eliteClasses == 0 then
+			local emptyLabel = left:Add( "DLabel" )
+			emptyLabel:Dock( TOP )
+			emptyLabel:SetText( "Pick a team first." )
+			emptyLabel:SetTextColor( Color( 130, 130, 130 ) )
+			emptyLabel:SizeToContents()
+		end
+		for _, eliteClass in ipairs( eliteClasses ) do
+			local button = left:Add( "DButton" )
+			button:Dock( TOP )
+			button:DockMargin( 0, 2, 0, 2 )
+			button:SetTall( 28 )
+			button:SetText( eliteClass.name .. "  " .. eliteClass.cost .. " Battle Points" )
+			button.eliteClassId = eliteClass.id
+			button.cost = eliteClass.cost
+			button.DoClick = function()
+				-- A pending elite selection must not be overwritten by a stale
+				-- standard class when the player presses DEPLOY.
+				self.selectedClass = nil
+				if buildPrimRow then buildPrimRow( eliteClass.id ) end
+				if buildGadgetRow then buildGadgetRow( eliteClass.id ) end
+				net.Start( "con_elite" )
+				net.WriteString( eliteClass.id )
+				net.SendToServer()
+			end
+			table.insert( self.eliteButtons, button )
+		end
+		local standardButton = left:Add( "DButton" )
+		standardButton:Dock( TOP )
+		standardButton:DockMargin( 0, 2, 0, 2 )
+		standardButton:SetTall( 24 )
+		standardButton:SetText( "STANDARD CLASS" )
+		standardButton.DoClick = function()
 			self.selectedClass = nil
-			if buildPrimRow then buildPrimRow( eliteClass.id ) end
-			if buildGadgetRow then buildGadgetRow( eliteClass.id ) end
+			if buildPrimRow then buildPrimRow( lp:GetNWString( "con_class", "assault" ) ) end
+			if buildGadgetRow then buildGadgetRow( lp:GetNWString( "con_class", "assault" ) ) end
 			net.Start( "con_elite" )
-			net.WriteString( eliteClass.id )
+			net.WriteString( "" )
 			net.SendToServer()
 		end
-		table.insert( self.eliteButtons, button )
+		table.insert( self.eliteButtons, standardButton )
+	else
+		self.battlePointsLabel = nil
+		self.eliteButtons = {}
 	end
-	local standardButton = left:Add( "DButton" )
-	standardButton:Dock( TOP )
-	standardButton:DockMargin( 0, 2, 0, 2 )
-	standardButton:SetTall( 24 )
-	standardButton:SetText( "STANDARD CLASS" )
-	standardButton.DoClick = function()
-		self.selectedClass = nil
-		if buildPrimRow then buildPrimRow( lp:GetNWString( "con_class", "assault" ) ) end
-		if buildGadgetRow then buildGadgetRow( lp:GetNWString( "con_class", "assault" ) ) end
-		net.Start( "con_elite" )
-		net.WriteString( "" )
-		net.SendToServer()
-	end
-	table.insert( self.eliteButtons, standardButton )
 
 	local spTitle = right:Add( "DLabel" )
 	spTitle:Dock( TOP )
@@ -354,7 +359,8 @@ function CON.Deploy.Build()
 end
 
 -- Server reply: rebuild the spawn rows from authoritative data (kind 1 =
--- spawn marker, 2 = squad beacon). Rows are addressed by EDICT INDEX, not
+-- spawn marker or capture point, 2 = squad beacon, 3 = squadmate). Rows are
+-- addressed by EDICT INDEX, not
 -- by entity reference: markers outside the player's PVS never reach the
 -- client, so net.ReadEntity there returned NULL and the old code silently
 -- dropped every such row (live report: "No available spawn points." while
@@ -367,6 +373,11 @@ CON.DeployListBuild = function( entries )
 
 	local count = 0
 	self.spawnButtons = {}
+	local kindAccent = {
+		[ 1 ] = Color( 110, 125, 140 ),
+		[ 2 ] = Color( 70, 150, 235 ),
+		[ 3 ] = Color( 85, 195, 120 ),
+	}
 	for _, e in ipairs( entries ) do
 		if e.idx and e.idx > 0 and e.label then
 			count = count + 1
@@ -376,17 +387,27 @@ CON.DeployListBuild = function( entries )
 			row:SetTall( 26 )
 			row:SetText( e.label )
 			row.spawnIdx = e.idx
+			local accent = kindAccent[ e.kind ] or kindAccent[ 1 ]
+			row.Paint = function( pnl, w, h )
+				local selected = self.selectedIdx == pnl.spawnIdx
+				local bg = selected and Color( 36, 72, 46 )
+					or ( pnl:IsHovered() and Color( 52, 62, 74 ) or Color( 38, 46, 54 ) )
+				surface.SetDrawColor( bg )
+				surface.DrawRect( 0, 0, w, h )
+				surface.SetDrawColor( accent )
+				surface.DrawRect( 0, 0, 4, h )
+			end
 			-- selection feedback survives the 2s auto-refresh rebuilds: the
 			-- chosen row stays green (matched by index, the same wire form
 			-- the server uses). Without this the highlight blinked off the
 			-- moment the refresh reprinted the list.
-			row:SetTextColor( ( e.idx == self.selectedIdx ) and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+			row:SetTextColor( ( e.idx == self.selectedIdx ) and Color( 140, 255, 140 ) or Color( 235, 240, 245 ) )
 			row.DoClick = function()
 				self.selectedIdx = e.idx
 				self.selectedSpawnLabel = e.label
 				for _, other in ipairs( self.spawnButtons or {} ) do
 					if IsValid( other ) then
-						other:SetTextColor( other.spawnIdx == e.idx and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+						other:SetTextColor( other.spawnIdx == e.idx and Color( 140, 255, 140 ) or Color( 235, 240, 245 ) )
 					end
 				end
 				net.Start( "con_spawn_sel" )

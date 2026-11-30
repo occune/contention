@@ -56,7 +56,9 @@ local profiles = {
 local rules = {
 	pain = { chance = 0.35, cooldown = 8 }, wounded = { chance = 1, cooldown = 25 },
 	kill = { chance = 0.45, cooldown = 12 }, capture = { chance = 0.7, cooldown = 20 },
-	heal = { chance = 0.45, cooldown = 18 }, enemy = { chance = 0.45, cooldown = 18 },
+	heal = { chance = 0.45, cooldown = 18 },
+	-- Automatic enemy sighting runs for bots only; humans use manual spotting.
+	enemy = { chance = 0.45, cooldown = 18 },
 	grenade = { chance = 1, cooldown = 15 },
 	-- warmup = true: this context also speaks during the WAITING FOR PLAYERS
 	-- hold. Warmup has live fire by design. The old `validSpeaker` check
@@ -139,7 +141,9 @@ function Voice.Try( ply, context )
 	-- roll. A played attempt then stores the full cooldown below. A rule
 	-- without a failWindow stores the full cooldown either way (unchanged).
 	st.nextContext[ context ] = now + ( rule.failWindow or rule.cooldown )
-	if math.Rand( 0, 1 ) >= math.min( 1, rule.chance * multiplier ) then return false end
+	local chance = rule.chance
+	if context == "enemy" and not ( ply.IsBot and ply:IsBot() ) then chance = 1 end
+	if math.Rand( 0, 1 ) >= math.min( 1, chance * multiplier ) then return false end
 	local pool = profiles[ st.profile ][ context ] or {}
 	local choices = {}
 	for _, path in ipairs( pool ) do
@@ -289,8 +293,9 @@ local function isVisibleEnemy( ent, ply )
 	return direction:LengthSqr() > 1 and ply:EyeAngles():Forward():Dot( direction:GetNormalized() ) > 0.25
 end
 
--- Four actors per tick; each examines only nearby entities and each sighting
--- has a per-target cooldown. A grenade callout takes precedence over sighting.
+-- Four actors per tick; each examines nearby grenades (and visible enemies
+-- for bots only). Human "enemy" callouts stay manual-only. A grenade callout
+-- takes precedence over enemy sighting.
 timer.Create( "contention_voice_scan", 0.25, 0, function()
 	if not enabled:GetBool() or not CON.Round or CON.Round.state ~= 1 then return end
 	local players = player.GetAll()
@@ -301,13 +306,14 @@ timer.Create( "contention_voice_scan", 0.25, 0, function()
 		if validSpeaker( ply ) then
 			local st = stateFor( ply )
 			if ply:Health() > ply:GetMaxHealth() * 0.4 then st.lowHealth = nil end
+			local isBot = ply.IsBot and ply:IsBot()
 			local enemy, grenade
 			local traces = 0
 			for _, ent in ipairs( ents.FindInSphere( ply:GetPos(), 900 ) ) do
 				if traces >= 6 then break end
 				if IsValid( ent ) and ent ~= ply and ( st.targetCooldown[ ent ] or 0 ) <= CurTime() then
 					local grenadeCandidate = not grenade and isEnemyGrenade( ent, ply )
-					local enemyCandidate = not enemy and isVisibleEnemy( ent, ply )
+					local enemyCandidate = isBot and not enemy and isVisibleEnemy( ent, ply )
 					if grenadeCandidate or enemyCandidate then
 						traces = traces + 1
 						if visible( ply, ent ) then

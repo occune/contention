@@ -800,6 +800,58 @@ function CON.Bots.RingSlot( cp, entIndex )
 end
 
 -- Behavior update (heavy, 0.25s cadence) -------------------------------------
+local function weaponHasAmmo( ply, wep )
+	if not IsValid( wep ) then return false end
+	if wep.Clip1 and wep:Clip1() > 0 then return true end
+	if wep.GetPrimaryAmmoType and ply.GetAmmoCount then
+		local ammoType = wep:GetPrimaryAmmoType()
+		if type( ammoType ) == "number" and ammoType >= 0 and ply:GetAmmoCount( ammoType ) > 0 then
+			return true
+		end
+	end
+	return false
+end
+
+local function selectBestCombatWeapon( ply, target )
+	if not ( ply.HasWeapon and ply.GetWeapon and ply.SelectWeapon ) then return end
+	if IsValid( target ) and not target:IsPlayer() and ply:HasWeapon( "contention_rpg" ) then
+		local rpg = ply:GetWeapon( "contention_rpg" )
+		if weaponHasAmmo( ply, rpg ) then
+			if not ( ply.GetActiveWeapon and ply:GetActiveWeapon() == rpg ) then
+				ply:SelectWeapon( "contention_rpg" )
+			end
+			return
+		end
+	end
+
+	local classId = ply.conClass or "assault"
+	local loadout = CON.OrderLoadout
+		and CON.OrderLoadout( classId, ply:Team(), ply.conPrim, ply.conSupportGadget )
+		or ( CON.GetLoadout and CON.GetLoadout( classId, ply:Team() ) )
+	if loadout then
+		for _, w in ipairs( loadout ) do
+			if w ~= "contention_rpg" and ply:HasWeapon( w ) then
+				local wep = ply:GetWeapon( w )
+				if wep and wep.ContentionGun and weaponHasAmmo( ply, wep ) then
+					if not ( ply.GetActiveWeapon and ply:GetActiveWeapon() == wep ) then
+						ply:SelectWeapon( w )
+					end
+					return
+				end
+			end
+		end
+	end
+
+	if ply:HasWeapon( "weapon_pistol" ) then
+		local pistol = ply:GetWeapon( "weapon_pistol" )
+		if weaponHasAmmo( ply, pistol ) then
+			if not ( ply.GetActiveWeapon and ply:GetActiveWeapon() == pistol ) then
+				ply:SelectWeapon( "weapon_pistol" )
+			end
+		end
+	end
+end
+
 function CON.Bots.UpdateBehavior( ply, state )
 	if not ply:Alive() then
 		state.target = nil
@@ -846,8 +898,9 @@ function CON.Bots.UpdateBehavior( ply, state )
 	if state.kitSwapAt and CurTime() > state.kitSwapAt then
 		state.fireKit = nil
 		state.kitSwapAt = nil
-		local loadout = CON.GetLoadout( ply.conClass or "assault", ply:Team() )
-		if loadout[ 1 ] then ply:SelectWeapon( loadout[ 1 ] ) end
+		selectBestCombatWeapon( ply, state.target )
+	elseif not state.fireKit and not state.kitSwapAt then
+		selectBestCombatWeapon( ply, state.target )
 	end
 end
 

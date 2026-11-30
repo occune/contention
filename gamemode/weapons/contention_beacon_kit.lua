@@ -37,13 +37,21 @@ function SWEP:PrimaryAttack()
 		return
 	end
 
-	-- only one beacon per team at a time
+	-- One active beacon per squad, or one unsquadded team beacon when solo.
+	local teamId = ply:Team()
+	local squadId = ply.GetNWInt and ply:GetNWInt( "con_squad", 0 ) or 0
 	local already = nil
 	for _, b in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
-		if b:GetNWInt( "con_owner", 0 ) == ply:Team() then already = b end
+		if b:GetNWInt( "con_owner", 0 ) == teamId then
+			local bSquad = b:GetNWInt( "con_squad", 0 )
+			if ( squadId > 0 and bSquad == squadId ) or ( squadId <= 0 and bSquad <= 0 ) then
+				already = b
+			end
+		end
 	end
 	if IsValid( already ) then
-		CON.Chat( ply, "Your team already has a beacon. Destroy it or wait for it to expire." )
+		local ownerLabel = squadId > 0 and "Your squad" or "Your team"
+		CON.Chat( ply, ownerLabel .. " already has a beacon. Destroy it or wait for it to expire." )
 		return
 	end
 

@@ -14,10 +14,10 @@ SWEP.Category = "Contention Tools"
 SWEP.Spawnable = false
 SWEP.Slot = 2
 SWEP.SlotPos = 1
-SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+SWEP.HoldType = "melee"
+SWEP.ViewModel = "models/weapons/c_crowbar.mdl"
 SWEP.UseHands = true
-SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
+SWEP.WorldModel = "models/weapons/w_crowbar.mdl"
 
 -- The hammer: the `weapon_base` underneath is a working weapon. Any stray
 -- inherited fire path (or an old SWEP definition) must be structurally

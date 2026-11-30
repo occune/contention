@@ -149,6 +149,20 @@ CON.Classes.alyx = {
 
 CON.EliteOrder = { "elite_soldier", "barney", "alyx" }
 
+local eliteClassesEnabled = CreateConVar and CreateConVar(
+	"con_elite_classes",
+	"0",
+	bit and bit.bor( FCVAR_ARCHIVE or 0, FCVAR_REPLICATED or 0 ) or 0,
+	"Enable Battle Point elite classes",
+	0,
+	1
+) or nil
+
+function CON.AreEliteClassesEnabled()
+	if not eliteClassesEnabled then return true end
+	return eliteClassesEnabled:GetBool()
+end
+
 function CON.GetEliteClass( classId )
 	local eliteClass = CON.Classes[ classId ]
 	if eliteClass and eliteClass.elite then return eliteClass end
@@ -167,7 +181,7 @@ end
 -- The class that governs this life. An active elite class overrides the
 -- selected standard class until the player dies.
 function CON.GetEffectiveClassId( combatant )
-	if combatant and combatant.conEliteActive and CON.GetEliteClass( combatant.conEliteActive ) then
+	if CON.AreEliteClassesEnabled() and combatant and combatant.conEliteActive and CON.GetEliteClass( combatant.conEliteActive ) then
 		return combatant.conEliteActive
 	end
 	return ( combatant and combatant.conClass ) or "assault"

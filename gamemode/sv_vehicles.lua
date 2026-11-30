@@ -62,6 +62,96 @@ else
 	print( "[Contention] Jeep calibration: scripts/vehicles/jeep.txt is absent on this install (no Half-Life 2 mount) - using GMod's shipped jeep_test.txt." )
 end
 local LIVE = CON.Vehicles.Live
+local GIB_LIFETIME = 18
+local MAX_ACTIVE_GIBS = 36
+local activeGibs = {}
+
+local VEHICLE_GIBS = {
+	apc = {
+		{ model = "models/combine_apc_destroyed_gib01.mdl", offset = Vector( 0, 0, 0 ), burst = 120, main = true },
+		{ model = "models/combine_apc_destroyed_gib02.mdl", offset = Vector( 0, 40, 50 ), burst = 260 },
+		{ model = "models/combine_apc_destroyed_gib03.mdl", offset = Vector( -35, -10, 40 ), burst = 280 },
+		{ model = "models/combine_apc_destroyed_gib04.mdl", offset = Vector( 35, -10, 40 ), burst = 280 },
+		{ model = "models/combine_apc_destroyed_gib05.mdl", offset = Vector( 0, -50, 35 ), burst = 300 },
+		{ model = "models/combine_apc_destroyed_gib06.mdl", offset = Vector( 0, 10, 75 ), burst = 320 },
+	},
+	heli = {
+		{ model = "models/gibs/helicopter_brokenpiece_06_body.mdl", offset = Vector( 0, 0, 0 ), burst = 160, main = true },
+		{ model = "models/gibs/helicopter_brokenpiece_04_cockpit.mdl", offset = Vector( 60, 0, 10 ), burst = 280 },
+		{ model = "models/gibs/helicopter_brokenpiece_05_tailfan.mdl", offset = Vector( -90, 0, 20 ), burst = 320 },
+		{ model = "models/gibs/helicopter_brokenpiece_01.mdl", offset = Vector( -20, 45, 25 ), burst = 340 },
+		{ model = "models/gibs/helicopter_brokenpiece_02.mdl", offset = Vector( 20, -45, 25 ), burst = 340 },
+		{ model = "models/gibs/helicopter_brokenpiece_03.mdl", offset = Vector( 0, 0, 55 ), burst = 360 },
+	},
+}
+
+local function cleanupGibs()
+	for i = #activeGibs, 1, -1 do
+		local gib = activeGibs[ i ]
+		if IsValid( gib ) then gib:Remove() end
+		activeGibs[ i ] = nil
+	end
+end
+
+local function spawnDestructionGibs( veh, vehType )
+	local pieces = VEHICLE_GIBS[ vehType ]
+	if not pieces or not ( ents and ents.Create ) then return end
+
+	local hull = IsValid( veh.engine ) and veh.engine or veh
+	local origin = hull:GetPos()
+	local ang = hull.GetAngles and hull:GetAngles() or angle_zero
+	local baseVel = hull.GetVelocity and hull:GetVelocity() or Vector( 0, 0, 0 )
+
+	for _, piece in ipairs( pieces ) do
+		local modelOk = not ( file and file.Exists ) or file.Exists( piece.model, "GAME" )
+		if modelOk then
+			local gib = ents.Create( "prop_physics" )
+			if IsValid( gib ) then
+				local spawnPos = hull.LocalToWorld and hull:LocalToWorld( piece.offset ) or ( origin + piece.offset )
+				gib:SetModel( piece.model )
+				gib:SetPos( spawnPos )
+				gib:SetAngles( ang )
+				gib:Spawn()
+				gib:Activate()
+				if gib.SetCollisionGroup and COLLISION_GROUP_DEBRIS then
+					gib:SetCollisionGroup( COLLISION_GROUP_DEBRIS )
+				end
+				if piece.main and gib.Ignite then
+					gib:Ignite( 6, 0 )
+				end
+				if gib.GetPhysicsObject then
+					local phys = gib:GetPhysicsObject()
+					if IsValid( phys ) then
+						local outward = Vector( spawnPos.x - origin.x, spawnPos.y - origin.y, 0 )
+						if outward:LengthSqr() < 1 then
+							local yaw = math.rad( math.random( 0, 359 ) )
+							outward = Vector( math.cos( yaw ), math.sin( yaw ), 0 )
+						else
+							outward:Normalize()
+						end
+						local impulse = baseVel + outward * piece.burst + Vector( 0, 0, math.random( 100, 220 ) )
+						phys:SetVelocity( impulse )
+						if phys.AddAngleVelocity then
+							phys:AddAngleVelocity( Vector( math.random( -140, 140 ), math.random( -140, 140 ), math.random( -140, 140 ) ) )
+						end
+					end
+				end
+
+				activeGibs[ #activeGibs + 1 ] = gib
+				while #activeGibs > MAX_ACTIVE_GIBS do
+					local oldest = table.remove( activeGibs, 1 )
+					if IsValid( oldest ) then oldest:Remove() end
+				end
+
+				if timer and timer.Simple then
+					timer.Simple( GIB_LIFETIME, function()
+						if IsValid( gib ) then gib:Remove() end
+					end )
+				end
+			end
+		end
+	end
+end
 
 -- The hidden pods' client-side GetDriver() is not reliable. Publish both
 -- seat existence and occupancy on the registered hull, including the APC's
@@ -75,10 +165,10 @@ hook.Add( "Think", "contention_vehicle_seat_book", function()
 		if IsValid( veh ) then
 			local available, occupied = 0, 0
 			local kind = st.def.key
-			local count = kind == "apc" and 5 or ( kind == "heli" and 2 or 1 )
+			local count = kind == "apc" and 5 or ( ( kind == "heli" or kind == "jeep" ) and 2 or 1 )
 			for i = 1, count do
 				local seat
-				if kind == "jeep" then
+				if kind == "jeep" and i == 1 then
 					seat = veh
 				elseif kind == "apc" and i == 1 then
 					seat = veh.engine
@@ -202,6 +292,57 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 		-- authored HP the engine's own damage system can no longer insta-kill
 		ent:SetMaxHealth( def.health )
 		ent:SetHealth( def.health )
+
+		-- Mount a passenger seat on the right side of the buggy cab.
+		ent.Pods = {}
+		ent.seats = ent.Pods
+		local pod = ents.Create( "prop_vehicle_prisoner_pod" )
+		if IsValid( pod ) then
+			local seatModel = ( file and file.Exists and file.Exists( "models/nova/jeep_seat.mdl", "GAME" ) )
+				and "models/nova/jeep_seat.mdl" or "models/vehicles/prisoner_pod_inner.mdl"
+			local seatPos, seatAng
+			local attId = ent.LookupAttachment and ent:LookupAttachment( "vehicle_feet_passenger0" ) or 0
+			local att = ( attId and attId > 0 and ent.GetAttachment ) and ent:GetAttachment( attId ) or nil
+			if att and att.Pos and att.Ang then
+				seatPos = att.Pos + att.Ang:Right() * 23 + att.Ang:Up() * -2
+				seatAng = Angle( att.Ang.p, att.Ang.y, att.Ang.r )
+				if seatAng.RotateAroundAxis then
+					seatAng:RotateAroundAxis( seatAng:Up(), -90 )
+				end
+			else
+				seatPos = ent:LocalToWorld( Vector( 16, -24, 22 ) )
+				seatAng = ent:LocalToWorldAngles( Angle( 0, 0, 0 ) )
+			end
+			pod:SetKeyValue( "vehiclescript", "scripts/vehicles/prisoner_pod.txt" )
+			pod:SetKeyValue( "limitview", "0" )
+			pod:SetModel( seatModel )
+			pod:SetPos( seatPos )
+			pod:SetAngles( seatAng )
+			pod:Spawn()
+			pod:Activate()
+			pod:Fire( "Unlock", "", 0 )
+			pod:SetParent( ent )
+			if COLLISION_GROUP_IN_VEHICLE then pod:SetCollisionGroup( COLLISION_GROUP_IN_VEHICLE ) end
+			if seatModel ~= "models/nova/jeep_seat.mdl" then pod:SetNoDraw( true ) end
+			pod.HandleAnimation = function( _, occupant )
+				if IsValid( occupant ) and occupant.SelectWeightedSequence and ACT_GMOD_SIT_ROLLERCOASTER then
+					return occupant:SelectWeightedSequence( ACT_GMOD_SIT_ROLLERCOASTER )
+				end
+			end
+			pod:SetNWEntity( "CombineVehicleParent", ent )
+			pod:SetNWEntity( "con_vehicle", ent )
+			pod:SetNWString( "con_role", "passenger" )
+			pod:SetNWFloat( "con_seatnum", 2 )
+			if pod.SetNWBool then pod:SetNWBool( "con_allow_weapons", true ) end
+			ent:DeleteOnRemove( pod )
+			ent.Pods[ 2 ] = pod
+		end
+		ent.GetFreeSeat = function( self )
+			if not IsValid( self:GetDriver() ) then return self end
+			local passenger = self.Pods and self.Pods[ 2 ]
+			if IsValid( passenger ) and not IsValid( passenger:GetDriver() ) then return passenger end
+			return nil
+		end
 	else
 		ent = ents.Create( def.cls )
 		if not IsValid( ent ) then return nil end
@@ -325,6 +466,10 @@ function CON.Vehicles.Explode( veh, reason )
 		-- the part that stops the repeat kills.
 		pcall( CON.Explosion, pos, 380, 130, veh, veh )
 
+		if reason ~= "fell out of the world" and not ( CON.OutOfWorld and CON.OutOfWorld( pos ) ) then
+			spawnDestructionGibs( veh, st and st.type )
+		end
+
 		if st and IsValid( st.spawner ) then
 			st.spawner:SetNWFloat( "con_cooldown", CurTime() + CON.GetConfig( "VehicleRespawnTime", 40 ) )
 		end
@@ -341,6 +486,7 @@ function CON.Vehicles.Cleanup()
 		LIVE[ veh ] = nil
 		if IsValid( veh ) then veh:Remove() end
 	end
+	cleanupGibs()
 	LIVE = {}
 	CON.Vehicles.Live = LIVE
 end
@@ -367,10 +513,27 @@ hook.Add( "EntityTakeDamage", "contention_vehiclehealth", function( target, dmgi
 	end
 	if not veh then return end
 
-	local attacker = dmginfo:GetAttacker()
-	local owner = veh:GetNWInt( "con_owner", 0 )
-	if owner ~= 0 and CON.IsPlayer( attacker ) and attacker:Team() == owner then
-		return true -- block friendly-fire on hulls and child seats/engine bodies
+	local function resolveShooter( ent )
+		if not IsValid( ent ) then return nil end
+		if CON.IsPlayer( ent ) then return ent end
+		if ent.GetOwner then
+			local owner = ent:GetOwner()
+			if IsValid( owner ) and CON.IsPlayer( owner ) then return owner end
+		end
+		return nil
+	end
+	local attacker = resolveShooter( dmginfo:GetAttacker() ) or resolveShooter( dmginfo.GetInflictor and dmginfo:GetInflictor() )
+	if IsValid( attacker ) then
+		if attacker.InVehicle and attacker:InVehicle() and attacker.GetVehicle then
+			local seat = attacker:GetVehicle()
+			if IsValid( seat ) and ( seat == veh or ( seat.GetNWEntity and seat:GetNWEntity( "con_vehicle" ) == veh ) ) then
+				return true -- riders cannot damage the vehicle they occupy
+			end
+		end
+		local owner = veh:GetNWInt( "con_owner", 0 )
+		if owner ~= 0 and attacker:Team() == owner then
+			return true -- block friendly-fire on hulls and child seats/engine bodies
+		end
 	end
 	CON.Vehicles.ApplyDamage( veh, dmginfo )
 	return true -- suppress engine damage handling
@@ -416,7 +579,8 @@ end )
 hook.Add( "PlayerUse", "contention_veh_mount", function( ply, ent )
 	if not IsValid( ent ) then return end
 	if not ply:Alive() or ply:InVehicle() then return end -- seated: engine handles the exit
-	if ply:GetNWBool( "con_editing", false ) then return end -- despawned Zeus body
+	if ply:GetNWBool( "con_editing", false ) then return end -- despawned editor body
+	if ply.conExitLock and CurTime() < ply.conExitLock then return end
 	-- APC engine body and helicopter hull own their own PlayerUse/Use paths
 	-- (APC requires deferred driver entry and honors conExitLock).
 	local cls = ent:GetClass()
@@ -470,7 +634,16 @@ hook.Add( "PlayerUse", "contention_veh_mount", function( ply, ent )
 	end
 
 	if ent:GetClass() == "prop_vehicle_jeep" then
-		mount( ent )
+		if not IsValid( ent:GetDriver() ) then
+			mount( ent )
+		else
+			local passenger = ent.Pods and ent.Pods[ 2 ]
+			if IsValid( passenger ) and not IsValid( passenger:GetDriver() ) then
+				mount( passenger )
+			else
+				CON.Chat( ply, "Vehicle full - every seat is taken." )
+			end
+		end
 		return
 	end
 
@@ -485,6 +658,77 @@ hook.Add( "PlayerUse", "contention_veh_mount", function( ply, ent )
 end )
 
 hook.Add( "PlayerEnteredVehicle", "contention_veh_entered", function( ply, vehicle )
+	local allowWeapons = IsValid( vehicle )
+		and vehicle.GetNWBool
+		and vehicle:GetNWBool( "con_allow_weapons", false )
+	if IsValid( ply ) and ply.SetAllowWeaponsInVehicle then
+		ply:SetAllowWeaponsInVehicle( allowWeapons and true or false )
+	end
 	print( string.format( "[Contention] %s entered %s.",
 		ply:Nick(), IsValid( vehicle ) and vehicle:GetClass() or "?" ) )
+end )
+
+-- Seat switching (1 = driver, 2 = passenger) and deterministic E exit for the
+-- two-seat jeep rig.
+hook.Add( "PlayerButtonDown", "contention_jeep_seatkeys", function( ply, button )
+	if not IsValid( ply ) or not ply:Alive() or not ply:InVehicle() then return end
+	local seat = ply:GetVehicle()
+	if not IsValid( seat ) then return end
+	local body = seat:GetClass() == "prop_vehicle_jeep" and seat
+		or ( seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil )
+	if not IsValid( body ) or body:GetClass() ~= "prop_vehicle_jeep" then return end
+
+	if KEY_E and button == KEY_E then
+		ply:ExitVehicle()
+		return
+	end
+
+	local idx = ( KEY_1 and button == KEY_1 and 1 ) or ( KEY_2 and button == KEY_2 and 2 ) or nil
+	if not idx then return end
+
+	local target = ( idx == 1 ) and body or ( body.Pods and body.Pods[ 2 ] or nil )
+	if not IsValid( target ) or target == seat then return end
+	if IsValid( target:GetDriver() ) then
+		ply:ChatPrint( "Seat " .. idx .. " is taken." )
+		return
+	end
+
+	ply.conSeatSwapping = true
+	ply:ExitVehicle()
+	timer.Simple( 0, function()
+		if IsValid( ply ) then ply.conSeatSwapping = nil end
+		if not IsValid( ply ) or not ply:Alive() or ply:InVehicle() then return end
+		if not IsValid( target ) or IsValid( target:GetDriver() ) then return end
+		ply:EnterVehicle( target )
+	end )
+end )
+
+hook.Add( "PlayerLeaveVehicle", "contention_jeep_exit", function( ply, vehicle )
+	if not IsValid( ply ) or not IsValid( vehicle ) then return end
+	if ply.SetAllowWeaponsInVehicle then ply:SetAllowWeaponsInVehicle( false ) end
+	if vehicle:GetClass() == "prop_vehicle_jeep" then
+		ply.conExitLock = CurTime() + 0.5
+		return
+	end
+	local body = vehicle.GetNWEntity and vehicle:GetNWEntity( "CombineVehicleParent" ) or nil
+	if not IsValid( body ) or body:GetClass() ~= "prop_vehicle_jeep" then return end
+
+	local seatPos = vehicle:GetPos()
+	local desired
+	local attId = body.LookupAttachment and body:LookupAttachment( "vehicle_feet_passenger0" ) or 0
+	local att = ( attId and attId > 0 and body.GetAttachment ) and body:GetAttachment( attId ) or nil
+	if att and att.Pos and att.Ang then
+		desired = att.Pos + att.Ang:Right() * 75
+	else
+		desired = body:LocalToWorld( Vector( 75, -10, 18 ) )
+	end
+	local pos = desired
+	if util and util.TraceLine and MASK_SOLID then
+		local tr = util.TraceLine( { start = seatPos, endpos = desired, filter = { body, vehicle }, mask = MASK_SOLID } )
+		if tr.Hit then pos = tr.HitPos - tr.Normal * 18 end
+	end
+	timer.Simple( 0, function()
+		if not IsValid( ply ) or ply:InVehicle() or ply.conSeatSwapping then return end
+		ply:SetPos( pos )
+	end )
 end )
