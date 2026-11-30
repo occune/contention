@@ -16,13 +16,14 @@ local function spawnOpen( sp )
 	return not IsValid( link ) or link:GetNWInt( "con_owner", 0 ) == 0
 end
 
--- Out-of-world: below the playfield's low extreme is dead air. The test is
--- NAVMESH-relative on purpose: gm_bigcity's street level sits near z -11100,
--- so an absolute threshold (the old fixed z<-6000 vehicle kill line, and my
--- first placement gate) flagged the ENTIRE playfield as void (live report:
--- nothing places anywhere after the gate shipped). The kill line derives
--- once, lazily, from the lowest navmesh area minus a 1500u bin; on maps
--- without a navmesh there is no line at all and the test is always false.
+-- Out-of-world: a position below the low extreme of the playfield is void.
+-- The test uses the navigation mesh on purpose. The gm_bigcity street level
+-- sits near z -11100, so an absolute threshold (the old fixed z<-6000
+-- vehicle kill line and the first placement check) flagged the entire
+-- playfield as void (live report: nothing placed anywhere after the check
+-- shipped). The kill line derives once, on first use, from the lowest
+-- navigation area minus 1500 units. On a map without a navigation mesh,
+-- there is no line, and the test is always false.
 function CON.OutOfWorld( pos )
 	if not navmesh.IsLoaded() then return false end
 	if CON.NavKillLine == nil then
@@ -151,7 +152,7 @@ local function jitterSpawnPos( pos, ply, preferred )
 		for i = 1, count do
 			local yaw = phase + ( ( i - 1 ) / count ) * ( math.pi * 2 )
 			local probe = Vector( pos.x + math.cos( yaw ) * off, pos.y + math.sin( yaw ) * off, pos.z )
-			-- Don't place someone on the other side of a wall just because it
+			-- Do not place a player on the other side of a wall only because it
 			-- happens to be near the marker in straight-line distance.
 			local clear = true
 			if off > 0 then

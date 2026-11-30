@@ -1,7 +1,8 @@
--- In-game editor UI (client) — Zeus-style.
--- con_edit enters a detached flycam: WASD + mouse freelook, LMB performs the
--- active tool at the crosshair, LALT frees the mouse to click the tool panel,
--- con_edit closes again. (Host/admin or singleplayer, verified server-side.)
+-- In-game editor interface (client).
+-- `con_edit` enters a detached free camera: WASD and the mouse control the
+-- view, the left mouse button applies the active tool at the crosshair, and
+-- LALT frees the mouse to click the tool panel. `con_edit` closes the editor
+-- again. The server verifies host or admin permission, or singleplayer.
 
 CON.EditorClient = {
 	open = false,
@@ -87,8 +88,8 @@ local function startSession()
 	CON.EditorClient.Build()
 end
 
--- The editor's inline warning line: one colorized chat shape used by the
--- crosshair guards (performTool) and the host/admin gate.
+-- The inline warning line for the editor. It uses one colored chat format
+-- for the crosshair checks in `performTool` and the host or admin check.
 local function editorWarn( msg )
 	chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, msg )
 end
@@ -98,41 +99,49 @@ local function performTool()
 	local ec = CON.EditorClient
 	local cam = ec.cam
 	local fwd = toolForward()
-	local dirInvalid = fwd:LengthSqr() < 0.01
-
-	net.Start( "con_editor" )
+	if fwd:LengthSqr() < 0.01 then return end
 
 	if ec.tool == "capture" then
+		net.Start( "con_editor" )
 		net.WriteUInt( EditorOperation.PLACE_CAPTURE, 8 )
 		net.WriteVector( cam.pos )
 		net.WriteVector( fwd )
+		net.SendToServer()
 	elseif ec.tool == "spawn" then
+		net.Start( "con_editor" )
 		net.WriteUInt( EditorOperation.PLACE_SPAWN, 8 )
 		net.WriteUInt( ec.selTeam, 3 )
 		net.WriteVector( cam.pos )
 		net.WriteVector( fwd )
+		net.SendToServer()
 	elseif ec.tool == "vehicle" then
+		net.Start( "con_editor" )
 		net.WriteUInt( EditorOperation.PLACE_VEHICLE, 8 )
 		net.WriteString( ec.selVeh )
 		net.WriteUInt( ec.selVehTeam, 3 )
 		net.WriteVector( cam.pos )
 		net.WriteVector( fwd )
+		net.SendToServer()
 	elseif ec.tool == "delete" then
 		if not ec.selIdx then
 			editorWarn( "Nothing under the crosshair to delete." )
 			return
 		end
+		net.Start( "con_editor" )
 		net.WriteUInt( EditorOperation.DELETE, 8 )
 		net.WriteUInt( ec.selIdx, 13 )
+		net.SendToServer()
 	elseif ec.tool == "move" then
 		if not ec.selIdx then
 			editorWarn( "Nothing under the crosshair to move." )
 			return
 		end
+		net.Start( "con_editor" )
 		net.WriteUInt( EditorOperation.MOVE, 8 )
 		net.WriteUInt( ec.selIdx, 13 )
 		net.WriteVector( cam.pos )
 		net.WriteVector( fwd )
+		net.SendToServer()
 	elseif ec.tool == "radiusPlus" or ec.tool == "radiusMinus" or ec.tool == "timePlus" or ec.tool == "timeMinus" then
 		if not ec.selIdx or ec.selKind ~= 1 then
 			editorWarn( "Crosshair-select a capture point first (large sphere)." )
@@ -141,15 +150,12 @@ local function performTool()
 		-- the radius pair and the time pair share one payload layout:
 		-- ADJ_RADIUS / ADJ_TIME decide which value the bool adjusts
 		local op = ( ec.tool == "radiusPlus" or ec.tool == "radiusMinus" ) and EditorOperation.ADJ_RADIUS or EditorOperation.ADJ_TIME
+		net.Start( "con_editor" )
 		net.WriteUInt( op, 8 )
 		net.WriteUInt( ec.selIdx, 13 )
 		net.WriteBool( ( ec.tool == "radiusPlus" or ec.tool == "timePlus" ) )
-	else
-		return
+		net.SendToServer()
 	end
-
-	if dirInvalid then return end
-	net.SendToServer()
 end
 
 -- Panel ----------------------------------------------------------------------
@@ -198,12 +204,19 @@ function CON.EditorClient.Build()
 	frame:SetSize( 330, 600 )
 	frame:SetPos( ScrW() - 350, 40 )
 	frame:SetTitle( "Contention Map Editor" )
-	-- closing the panel window must NOT end the Zeus session: it just hands
-	-- the mouse back to the flycam. Only con_edit ends the session.
+	-- Closing the panel window must not end the map editor session. It only
+	-- returns the mouse to the free camera. Only `con_edit` ends the session.
 	frame:SetDeleteOnClose( false )
 	frame.OnClose = function( pnl )
 		ec.uiMouse = false
 		pnl:Hide()
+	end
+	-- PlayerButtonDown does not fire while MakePopup holds keyboard focus.
+	frame.OnKeyCodePressed = function( pnl, code )
+		if code == KEY_LALT then
+			ec.uiMouse = false
+			pnl:Hide()
+		end
 	end
 	-- Required for the panel to receive mouse input once shown. While hidden,
 	-- the camera is in free-look mode and the mouse drives the view instead.
@@ -232,8 +245,8 @@ function CON.EditorClient.Build()
 	header( list, "CROSSHAIR TOOL (LMB to use)" )
 	local toolButtons = {}
 
-	-- single switch point so config rows (spawn team, vehicle type/team) can
-	-- activate their own tool just like clicking the tool button does
+	-- Single update point, so the settings rows (spawn team and vehicle
+	-- type or team) can activate their own tool as a tool button click does.
 	local function setTool( t )
 		ec.tool = t
 		for _, other in ipairs( toolButtons ) do
@@ -319,8 +332,8 @@ function CON.EditorClient.Build()
 	local note = list:Add( "DLabel" )
 	note:Dock( TOP )
 	note:SetTextColor( Color( 40, 40, 40 ) )
-	note:SizeToContents()
 	note:SetText( "Controls:\nWASD fly, SHIFT fast, SPACE/CTRL up-down\nMouse freelook, LMB uses the active tool\nLALT release mouse (this panel)\ncon_edit again to leave\nGreen highlight = crosshair selection (streamed markers).\nNeutral spawns bind to the nearest capture point.\nBase spawns always belong to their team.\nVehicle marker team = ownership; unclaimed = neutral vehicle." )
+	note:SizeToContents()
 end
 
 net.Receive( "con_editor_perm_res", function()
@@ -342,7 +355,7 @@ concommand.Add( "con_edit", function()
 	net.SendToServer()
 end )
 
--- Zeus-style LALT: toggle between mouse-panel mode and free camera mode.
+-- LALT toggles between mouse panel mode and free camera mode.
 hook.Add( "PlayerButtonDown", "con_editor_alt", function( ply, btn )
 	if ply ~= LocalPlayer() then return end
 	if not IsFirstTimePredicted() then return end
@@ -356,7 +369,7 @@ hook.Add( "PlayerButtonDown", "con_editor_alt", function( ply, btn )
 	end
 end )
 
--- Flycam input ----------------------------------------------------------------
+-- Free camera input -----------------------------------------------------------
 -- CreateMove keeps the mouse deltas alive even while the movement itself is
 -- swallowed, which is what lets a local camera fly while the player stands.
 hook.Add( "CreateMove", "con_editor_fly", function( cmd )
@@ -380,6 +393,7 @@ hook.Add( "CreateMove", "con_editor_fly", function( cmd )
 	if bit.band( btn, IN_JUMP ) ~= 0 then move = move + Vector( 0, 0, 1 ) end
 	if bit.band( btn, IN_DUCK ) ~= 0 then move = move - Vector( 0, 0, 1 ) end
 
+	if move:LengthSqr() > 0 then move:Normalize() end
 	local speed = 480
 	if bit.band( btn, IN_SPEED ) ~= 0 then speed = speed * 3 end
 	cam.pos = cam.pos + move * speed * FrameTime()
@@ -444,7 +458,7 @@ hook.Add( "Think", "con_editor_select", function()
 end )
 
 hook.Add( "PostDrawTranslucentRenderables", "con_editor_render", function( bDepth, bSkybox )
-	if bSkybox or not CON.EditorClient.open then return end
+	if bDepth or bSkybox or not CON.EditorClient.open then return end
 
 	local ec = CON.EditorClient
 	if ec.aimPos then
@@ -465,7 +479,7 @@ end )
 -- Server stream of editor markers: kind 1 capture (radius attached), 2 spawn,
 -- 3 vehicle (team attached). This is the ONLY data the editor needs to render
 -- and select - the marker entities themselves may not exist client-side at
--- all when the flycam is far from the parked body.
+-- all when the free camera is far from the parked body.
 net.Receive( "con_markers", function()
 	local n = net.ReadUInt( 8 )
 	local markers = {}

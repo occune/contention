@@ -15,13 +15,15 @@ SWEP.Spawnable = false
 SWEP.Slot = 2
 SWEP.SlotPos = 1
 SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
+SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
--- The hammer: weapon_base underneath is a FUNCTIONING weapon - any stray
--- inherited fire path (or a stale SWEP definition) has to be structurally
--- unable to shoot bullets out of a repair tool. Ammo "none", empty clip
--- and zero damage make even a full inherited ShootBullets path a no-op.
+-- The hammer: the `weapon_base` underneath is a working weapon. Any stray
+-- inherited fire path (or an old SWEP definition) must be structurally
+-- unable to shoot bullets from a repair tool. The ammunition type "none",
+-- an empty clip, and zero damage make even a full inherited `ShootBullets`
+-- path do nothing.
 SWEP.Primary = {
 	Delay = 0.1,
 	Ammo = "none",
@@ -50,7 +52,7 @@ function SWEP:SecondaryAttack()
 end
 
 function SWEP:Reload()
-	-- nothing to refill; a repair tool doesn't take clips
+	-- Nothing to refill; a repair tool does not use clips.
 end
 
 -- Diagnostics: set con_debug_welder 1 in either realm's console and every
@@ -104,34 +106,34 @@ local WELD_ARC_COLOR = Color( 240, 225, 170 )
 --
 -- Fork logging uses a memo key: Think re-resolves ~60x/s while held, so
 -- identical findings print once per fork instead of flooding the log.
-local lastForkKey
-local function dbgOnce( key, ... )
-	if lastForkKey == key then return end
-	lastForkKey = key
+local function dbgOnce( swep, key, ... )
+	if swep.lastForkKey == key then return end
+	swep.lastForkKey = key
 	dbg( ... )
 end
 
-local function findRepairTarget( ply )
+local function findRepairTarget( swep, ply )
 	local tr = ply:GetEyeTrace()
 	local beam = tr.StartPos:Distance( tr.HitPos )
 	if not tr.Hit then return nil, nil end
 	if beam > REACH then
-		dbgOnce( "reach:" .. tostring( tr.Entity ), "beamed ", tr.Entity:GetClass(), " at dist=", math.Round( beam ), " - beyond REACH" )
+		dbgOnce( swep, "reach:" .. tostring( tr.Entity ), "beamed ", tr.Entity:GetClass(), " at dist=", math.Round( beam ), " - beyond REACH" )
 		return nil, nil
 	end
 	local ent = tr.Entity
 	if not IsValid( ent ) or ent:IsWorld() then
-		dbgOnce( "world", "nothing weldable under the beam" )
+		dbgOnce( swep, "world", "nothing weldable under the beam" )
 		return nil, nil
 	end
 
 	local veh = ent
 	if not CON.Vehicles.IsLive( veh ) then
-		-- direct call: IsValid on the METAFUNCTION veh.GetNWEntity errored
-		-- ("attempt to index local 'object' (a function value)") on every
-		-- LMB. Any entity implements GetNWEntity, so calling it is safe;
-		-- the IsValid BELOW covers the result (nil when the visible body
-		-- carries no stub backlink)
+		-- Direct call. An earlier `IsValid` check on the `GetNWEntity`
+		-- method (rather than on its result) errored with "attempt to index
+		-- local 'object' (a function value)" on every left mouse click.
+		-- Every entity implements `GetNWEntity`, so the call is safe. The
+		-- `IsValid` below checks the result (nil when the visible body
+		-- carries no stub backlink).
 		veh = veh:GetNWEntity( "con_vehicle" )
 	end
 	if IsValid( veh ) and CON.Vehicles.IsLive( veh ) then
@@ -144,30 +146,38 @@ local function findRepairTarget( ply )
 		if owner == ply:Team() or owner == 0 then
 			return "vehicle", veh
 		end
-		dbgOnce( "refusedv:" .. tostring( veh ), "refused: enemy vehicle owner=", owner, " team=", ply:Team() )
+		dbgOnce( swep, "refusedv:" .. tostring( veh ), "refused: enemy vehicle owner=", owner, " team=", ply:Team() )
 	end
 
-	-- friendly turret (real floor-turret NPC now; engine health heals)
+	-- Return friendly turrets even at full HP so Think shows TARGET AT FULL HEALTH.
 	if ent:GetClass() == "npc_turret_floor" then
 		if ent:GetNWInt( "con_owner", 0 ) ~= ply:Team() then
-			dbgOnce( "refusedt:" .. tostring( ent ), "refused: enemy turret owner=", ent:GetNWInt( "con_owner", 0 ), " team=", ply:Team() )
-		elseif ( ent:Health() or 0 ) < ent:GetMaxHealth() then
-			return "turret", ent
+			dbgOnce( swep, "refusedt:" .. tostring( ent ), "refused: enemy turret owner=", ent:GetNWInt( "con_owner", 0 ), " team=", ply:Team() )
 		else
-			dbgOnce( "tfull:" .. tostring( ent ), "turret already at full hp" )
+			return "turret", ent
 		end
 	end
 
 	return nil, nil
 end
 
--- The tool's two rests, both keyed by PLAYER (so redeployment can't
--- reset a key), and the HULL remembers nothing weld-related: a freshly
+-- The two rest positions of the tool, both keyed by player (so a
+-- redeploy cannot reset a key). The hull remembers nothing related to the
+-- weld: a freshly
 -- damaged hull always welds immediately, and nothing vehicle-side can
 -- ever refuse one.
 local restUntil = {} -- brief rest stamped when a weld session ends
 local useAcc = {} -- seconds of actual welding accrued toward the budget
+local useLastAt = {} -- last active weld timestamp for passive heat decay
 local useCoolUntil = {} -- overheat rest end while the budget is spent
+local WELD_BUDGET_DECAY = 1.0 -- seconds of weld budget recovered per idle second
+
+hook.Add( "PlayerDisconnected", "contention_welder_cleanup", function( ply )
+	restUntil[ ply ] = nil
+	useAcc[ ply ] = nil
+	useLastAt[ ply ] = nil
+	useCoolUntil[ ply ] = nil
+end )
 
 function SWEP:PrimaryAttack()
 	-- Welding is a continuous LMB HOLD driven by Think (below). This hook
@@ -208,6 +218,7 @@ function SWEP:SetWeldState( ply, state, ent, kind, reason, clockEnd )
 	self.weldKey = key
 	self.sparksAcc = 0
 	self.humAcc = 0
+	self.turretHealAcc = 0
 	self.lostSince = nil
 	ply:SetNWEntity( "con_weldtarget", ent or NULL )
 	ply:SetNWBool( "con_welding", state == "weld" )
@@ -243,6 +254,17 @@ end
 -- machine. A held weld now rides those out - only a loss persisting
 -- past WELD_LATCH drops the stream, so the hold reads as one continuous
 -- job instead of click bursts.
+function SWEP:Holster()
+	local ply = self:GetOwner()
+	if IsValid( ply ) then self:SetWeldState( ply, "idle" ) end
+	return true
+end
+
+function SWEP:OnRemove()
+	local ply = self:GetOwner()
+	if IsValid( ply ) then self:SetWeldState( ply, "idle" ) end
+end
+
 function SWEP:Think()
 	if not SERVER then return end
 	local ply = self:GetOwner()
@@ -250,11 +272,11 @@ function SWEP:Think()
 
 	local kind, ent
 	if carrying then
-		kind, ent = findRepairTarget( ply )
+		kind, ent = findRepairTarget( self, ply )
 	end
 
 	if not ent then
-		-- held-weld smoothing: a single lost beam or input edge doesn't
+		-- held-weld smoothing: a single lost beam or input edge does not
 		-- chop the stream; a loss sustained past the latch does
 		self.lostSince = self.lostSince or CurTime()
 		if CurTime() - self.lostSince >= WELD_LATCH and IsValid( ply ) then
@@ -303,6 +325,14 @@ function SWEP:Think()
 	local dt = math.max( FrameTime(), 0.001 )
 	local share = REPAIR_RATE * dt
 	-- the same cached per-tick beam findRepairTarget used: the arc lands
+	-- Decay previously accrued weld heat while idle between sessions.
+	local now = CurTime()
+	if useLastAt[ ply ] and now > useLastAt[ ply ] + dt * 2 then
+		local idle = now - useLastAt[ ply ]
+		useAcc[ ply ] = math.max( 0, ( useAcc[ ply ] or 0 ) - idle * WELD_BUDGET_DECAY )
+	end
+	useLastAt[ ply ] = now
+
 	-- where the game actually hits the hull
 	local origin = ply:GetEyeTrace().HitPos
 
@@ -336,8 +366,15 @@ function SWEP:Think()
 			return
 		end
 	else
+		-- Engine NPC m_iHealth is an integer; accumulate fractional per-tick
+		-- repair so 66-tick servers (<1 HP/tick) do not truncate to zero.
 		local max = ent:GetMaxHealth()
-		ent:SetHealth( math.min( max, ( ent:Health() or 0 ) + share ) )
+		self.turretHealAcc = ( self.turretHealAcc or 0 ) + share
+		local whole = math.floor( self.turretHealAcc )
+		if whole >= 1 then
+			self.turretHealAcc = self.turretHealAcc - whole
+			ent:SetHealth( math.min( max, ( ent:Health() or 0 ) + whole ) )
+		end
 		if ( ent:Health() or 0 ) >= max then
 			dbg( "turret restored to full" )
 			self:SetWeldState( ply, "idle" )

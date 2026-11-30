@@ -8,6 +8,7 @@ util.AddNetworkString( "con_support_gadget" ) -- client -> server: team-specific
 util.AddNetworkString( "con_spawn_sel" )    -- client -> server: choose spawn point
 util.AddNetworkString( "con_team" )         -- client -> server: team switch
 util.AddNetworkString( "con_deploy" )       -- client -> server: spawn now
+util.AddNetworkString( "con_deploy_result" ) -- server -> client: accepted or reason for refusal
 util.AddNetworkString( "con_spawnlist" )    -- client asks; server replies with the player's deployable spawn list
 util.AddNetworkString( "con_editor" )       -- client -> server: editor ops
 util.AddNetworkString( "con_editor_perm" )  -- client -> server: ask for editor
@@ -21,6 +22,7 @@ CON.Tickets = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
 CON.Register = { capture = {}, spawn = {}, vehicle = {} } -- filled by entities
 
 local CFG = CON.Config
+local bleedAccum = 0
 
 local function GetKey( id )
         return "con_tickets_" .. id
@@ -86,8 +88,9 @@ function CON.CleanupDynamic()
         if CON.AirSupport and CON.AirSupport.Cleanup then
                 CON.AirSupport.Cleanup()
         end
-        -- same owed to the headcrab swarm: tracked crabs and falling shells
-        -- both die with the round, nothing feral carries over
+        -- The headcrab swarm has the same requirement: tracked crabs and
+        -- falling shells both end with the round, and no hostile crab
+        -- carries over.
         if CON.Swarm and CON.Swarm.Cleanup then
                 CON.Swarm.Cleanup()
         end
@@ -98,6 +101,7 @@ function CON.CleanupDynamic()
 end
 
 function CON.StartRound()
+        bleedAccum = 0
         CON.CleanupDynamic()
         CON.Tickets[ CON.TEAM_COMBINE ] = CFG.StartTickets
         CON.Tickets[ CON.TEAM_RESISTANCE ] = CFG.StartTickets
@@ -112,12 +116,12 @@ function CON.StartRound()
                 ply.conSpawnChosen = nil
                 ply.conReady = false
                 -- PlayerDeath consumes conTeamSwitch only inside an active round,
-                -- so a warmup-picker's pick-kill leaves the flag stale past this
-                -- gate - without the reset here their first active-round death
-                -- would dodge a ticket it actually owed (fresh joins now pick a
-                -- side during warmup through the join menu by design)
+                -- so a warmup pick-kill leaves the flag stale past this check.
+                -- Without the reset here, their first active-round death would
+                -- avoid a ticket that they owed. Fresh joins now pick a side
+                -- during warmup through the join menu by design.
                 ply.conTeamSwitch = nil
-                -- release any live Zeus editor session so the frozen body rejoins
+                -- Release any live map editor session so the frozen body rejoins
                 if ply:GetNWBool( "con_editing", false ) then
                         -- restore the despawned editor body, then the combat respawn
                         -- below puts them back in the world properly
@@ -125,7 +129,7 @@ function CON.StartRound()
                 end
                 -- Battle Points and elite selections belong to one round.
                 if CON.ClearEliteState then CON.ClearEliteState( ply, true ) end
-                if CON.IsCombatTeam( ply:Team() ) then ply:Spawn() end
+                if CON.IsCombatTeam( ply:Team() ) and ( ply:IsBot() or ( ply:Alive() and not ply.conAwaitFirstDeploy ) ) then ply:Spawn() end
         end
 
         CON.ChatAll( "Conquest started! Capture and hold control points to bleed the enemy tickets." )
@@ -239,8 +243,6 @@ function CON.AddTickets( teamId, delta )
         CON.UpdateTicketGlobals()
 end
 
-local bleedAccum = 0
-
 function GM:Think()
         if CON.Round.state ~= 1 then return end
 
@@ -281,11 +283,11 @@ function GM:Think()
 end
 
 -- Overlap ghosting ------------------------------------------------------------
--- Bots are real Player entities and live fire keeps knotting players and bots
--- together; hull-locked entities look and feel terrible (live-tester request:
--- make overlapping entities TRANSPARENT until they separate). Every 0.33s any
--- living combat player whose hull intersects another's is rendered translucent
--- until they clear each other again.
+-- Bots are real player entities, and live fire often makes players and bots
+-- overlap. Overlapping entities look incorrect (live-tester request: make
+-- overlapping entities transparent until they separate). Every 0.33 seconds,
+-- each living combat player whose hull intersects another hull is rendered
+-- translucent until the hulls separate.
 local function hullsOverlap( a, b )
         local pa, pb = a:GetPos(), b:GetPos()
         if math.abs( pa.x - pb.x ) >= 32 then return false end
@@ -296,7 +298,10 @@ end
 timer.Create( "contention_ghost_overlap", 0.33, 0, function()
         local living = {}
         for _, e in ipairs( player.GetAll() ) do
-                if e:Alive() and CON.IsCombatTeam( e:Team() ) then table.insert( living, e ) end
+                if e:Alive() and CON.IsCombatTeam( e:Team() )
+                        and not e:InVehicle() and not e:GetNWBool( "con_editing", false ) then
+                        table.insert( living, e )
+                end
         end
 
         local ghosted = {}
@@ -317,9 +322,9 @@ timer.Create( "contention_ghost_overlap", 0.33, 0, function()
                 e:SetVelocity( push * 220 - Vector( cur.x, cur.y, 0 ) )
         end
 
-        -- second layer: pairs that stay fused out-walk the shove when both keep
-        -- pressing toward the same objective (shared-route piles), so knots get
-        -- a POSITIONAL fix after they refuse to separate on their own
+        -- Second layer: a pair can stay together when both bots keep moving
+        -- toward the same objective (groups on the same route). A positional
+        -- correction therefore applies after the bots do not separate.
         local function separate( e, other )
                 local pos = e:GetPos()
                 local dirs = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } }
@@ -387,10 +392,12 @@ timer.Create( "contention_ghost_overlap", 0.33, 0, function()
 
         -- dead or respawned entities drop any ghost state they were carrying
         for _, e in ipairs( player.GetAll() ) do
-                if e.conGhost and ( not e:Alive() or not CON.IsCombatTeam( e:Team() ) ) then
+                local inactive = not e:Alive() or not CON.IsCombatTeam( e:Team() )
+                        or e:InVehicle() or e:GetNWBool( "con_editing", false )
+                if e.conGhost and inactive then
                         setGhost( e, false )
                 end
-                if e.conOverlapSince and ( not e:Alive() or not CON.IsCombatTeam( e:Team() ) ) then
+                if e.conOverlapSince and inactive then
                         e.conOverlapSince = nil
                 end
         end
@@ -418,17 +425,20 @@ function CON.GiveLoadout( ply )
                         local at = wep:GetPrimaryAmmoType()
                         if reserve and at and at >= 0 then
                                 if HL2_RESERVES[ wepClass ] then
-                                        -- SET, not top: the engine's own give ALSO applies its
-                                        -- default-ammo grant on top of ours (build-56 diag: the
-                                        -- pistol landed 72 + 160 of engine default, the frag
-                                        -- landed 3 + 1), so adding would double-count
+                                        -- Set, do not top up. The engine give path also
+                                        -- applies its default ammunition grant on top of
+                                        -- this value (build 56 diagnostic: the pistol
+                                        -- received 72 + 160 from the engine default, and
+                                        -- the grenade received 3 + 1). Addition would
+                                        -- count the grant twice.
                                         ply:SetAmmo( reserve, at )
                                 else
                                         ply:GiveAmmo( reserve, at, true )
                                 end
                         end
-                        -- deterministic first mag for the engine sidearms: fill to clip
-                        -- size right away (frags carry no clip and skip this)
+                        -- Deterministic first magazine for the engine
+                        -- sidearms: fill to the clip size immediately
+                        -- (grenades have no clip and skip this step).
                         if HL2_RESERVES[ wepClass ] and wep:GetMaxClip1() > 0 then
                                 wep:SetClip1( wep:GetMaxClip1() )
                         end
@@ -439,10 +449,11 @@ function CON.GiveLoadout( ply )
         if primary then ply:SelectWeapon( primary ) end
 end
 
--- Shared NPC-vs-vehicle relation sweep: turret, air support and the headcrab
--- swarm all grant the same rule shape (owner 0 hulls get one disposition,
--- owned ones match-or-hate, priority 90, self excluded). One sweep keeps the
--- copies from drifting; each caller passes its own owner-0 disposition.
+-- Shared NPC-to-vehicle relation rule. The turret, the air support, and the
+-- headcrab swarm all use the same rule shape: owner 0 hulls receive one
+-- disposition, owned hulls receive a match or hate disposition, the priority
+-- is 90, and the rule excludes the entity itself. One rule keeps the copies
+-- aligned. Each caller passes its own owner-0 disposition.
 function CON.RelateNPCToVehicles( ent, teamId, neutralDisp )
         for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
                 if other ~= ent then
@@ -475,11 +486,13 @@ function CON.TurretRelations()
                                         antlion:AddEntityRelationship( t, disposition, 99 )
                                 end
                         end
-                        -- vehicles are prop-based scripted ents; the shared sweep covers
-                        -- them. NEUTRAL vehicles (owner 0, e.g. an unteammed helicopter
-                        -- marker) must NOT read D_HT or every deployed turret blasts
-                        -- parked unclaimed helis (live report: "bots attack it (its
-                        -- neutral)") - the sweep's D_NU argument carries that lesson
+                        -- Vehicles are prop-based scripted entities, and the
+                        -- shared rule covers them. Neutral vehicles (owner 0,
+                        -- for example an unassigned helicopter marker) must not
+                        -- receive D_HT, or every deployed turret attacks parked
+                        -- unclaimed helicopters (live report: "bots attack it
+                        -- (its neutral)"). The D_NU argument to the shared rule
+                        -- records that requirement.
                         CON.RelateNPCToVehicles( t, teamId, D_NU )
                 end
         end
@@ -497,7 +510,7 @@ hook.Add( "EntityRemoved", "contention_turret_account", function( ent )
         end
 end )
 
--- Used by the ammo pack crate's resupply pulse.
+-- Used by the resupply pulse of the ammunition pack crate.
 local REFILL = {
         ["SMG1"] = 120,
         ["AR2"] = 90,
@@ -513,12 +526,15 @@ function CON.RefillPlayerAmmo( ply )
         local changed = false
         for ammo, amount in pairs( REFILL ) do
                 local cur = ply:GetAmmoCount( ammo )
-                ply:GiveAmmo( amount, ammo, true )
-                local after = ply:GetAmmoCount( ammo )
-                if after < cur then
-                        ply:GiveAmmo( cur - after, ammo, true ) -- never reduce existing reserves
-                elseif after > cur then
-                        changed = true
+                local need = amount - cur
+                if need > 0 then
+                        ply:GiveAmmo( need, ammo, true )
+                        local after = ply:GetAmmoCount( ammo )
+                        if after < cur then
+                                ply:GiveAmmo( cur - after, ammo, true ) -- never reduce existing reserves
+                        elseif after > cur then
+                                changed = true
+                        end
                 end
         end
         for _, wep in ipairs( ply:GetWeapons() ) do
@@ -557,6 +573,9 @@ function GM:PlayerInitialSpawn( ply )
                 -- keep
         end
 
+        if not ply:IsBot() and not CON.IsCombatTeam( ply:Team() ) then
+                ply.conAwaitFirstDeploy = true
+        end
         ply.conClass = ply.conClass or "assault"
         ply:SetNWString( "con_class", ply.conClass )
         ply.conReady = false
@@ -568,9 +587,17 @@ end
 
 function GM:PlayerSpawn( ply )
         local teamId = ply:Team()
+        if not ply:IsBot() and ( not CON.IsCombatTeam( teamId ) or ply.conAwaitFirstDeploy ) then
+                ply:StripWeapons()
+                ply:StripAmmo()
+                ply:Spectate( OBS_MODE_ROAMING )
+                ply:GodEnable()
+                return
+        end
+        ply.conDiedAt = nil
+        ply:SetNWFloat( "con_diedat", 0 )
         ply:UnSpectate()
         ply:GodDisable()
-        ply:SetupHands()
 
         -- An elite selection applies to this life only. The helper deducts the
         -- cost and clears the selection before the loadout is built.
@@ -581,6 +608,7 @@ function GM:PlayerSpawn( ply )
 
         local class = CON.GetClassOrDefault( classId )
         ply:SetModel( CON.GetClassModel( classId, teamId ) )
+        ply:SetupHands()
         ply:SetWalkSpeed( class.speeds.walk )
         ply:SetRunSpeed( class.speeds.run )
         ply:SetJumpPower( 190 )
@@ -642,7 +670,7 @@ function GM:PlayerDeath( victim, inflictor, attacker )
         -- conReady while dead - wiping the choice here sent the respawn to an
         -- auto-picked point instead (live report: "Choose Base" listed but
         -- deploying elsewhere). PlayerSpawn consumes-and-clears it; StartRound
-        -- and team switching are the only thing that resets it.
+        -- and team switching are the only conditions that reset it.
 
         if CON.Round.state ~= 1 then return end
         if not CON.IsCombatTeam( victim:Team() ) then return end
@@ -687,29 +715,22 @@ function GM:PlayerDeathThink( ply )
                 return true
         end
 
-        if not ply.conReady then
-                -- humans: wait for deploy selection (deploy button sets conReady)
-                if CurTime() - diedAt > CFG.RespawnDelay + CFG.AutoDeployExtra then
-                        ply.conReady = true
-                else
-                        return false
-                end
-        end
+        if not ply.conReady then return false end
 
-        -- READY: the boolean return does NOT spawn real clients either (the
-        -- same engine quirk the bots hit - live report: a dead human stayed a
-        -- corpse even after clicking DEPLOY on the chosen base). Spawn
-        -- directly, exactly like the bot branch.
+        -- READY: the boolean return does not spawn real clients either. This
+        -- is the same engine behavior that the bots encounter (live report: a
+        -- dead human stayed a corpse after the player clicked DEPLOY on the
+        -- chosen base). Spawn directly, as the bot branch does.
         if not ply:Alive() then ply:Spawn() end
         return true
 end
 
--- Respawn sweep: PlayerDeathThink is the primary path, but the engine
--- spawns nothing from the boolean return alone (see the explicit Spawn
--- in that hook), and hook behavior for fake clients varies by build.
--- This 0.5s pass over ALL combat players - bots AND humans - is the
--- enforcement floor: bots auto-respawn after the delay, humans spawn on
--- their DEPLOY readiness, everything falls through to auto-deploy.
+-- Respawn scan: `PlayerDeathThink` is the primary path, but the engine
+-- spawns nothing from the boolean return alone (see the explicit `Spawn` in
+-- that hook), and the hook behavior for fake clients varies by build. This
+-- 0.5-second pass over all combat players (bots and humans) is the minimum
+-- enforcement: bots respawn automatically after the delay, and humans spawn
+-- only after they choose DEPLOY.
 timer.Create( "contention_respawn_sweep", 0.5, 0, function()
         if CON.Round.state == 2 then return end
         for _, ply in ipairs( player.GetAll() ) do
@@ -717,7 +738,7 @@ timer.Create( "contention_respawn_sweep", 0.5, 0, function()
                         and not ply:GetNWBool( "con_editing", false ) then
                         local elapsed = CurTime() - ply.conDiedAt
                         local ready = ply.conReady or ply:IsBot()
-                        if elapsed >= CFG.RespawnDelay and ( ready or elapsed >= CFG.RespawnDelay + CFG.AutoDeployExtra ) then
+                        if elapsed >= CFG.RespawnDelay and ready then
                                 ply:Spawn()
                         end
                 end
@@ -727,19 +748,21 @@ end )
 -- Ground pickups stay contention-only. The engine's own give path consults
 -- this hook too, so loadout-given engine classes need an allowance here or
 -- they come back created-but-never-holstered (build 55 live report: "I don't
--- see any new weapons" - the pistol/frags fell out at exactly this gate).
+-- see any new weapons" - the pistols and grenades dropped out at exactly
+-- this check).
 -- They never drop on death either, so there is no new loot leak.
 function GM:PlayerCanPickupWeapon( ply, wep )
         local cls = wep:GetClass()
         if string.find( cls, "^contention_", 1, false ) then return true end
-        -- the vanilla sandbox medkit is loadout-given like the sidearms, so the
-        -- same give allowance applies to it
+        -- The vanilla sandbox medical kit is granted by the loadout like the
+        -- sidearms, so the same allowance applies to it.
         if HL2_RESERVES[ cls ] or cls == "weapon_medkit" then return true end
         return false
 end
 
 function GM:PlayerShouldTakeDamage( victim, attacker )
-        -- the parked editor body (Zeus flycam session) is out of the fight
+        -- The parked editor body (map editor free camera session) is out of
+        -- the fight.
         if victim:GetNWBool( "con_editing", false ) then return false end
         if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim then
                 if attacker:Team() ~= CON.TEAM_NONE and attacker:Team() == victim:Team() then return false end
@@ -798,10 +821,10 @@ net.Receive( "con_support_gadget", function( _, ply )
         end
 end )
 
--- Deploy-menu list: SERVER-DRIVEN. The F4 menu asks and the reply carries
--- exactly the spawns this player may use right now, so markers placed in
--- Zeus a second ago show up immediately instead of drifting behind a
--- clientside copy of the availability rules (live report).
+-- Deploy-menu list: server-driven. The F4 menu asks, and the reply carries
+-- exactly the spawns that this player may use now. A marker placed in the
+-- map editor a second ago therefore appears immediately instead of falling
+-- behind a client-side copy of the availability rules (live report).
 function CON.SendSpawnList( ply )
         local entries = CON.GetSpawnablesForPlayer( ply ) or {}
         net.Start( "con_spawnlist" )
@@ -812,8 +835,9 @@ function CON.SendSpawnList( ply )
                 -- PVS never reach the client, so net.ReadEntity returned NULL there
                 -- and the deploy menu silently dropped each such row (live report:
                 -- "No available spawn points." with markers placed all over the map
-                -- from the editor flycam - PVS-distant markers are the norm). The
-                -- index resolves server-side on selection, where full knowledge lives.
+                -- from the editor free camera; PVS-distant markers are the
+                -- norm). The index resolves on the server at selection, where
+                -- full knowledge is available.
                 net.WriteUInt( ( IsValid( e.ent ) and e.ent:EntIndex() or 0 ), 13 )
                 net.WriteString( e.label or "Spawn" )
         end
@@ -822,7 +846,9 @@ end
 
 function CON.BroadcastSpawnList()
         for _, other in ipairs( player.GetAll() ) do
-                CON.SendSpawnList( other )
+                if IsValid( other ) and not other:IsBot() then
+                        CON.SendSpawnList( other )
+                end
         end
 end
 
@@ -860,46 +886,63 @@ net.Receive( "con_team", function( _, ply )
         if CON.ClearEliteChoice then CON.ClearEliteChoice( ply ) end
         if CON.Squads then timer.Simple( 0, function() if IsValid( ply ) then CON.Squads.Assign( ply ) end end ) end
         ply.conSpawnChosen = nil
-        if ply:Alive() or ply:GetObserverMode() ~= OBS_MODE_NONE then
-                -- A fresh join lands the pick on the live teamless body the engine
-                -- spawns at connect (no side exists yet, so no match check ran there).
-                -- The kill carries conTeamSwitch, which the death pipeline reads to
-                -- keep the switch ticket-free for warmup picks and mid-round switches
-                -- alike (StartRound clears the flag so it cannot leak across rounds).
-                ply.conTeamSwitch = true
-                ply:Kill()
-        end
-        if fresh then
-                -- First pick arms the spawn immediately: no F4 needed, delay still
-                -- applies, keep the class/spawn menu fully usable while dead. This is
-                -- the join-menu path, not a mid-round team switch.
-                ply.conReady = true
-                CON.Chat( ply, "You will respawn on " .. CON.TeamName( teamId ) .. " - F4 opens the class and spawn point menu." )
+        if fresh and not ply:IsBot() then
+                -- The initial observer never becomes a combat body until Deploy.
+                ply.conAwaitFirstDeploy = true
+                ply.conReady = false
+                ply.conDiedAt = CurTime() - CFG.RespawnDelay
+                CON.Chat( ply, "Choose your class and spawn point, then deploy." )
         else
-                CON.Chat( ply, "Team switched. You will respawn on " .. CON.TeamName( teamId ) .. "." )
+                if ply:Alive() then
+                        ply.conTeamSwitch = true
+                        ply:Kill()
+                end
+                CON.Chat( ply, "Team switched. Choose your spawn point and deploy." )
         end
 end )
 
+local function deployResult( ply, accepted, message )
+        net.Start( "con_deploy_result" )
+        net.WriteBool( accepted )
+        net.WriteString( message or "" )
+        net.Send( ply )
+end
+
 net.Receive( "con_deploy", function( _, ply )
-        if CON.Round.state == 2 then return end
+        if CON.Round.state == 2 then
+                deployResult( ply, false, "Round ending. Deploy when the next round starts." )
+                return
+        end
+        if not CON.IsCombatTeam( ply:Team() ) then
+                deployResult( ply, false, "Choose a team before deploying." )
+                return
+        end
+        -- Observer mode does not guarantee a dead state or death hooks.
+        if ply.conAwaitFirstDeploy then
+                ply.conAwaitFirstDeploy = nil
+                ply.conReady = false
+                ply:UnSpectate()
+                ply:Spawn()
+                deployResult( ply, true )
+                return
+        end
         if not ply:Alive() then
+                if not ply:IsBot() and ply.conDiedAt
+                        and CurTime() - ply.conDiedAt < CFG.RespawnMenuDelay then
+                        deployResult( ply, false, "Wait until the respawn countdown finishes." )
+                        return
+                end
                 ply.conReady = true
+                deployResult( ply, true )
                 return
         end
-        -- alive DEPLOY is a redeploy request, not a teleport: it charges the
-        -- normal death (PlayerDeath takes the ticket), and the respawn delay
-        -- still runs before you come back. The queued spawn choice survives
-        -- the kill (PlayerDeath no longer wipes it) so the redeploy lands
-        -- exactly on the F4 row that was picked.
         if ply:GetNWBool( "con_editing", false ) then
-                CON.Chat( ply, "Finish the Zeus edit before deploying." )
+                deployResult( ply, false, "Finish the map edit before deploying." )
                 return
         end
-        -- consumed in GM:PlayerDeath, which re-arms conReady immediately -
-        -- safer than setting it after Kill() here, because whether the death
-        -- pipeline runs synchronously inside the call varies by build
         ply.conRedeploy = true
         ply:Kill()
+        deployResult( ply, true )
 end )
 
 -- Startup -------------------------------------------------------------------
@@ -926,7 +969,8 @@ concommand.Add( "con_restart", function( ply )
 end )
 
 -- Fallback: overwritten by sv_bots when it loads.
-function CON.BotsTakePending( ply )
+-- Fallback: preserve sv_bots' implementation across hot reloads.
+CON.BotsTakePending = CON.BotsTakePending or function( ply )
         return nil
 end
 

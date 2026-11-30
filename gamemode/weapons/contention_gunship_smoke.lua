@@ -11,7 +11,8 @@ SWEP.Slot = 2
 SWEP.SlotPos = 3
 SWEP.AdminOnly = false
 SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
+SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
 function SWEP:Initialize()

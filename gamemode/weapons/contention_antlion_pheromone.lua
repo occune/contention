@@ -11,7 +11,8 @@ SWEP.Slot = 2
 SWEP.SlotPos = 5
 SWEP.AdminOnly = false
 SWEP.HoldType = "grenade"
-SWEP.ViewModel = "models/weapons/v_bugbait.mdl"
+SWEP.ViewModel = "models/weapons/c_bugbait.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_bugbait.mdl"
 
 function SWEP:Initialize()

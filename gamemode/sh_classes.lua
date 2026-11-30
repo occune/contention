@@ -4,15 +4,15 @@ CON.Classes = {
 	assault = {
 		id = "assault",
 		name = "Assault",
-		desc = "Front line fighter. SMG, stim boost and a medkit.",
+		desc = "Front line fighter. SMG, stimulant boost, and a medical kit.",
 		speeds = { walk = 160, run = 290 },
 		health = 100,
 		armor = 25,
 		-- Resistance classes wear the REBEL citizen family (models/player/
-		-- group03, HL2's "Rebel" type; quirk list #21 - the old group01
-		-- selection was the plain City 17 citizen look). Assault also
-		-- carries the medkit, so it takes group03m (the rebel-MEDIC
-		-- variant: cross present in HL2's retail palette).
+		-- group03, HL2's "Rebel" type; known issue list 21. The old group01
+		-- selection was the plain City 17 citizen look. Assault also
+		-- carries the medical kit, so it uses group03m (the rebel medic
+		-- variant: the cross is present in HL2's retail palette).
 		model = {
 			[CON.TEAM_COMBINE] = "models/player/combine_soldier.mdl",
 			[CON.TEAM_RESISTANCE] = "models/player/group03m/male_07.mdl",

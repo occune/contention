@@ -84,6 +84,13 @@ local function drawFeed( w, myTeam )
 	end
 end
 
+local MARKER_STROKES = {
+	{ -13, -13, -6, -6 },
+	{ 13, -13, 6, -6 },
+	{ -13, 13, -6, 6 },
+	{ 13, 13, 6, 6 },
+}
+
 local function drawMarker( w, h )
 	local now = CurTime()
 	if not showHitmarker:GetBool() or now >= markerUntil then return end
@@ -92,7 +99,7 @@ local function drawMarker( w, h )
 	local r, g, b = 245, killed and 80 or 245, killed and 70 or 245
 	local x, y = w / 2, h / 2
 	-- Four short diagonal strokes leave the exact screen center unobstructed.
-	for _, stroke in ipairs( { { -13, -13, -6, -6 }, { 13, -13, 6, -6 }, { -13, 13, -6, 6 }, { 13, 13, 6, 6 } } ) do
+	for _, stroke in ipairs( MARKER_STROKES ) do
 		surface.SetDrawColor( 0, 0, 0, alpha * 0.75 )
 		for dx = -1, 1 do
 			for dy = -1, 1 do

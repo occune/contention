@@ -1,8 +1,8 @@
 AddCSLuaFile()
 
--- Combine-only Support: pins a headcrab shell strike on the aimed spot.
--- Consumed on use - the shell arcs down and bursts into a real crab swarm
--- (loyal to Combine for the loyalty window, then feral everywhere).
+-- Combine-only Support: calls a headcrab shell strike on the aimed spot.
+-- Consumed on use. The shell arcs down and releases a real headcrab swarm
+-- (loyal to the Combine for the loyalty window, then hostile to everyone).
 
 SWEP.PrintName = "Headcrab Shell"
 SWEP.Author = "contention"
@@ -13,7 +13,8 @@ SWEP.Slot = 2
 SWEP.SlotPos = 4
 SWEP.AdminOnly = false
 SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
+SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
 function SWEP:Initialize()
@@ -35,8 +36,8 @@ function SWEP:PrimaryAttack()
 
 	local pos = CON.SupportTarget( ply )
 
-	-- the swarm module saturates (cap) by refusing itself with a chat
-	-- line - the weapon stays until a real shell goes out
+	-- The headcrab swarm module reaches its limit and refuses the call with
+	-- a chat line. The weapon stays until a shell is launched.
 	local shell = CON.Swarm.SpawnShell( ply, pos )
 	if IsValid( shell ) then
 		ply:StripWeapon( "contention_headcrab_shell" )

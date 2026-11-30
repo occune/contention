@@ -67,7 +67,7 @@ assert( CON.GetEffectiveClassId( classPlayer ) == "elite_soldier" )
 classPlayer.conEliteActive = "invalid"
 assert( CON.GetEffectiveClassId( classPlayer ) == "assault" )
 
--- Awards, affordability notice, cap, and invalid amounts.
+-- Awards, affordability notice, upper limit, and invalid amounts.
 local recipient = player( CON.TEAM_COMBINE )
 assert( CON.AwardBattlePoints( recipient, 3 ) )
 assert( recipient:GetNWInt( "con_battle_points", 0 ) == 3 )

@@ -1,6 +1,6 @@
--- The shared NPC-vs-player relation sweep (sh_util SERVER block), pinned
+-- The shared NPC-to-player relation rule (sh_util SERVER block), pinned
 -- directly: friendly to its own team, hostile to the other combat team,
--- priority 99, non-combat players skipped. SERVER is set so the sweep's
+-- priority 99, non-combat players skipped. SERVER is set so the rule's
 -- server-only block is defined; every other helper in that block defers
 -- its engine calls to invocation time and is never run here.
 SERVER = true

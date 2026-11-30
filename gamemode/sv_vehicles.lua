@@ -1,11 +1,11 @@
--- Vehicle system: defs, spawning, scripted health, explosions, jeep Tau cannon.
+-- Vehicle system: definitions, spawning, scripted health, explosions, and the
+-- jeep Tau Cannon.
 --
--- The Tau-cannon carrier is the HL2 JEEP (buggy), not the EP2 jalopy
--- (live-tester correction): prop_vehicle_jeep + a Jeep vehicle script
--- (canonical jeep.txt where Half-Life 2's content is mounted, GMod's own
--- jeep_test.txt calibration otherwise - see the resolver below).
--- The def key stays backwards-compatible with old saved markers via the
--- jalopy alias line below.
+-- The Tau Cannon carrier is the HL2 jeep (`prop_vehicle_jeep`), not the EP2
+-- vehicle (live-tester correction). The code uses the canonical `jeep.txt`
+-- when Half-Life 2 content is mounted. Otherwise it uses GMod's
+-- `jeep_test.txt` calibration (see the resolver below). The definition key
+-- stays compatible with old saved markers through the legacy alias below.
 
 CON.Vehicles = {}
 
@@ -37,23 +37,24 @@ CON.Vehicles.Defs = {
 }
 
 CON.Vehicles.Live = {}  -- vehicle ent -> { hp, max, spawner }
-CON.Vehicles.Tau = {}   -- jeep ent -> tau cannon state
+CON.Vehicles.Tau = {}   -- retained empty for compatibility (native engine tau is active)
 
 local DEF_LOOKUP = CON.Vehicles.Defs
--- v-me-saved markers from before the jeep rename still say "jalopy"
+-- Saved markers from before the jeep rename still use the legacy alias.
 DEF_LOOKUP.jalopy = DEF_LOOKUP.jeep
 
--- Calibration resolution. GMod does NOT ship HL2's scripts/vehicles/jeep.txt:
--- installs without a Half-Life 2 mount (this one, live report "Vehicle ()
--- unable to properly initialize due to script error in
--- (scripts/vehicles/jeep.txt)!") spawn a seat-less husk - the buggy model
--- exists in GMod's own hl2_misc_dir.vpk, but the script never did anywhere
--- reachable, which is what the whole "vehicles spawn but i can't enter them"
--- thread actually was. garrysmod's own content ships the buggy calibration
--- as scripts/vehicles/jeep_test.txt (extracted and verified: full
--- body/engine/steering/axle sections for the jeeptire buggy), so fall back
--- to it when the canonical file is absent. Resolved once at load; the
--- jalopy alias shares this table entry and inherits the same calibration.
+-- Calibration resolution. GMod does not ship HL2's
+-- `scripts/vehicles/jeep.txt`. This installation has no Half-Life 2 mount.
+-- Live report: "Vehicle () unable to properly initialize due to script error
+-- in (scripts/vehicles/jeep.txt)!". On such an installation, the vehicle
+-- spawns as a seat-less hull. The jeep model is in GMod's `hl2_misc_dir.vpk`,
+-- but the script was not reachable. That condition caused the "vehicles
+-- spawn but i can't enter them" report. GMod's content includes the jeep
+-- calibration as `scripts/vehicles/jeep_test.txt` (extracted and verified:
+-- full body, engine, steering, and axle sections for the jeep tires). The
+-- code falls back to that file when the canonical file is absent. The
+-- resolver runs once at load. The legacy alias uses this table entry and the
+-- same calibration.
 if file.Exists( "scripts/vehicles/jeep.txt", "GAME" ) then
 	print( "[Contention] Jeep calibration: canonical scripts/vehicles/jeep.txt." )
 else
@@ -61,7 +62,6 @@ else
 	print( "[Contention] Jeep calibration: scripts/vehicles/jeep.txt is absent on this install (no Half-Life 2 mount) - using GMod's shipped jeep_test.txt." )
 end
 local LIVE = CON.Vehicles.Live
-local TAU = CON.Vehicles.Tau
 
 -- The hidden pods' client-side GetDriver() is not reliable. Publish both
 -- seat existence and occupancy on the registered hull, including the APC's
@@ -103,9 +103,9 @@ hook.Add( "Think", "contention_vehicle_seat_book", function()
 	end
 end )
 
--- Spawn clearance above the placement point: physics hulls start overlapping
--- the world right at ground level and settle poorly (live-tester report:
--- vehicles exploding seconds after spawn).
+-- Spawn clearance above the placement point. Physics hulls start
+-- overlapping the world at ground level and settle poorly (live-tester
+-- report: vehicles exploding seconds after spawn).
 local SPAWN_CLEARANCE = { jeep = 10, apc = 12, heli = 12 }
 
 local function classOf( e )
@@ -118,18 +118,19 @@ function CON.Vehicles.GetDef( key )
 	return DEF_LOOKUP[ key ]
 end
 
--- Playability check for a vehicle spawn position: solid ground below AND,
--- when a nav mesh exists, the spot must sit near the mesh - i.e. inside the
--- actual playfield. Placements traced off the Zeus flycam can land on distant
--- 3D-skybox geometry or the sealed map void (every Lua trace treats those as
--- solid; live test: editor-placed heli/jalopy spawns dropped their vehicles
--- far below the world instantly). A marker outside the playfield must never
--- raise a vehicle.
+-- Playability check for a vehicle spawn position. Solid ground must be
+-- below. When a navigation mesh exists, the position must be near the mesh
+-- (inside the actual playfield). Placements traced from the editor free
+-- camera can land on distant 3D-skybox geometry or the sealed map void.
+-- Every Lua trace treats those as solid (live test: editor-placed helicopter
+-- and jeep spawns dropped their vehicles far below the world immediately). A
+-- marker outside the playfield must never create a vehicle.
 function CON.Vehicles.CanSpawnAt( pos )
-	-- SHORT probe + strict nav test (live log: a marker over the sealed map
-	-- void passed the old gate via 2048u any-height finds and its vehicle
-	-- died at z -11122): legit vehicle ground sits close underfoot, and the
-	-- nav check must find a directly-scannable area in a bounded radius.
+	-- Short probe and strict navigation test. Live log: a marker over the
+	-- sealed map void passed the old check through 2048-unit any-height
+	-- finds. Its vehicle died at z -11122. Valid vehicle ground is close
+	-- underfoot. The navigation check must find a directly scannable area in
+	-- a bounded radius.
 	local tr = util.TraceLine( {
 		start = pos + Vector( 0, 0, 16 ),
 		endpos = pos - Vector( 0, 0, 300 ),
@@ -142,12 +143,12 @@ function CON.Vehicles.CanSpawnAt( pos )
 	return true
 end
 
--- Registered BEFORE ent:Spawn(): contact / crush damage can fire during the
--- spawn's own physics wake. Without a LIVE entry at that moment such damage
--- bypasses the vehicle-health hook (its "return true" suppression) and lands
--- on the engine's own vehicle health, which can blow a freshly spawned
--- vehicle apart instantly (live test: jalopy explodes immediately after the
--- Zeus editor placed its spawn point). The grace window covers the settle.
+-- Register before `ent:Spawn()`. Contact or crush damage can occur during
+-- the spawn physics wake. Without a live entry at that moment, such damage
+-- bypasses the vehicle health hook (its `return true` suppression) and lands
+-- on the engine vehicle health. That damage can destroy a new vehicle
+-- immediately (live test: the jeep exploded immediately after the editor
+-- placed its spawn point). The grace window covers the settle.
 local function registerUnspawned( ent, def, spawner, vehKey )
 	LIVE[ ent ] = {
 		hp = def.health,
@@ -172,17 +173,19 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 		if not IsValid( ent ) then return nil end
 		ent:SetKeyValue( "vehiclescript", def.script )
 		ent:SetKeyValue( "VehicleLocked", "0" )
-		-- the mounted tau (quirk 8): "enablegun" is CPropVehicleDriveable's
-		-- DEFINE_INPUT( m_bHasGun, FIELD_BOOLEAN, "EnableGun" ) from the SDK
-		-- (vehicle_base.cpp). KeyValues are parsed BEFORE the Spawn body
-		-- runs, so CPropJeep::Spawn sees m_bHasGun = true: it sets bodygroup 1
-		-- itself (the cannon mesh) and the native branch arms - Think aims
-		-- via AimGunAt, DriveVehicle fires (LMB = FireCannon at 0.2s
-		-- cadence, RMB hold = charge, release = FireChargedCannon).
-		-- Every post-spawn write is inert on this install (probe: nil - the
-		-- field is not in the save table), so the keyvalue must land here,
-		-- pre-Spawn. Approved as a one-line exception to this file's
-		-- read-only rule; sv_vehicles_tau_mount keeps the rest post-spawn.
+		-- The mounted Tau Cannon (known issue 8). "enablegun" is
+		-- `CPropVehicleDriveable`'s `DEFINE_INPUT( m_bHasGun, FIELD_BOOLEAN,
+		-- "EnableGun" )` from the SDK (`vehicle_base.cpp`). The engine parses
+		-- KeyValues before the `Spawn` body runs, so `CPropJeep::Spawn` sees
+		-- `m_bHasGun = true`. It sets bodygroup 1 (the cannon mesh) and
+		-- enables the native branch. `Think` aims with `AimGunAt`.
+		-- `DriveVehicle` fires: left click calls `FireCannon` at a
+		-- 0.2-second interval, right click holds a charge, and the release
+		-- calls `FireChargedCannon`. Every post-spawn write has no effect on
+		-- this installation (probe: nil; the field is not in the save table).
+		-- The keyvalue must therefore be set here, before `Spawn`. The
+		-- project approved this one-line exception to the file read-only
+		-- rule. `sv_vehicles_tau_mount.lua` does the rest after spawn.
 		ent:SetKeyValue( "enablegun", "1" )
 		ent:SetModel( def.model )
 		ent:SetPos( pos + Vector( 0, 0, SPAWN_CLEARANCE[ def.key ] or 10 ) )
@@ -190,9 +193,10 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 		registerUnspawned( ent, def, spawner, vehKey )
 		ent:Spawn()
 		ent:Activate()
-		-- Lua-spawned engine vehicles can come up LOCKED on this engine even
-		-- with the VehicleLocked keyvalue at 0 (live report: "vehicles do
-		-- spawn but i can't seem to enter them"): fire the Unlock input too.
+		-- Lua-spawned engine vehicles can come up locked on this engine even
+		-- with the `VehicleLocked` keyvalue at 0. Live report: "vehicles do
+		-- spawn but i can't seem to enter them". Fire the `Unlock` input
+		-- too.
 		ent:Fire( "Unlock", "", 0 )
 		-- fallback health for anything that bypasses Lua entirely: with the
 		-- authored HP the engine's own damage system can no longer insta-kill
@@ -216,12 +220,12 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 	if IsValid( spawner ) and spawner.GetNWInt then
 		team = spawner:GetNWInt( "con_team", 0 )
 	end
-	-- an UNCLAIMED marker raises a genuinely NEUTRAL vehicle (owner 0): the
-	-- old silent def-team promotion read "unteammed marker" as "Resistance
-	-- jeep" / "Combine APC" with nothing on screen to tell ownership apart,
-	-- which read to the tester as "the neutral jeep" - while the bots were
-	-- legitimately hunting an enemy-owned body (live report). Neutral owns
-	-- to nobody: both teams may take it, nothing deliberately shoots it.
+	-- An unclaimed marker creates a neutral vehicle (owner 0). The old silent
+	-- team promotion read "unteamed marker" as "Resistance jeep" or "Combine
+	-- APC" with nothing on screen to show ownership. The tester read that as
+	-- "the neutral jeep", while the bots were hunting an enemy-owned body
+	-- (live report). A neutral vehicle belongs to nobody. Both teams may take
+	-- it, and nothing deliberately shoots it.
 
 	ent:SetNWString( "con_vehtype", vehKey )
 	ent:SetNWInt( "con_owner", team )
@@ -231,8 +235,6 @@ function CON.Vehicles.SpawnVehicle( vehKey, spawner )
 		ent:SetNWEntity( "con_spawner", spawner )
 	end
 
-	if def.tau then CON.Vehicles.RegisterTau( ent ) end
-
 	hook.Run( "ContentionVehicleSpawned", ent, vehKey )
 	return ent
 end
@@ -241,9 +243,13 @@ function CON.Vehicles.ApplyDamage( veh, dmginfo )
 	local st = LIVE[ veh ]
 	if not st then return end
 
-	-- fresh-spawn grace window: the hull overlaps geometry right at spawn and
-	-- takes a moment to settle; contact damage in that window is skipped
-	if st.graceUntil and CurTime() < st.graceUntil then return end
+	-- fresh-spawn grace window: skip only world/crush settle contacts so
+	-- real combat hits still register on newly spawned hulls
+	if st.graceUntil and CurTime() < st.graceUntil then
+		local attacker = dmginfo:GetAttacker()
+		local isWorld = attacker == game.GetWorld() or ( attacker and attacker.IsWorld and attacker:IsWorld() )
+		if isWorld or dmginfo:IsDamageType( DMG_CRUSH ) then return end
+	end
 
 	local dmg = dmginfo:GetDamage()
 	if dmg <= 0 then return end
@@ -285,14 +291,14 @@ function CON.Vehicles.Explode( veh, reason )
 		return
 	end
 
-	-- clear the registry FIRST: every later step is best-effort and must never
-	-- leave a live entry behind. (A live entry that survived the explode made
-	-- the out-of-world Think re-explode the same vehicle every tick - the
-	-- console spam wall.) st is captured above so the spawner cooldown still
-	-- arms, and the EntityRemoved death watch stays quiet: this IS a
-	-- vehicle-system kill.
+	-- Clear the registry first. Every later step is best-effort and must never
+	-- leave a live entry. A live entry that survived the explosion made the
+	-- out-of-world `Think` explode the same vehicle every tick (repeated
+	-- console output).
+	-- The state table is captured above so the spawner cooldown still starts,
+	-- and the `EntityRemoved` death watch stays quiet: this is a vehicle-system
+	-- kill.
 	LIVE[ veh ] = nil
-	TAU[ veh ] = nil
 
 	if IsValid( veh ) then
 		print( string.format( "[Contention] Vehicle %s destroyed via %s at (%.0f %.0f %.0f)",
@@ -300,20 +306,23 @@ function CON.Vehicles.Explode( veh, reason )
 			tostring( reason or "damage" ),
 			veh:GetPos().x, veh:GetPos().y, veh:GetPos().z ) )
 
-		-- kill occupants
+		-- Unseat before killing so engine vehicle damage-forwarding cannot
+		-- swallow the fatal hit into the hull being torn down.
 		for _, ply in ipairs( player.GetAll() ) do
 			if ply:Alive() and ply:InVehicle() then
 				local seat = ply:GetVehicle()
 				if seat == veh or ( IsValid( seat ) and seat:GetNWEntity( "con_vehicle" ) == veh ) then
+					ply:ExitVehicle()
 					CON.Damage( ply, 10000, veh, veh, DMG_BLAST )
+					if IsValid( ply ) and ply:Alive() then ply:Kill() end
 				end
 			end
 		end
 
 		local pos = veh:WorldSpaceCenter()
-		-- pcall so a rogue error inside the effect call can never abort the
-		-- teardown halfway and leave the wreck behind (the removal is the part
-		-- that stops the repeat-kills)
+		-- `pcall` keeps a rogue error inside the effect call from aborting
+		-- the teardown halfway and leaving the wreck behind. The removal is
+		-- the part that stops the repeat kills.
 		pcall( CON.Explosion, pos, 380, 130, veh, veh )
 
 		if st and IsValid( st.spawner ) then
@@ -334,8 +343,6 @@ function CON.Vehicles.Cleanup()
 	end
 	LIVE = {}
 	CON.Vehicles.Live = LIVE
-	TAU = {}
-	CON.Vehicles.Tau = TAU
 end
 
 function CON.Vehicles.IsLive( veh )
@@ -353,31 +360,30 @@ end
 -- Engine takes over for prop_vehicle_jeep damage; we author all vehicle HP here.
 hook.Add( "EntityTakeDamage", "contention_vehiclehealth", function( target, dmginfo )
 	if not IsValid( target ) then return end
-	local st = LIVE[ target ]
-	if st then
-		local attacker = dmginfo:GetAttacker()
-		if CON.IsPlayer( attacker ) and attacker:Team() == target:GetNWInt( "con_owner", 0 ) then
-			return true -- block friendly-fire on vehicles
-		end
-		CON.Vehicles.ApplyDamage( target, dmginfo )
-		return true -- suppress engine damage handling
+	local veh = LIVE[ target ] and target or nil
+	if not veh and target.GetNWEntity then
+		local parent = target:GetNWEntity( "con_vehicle" )
+		if IsValid( parent ) and LIVE[ parent ] then veh = parent end
 	end
-	-- passenger seats channel their vehicle's health
-	local parent = target.GetNWEntity and target:GetNWEntity( "con_vehicle" )
-	if IsValid( parent ) and LIVE[ parent ] then
-		CON.Vehicles.ApplyDamage( parent, dmginfo )
-		return true
+	if not veh then return end
+
+	local attacker = dmginfo:GetAttacker()
+	local owner = veh:GetNWInt( "con_owner", 0 )
+	if owner ~= 0 and CON.IsPlayer( attacker ) and attacker:Team() == owner then
+		return true -- block friendly-fire on hulls and child seats/engine bodies
 	end
+	CON.Vehicles.ApplyDamage( veh, dmginfo )
+	return true -- suppress engine damage handling
 end )
 
--- Death watch: a LIVE vehicle removed outside our own Explode/Cleanup path
--- (engine-side destruction, other addons, etc.) is a damage or death channel
--- our hook never saw - surface it loudly and still arm the respawn cooldown.
+-- Death watch: the engine or another addon can remove a live vehicle
+-- outside our own `Explode`/`Cleanup` path. That is a damage or death
+-- channel that our hook never saw. Surface it in the log and still arm the
+-- respawn cooldown.
 hook.Add( "EntityRemoved", "contention_vehicle_deathwatch", function( veh )
 	local st = LIVE[ veh ]
 	if not st then return end
 	LIVE[ veh ] = nil
-	TAU[ veh ] = nil
 	print( string.format(
 		"[Contention] Vehicle %s was removed without a vehicle-system kill (engine-side destruction).",
 		tostring( st.type ) ) )
@@ -386,168 +392,35 @@ hook.Add( "EntityRemoved", "contention_vehicle_deathwatch", function( veh )
 	end
 end )
 
--- Jeep Tau cannon ------------------------------------------------------------
-local function tauFire( veh, driver, charge01 )
-	local phys = veh:GetPhysicsObject()
-	local def = DEF_LOOKUP.jeep
-	local dir = driver:GetAimVector()
-	local src = veh:GetPos() + Vector( 0, 0, 52 ) + dir * 70
-
-	local dist = 1200 + 3000 * charge01
-	local tr = util.TraceLine( {
-		start = src,
-		endpos = src + dir * dist,
-		filter = { veh, driver },
-		mask = MASK_SHOT,
-	} )
-
-	local endpos = tr.HitPos
-	CON.FXBeam( src, endpos, Color( 130, 210, 255 ), 0.8 )
-
-	veh:EmitSound( "Weapon_IRifle.Single", 110, math.random( 95, 110 ) )
-
-	-- recoil impulse
-	if IsValid( phys ) then
-		phys:ApplyForceCenter( dir * -phys:GetMass() * ( 90 + 220 * charge01 ) )
-		phys:Wake()
-	end
-
-	local hitEnt = tr.Entity
-	if IsValid( hitEnt ) and not tr.HitWorld then
-		local base = 45 + 200 * charge01
-		if LIVE[ hitEnt ] or ( IsValid( hitEnt ) and hitEnt:IsPlayer() ) then
-			CON.Damage( hitEnt, base, driver, veh, DMG_SHOCK )
-		else
-			CON.Damage( hitEnt, base, driver, veh, DMG_BLAST )
-		end
-
-		-- shove phys ents / vehicles
-		local hphys = hitEnt:GetPhysicsObject()
-		if IsValid( hphys ) then
-			hphys:ApplyForceOffset( dir * 70000 * charge01, tr.HitPos )
-			hphys:Wake()
-		end
-
-		if charge01 > 0.8 then
-			local fx = EffectData()
-			fx:SetOrigin( tr.HitPos + tr.HitNormal * 4 )
-			fx:SetNormal( tr.HitNormal )
-			fx:SetScale( 1.2 )
-			util.Effect( "Explosion", fx )
-		end
-	end
-end
-
+-- Out-of-world safety: a vehicle in a deep dead zone is scrapped.
 hook.Add( "Think", "contention_tau", function()
-	local dt = FrameTime()
-	if dt == 0 then return end
-
-	-- out-of-world safety: a vehicle in a deep dead zone is scrapped. The
-	-- line derives from the navmesh (see CON.OutOfWorld) - gm_bigcity's
-	-- street level sits near z -11100, so the old fixed z<-6000 line was
-	-- ABOVE the playfield and scrapped every freshly spawned vehicle
-	-- instantly (live report: "vehicles exploding seconds after spawn")
-	for veh, st in pairs( LIVE ) do
+	for veh in pairs( LIVE ) do
 		if IsValid( veh ) and CON.OutOfWorld( veh:GetPos() ) then
 			CON.Vehicles.Explode( veh, "fell out of the world" )
 		end
 	end
-
-	for veh in pairs( TAU ) do
-		if not IsValid( veh ) then
-			TAU[ veh ] = nil
-		else
-			CON.Vehicles.TauThink( veh, dt )
-		end
-	end
 end )
 
-function CON.Vehicles.RegisterTau( veh )
-	if not TAU[ veh ] then
-		TAU[ veh ] = {
-			mode = false,
-			charge = 0,
-			prevReload = false,
-			prevAttack2 = false,
-			nextFire = 0,
-			nextBlip = 0,
-		}
-	end
-end
-
-function CON.Vehicles.TauThink( veh, dt )
-	local state = TAU[ veh ]
-	if not state then return end
-	local driver = veh:GetDriver()
-
-	if not IsValid( driver ) then
-		if state.mode or state.charge > 0 then
-			state.mode = false
-			state.charge = 0
-			veh:SetNWBool( "con_tau", false )
-			veh:SetNWFloat( "con_taucharge", 0 )
-		end
-		return
-	end
-
-	local reloadDown = driver:KeyDown( IN_RELOAD )
-	if reloadDown and not state.prevReload then
-		state.mode = not state.mode
-		state.charge = 0
-		veh:SetNWBool( "con_tau", state.mode )
-		veh:EmitSound( "buttons/button18.wav", 60 )
-	end
-	state.prevReload = reloadDown
-
-	if not state.mode then
-		veh:SetNWFloat( "con_taucharge", 0 )
-		return
-	end
-
-	local attack2Down = driver:KeyDown( IN_ATTACK2 )
-	if attack2Down then
-		state.charge = math.min( state.charge + dt, 1.75 )
-		veh:SetNWFloat( "con_taucharge", state.charge / 1.75 )
-		if state.charge > 0.2 and CurTime() >= state.nextBlip then
-			state.nextBlip = CurTime() + 0.3
-			veh:EmitSound( "buttons/blip1.wav", 60, 100 + math.floor( state.charge * 60 ) )
-			local fx = EffectData()
-			fx:SetOrigin( veh:GetPos() + Vector( 0, 0, 58 ) )
-			fx:SetScale( 0.4 )
-			util.Effect( "MuzzleFlash", fx )
-		end
-	elseif state.charge > 0.05 and not state.prevAttack2 then
-		if CurTime() >= state.nextFire then
-			state.nextFire = CurTime() + 0.35 + state.charge * 0.6
-			tauFire( veh, driver, CON.Clamp01( state.charge / 1.75 ) )
-			state.charge = 0
-			veh:SetNWFloat( "con_taucharge", 0 )
-		end
-	else
-		-- quick tap fire with the left mouse when not charging
-		if driver:KeyDown( IN_ATTACK ) and CurTime() >= state.nextFire then
-			state.nextFire = CurTime() + 0.5
-			tauFire( veh, driver, 0.12 )
-		end
-		veh:SetNWFloat( "con_taucharge", 0 )
-	end
-	state.prevAttack2 = attack2Down
-end
-
--- Mount chauffeur --------------------------------------------------------------
--- Engine mount gating kept silently refusing entry we could not influence
--- (the whole "can't enter vehicles" thread - live report persisted through
--- the Unlock fix), so ALL mounts on our vehicles are now Lua-routed: press E
--- on a live body or on one of its buried pods and the server seats you.
---   * jeep body            -> driver seat
---   * apc / heli hull      -> free pod (ordered seat scan on multi-seat SENTs)
---   * any parented pod     -> that seat, or the other one when it is taken
--- The engine's own paths still run - guards below make the two attempts
--- idempotent, so whoever wins, you end up seated. Exiting stays engine-side.
+-- Mount routing ----------------------------------------------------------------
+-- The engine mount check kept refusing entry without a visible reason. The
+-- "can't enter vehicles" report persisted after the `Unlock` fix. All
+-- mounts on project vehicles therefore use Lua. Press E on a live body or
+-- on one of its buried pods, and the server seats the player.
+--   * jeep body -> driver seat
+--   * APC or helicopter hull -> free pod (ordered seat scan on multi-seat
+--     SENTs)
+--   * any parented pod -> that seat, or the other one when it is taken
+-- The engine paths still run. The checks below make the two attempts
+-- idempotent, so the player ends up seated whichever path wins. Exiting stays
+-- engine-side.
 hook.Add( "PlayerUse", "contention_veh_mount", function( ply, ent )
 	if not IsValid( ent ) then return end
 	if not ply:Alive() or ply:InVehicle() then return end -- seated: engine handles the exit
 	if ply:GetNWBool( "con_editing", false ) then return end -- despawned Zeus body
+	-- APC engine body and helicopter hull own their own PlayerUse/Use paths
+	-- (APC requires deferred driver entry and honors conExitLock).
+	local cls = ent:GetClass()
+	if cls == "prop_vehicle_apc" or cls == "contention_veh_heli" then return end
 
 	local function mount( seatEnt, note )
 		if not IsValid( seatEnt ) then return end
@@ -560,9 +433,9 @@ hook.Add( "PlayerUse", "contention_veh_mount", function( ply, ent )
 
 	local function freePod( body )
 		if not IsValid( body ) then return nil end
-		-- multi-seat SENTs expose an ordered first-free-pod scan (seats 1..N);
-		-- the legacy pilot->gunner role chain below stays as the fallback for
-		-- anything that predates GetFreeSeat
+		-- Multi-seat SENTs expose an ordered first-free-pod scan (seats 1..N).
+		-- The legacy pilot-to-gunner role chain below stays as the fallback
+		-- for anything that predates `GetFreeSeat`.
 		if body.GetFreeSeat then return body:GetFreeSeat() end
 		if not body.seats then return nil end
 		local pilot = body:GetSeat( "pilot" )
@@ -588,7 +461,7 @@ hook.Add( "PlayerUse", "contention_veh_mount", function( ply, ent )
 		return
 	end
 
-	-- one of OUR live bodies (jeep hull, APC hull, heli hull)
+	-- One of the project live bodies (jeep hull, APC hull, helicopter hull).
 	if not CON.Vehicles.IsLive( ent ) then return end
 	if ( ply.conLastUseLog or 0 ) <= CurTime() then
 		ply.conLastUseLog = CurTime() + 1

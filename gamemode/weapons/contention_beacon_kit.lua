@@ -10,7 +10,8 @@ SWEP.Spawnable = false
 SWEP.Slot = 2
 SWEP.SlotPos = 1
 SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
+SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
 function SWEP:Initialize()
@@ -54,10 +55,11 @@ function SWEP:PrimaryAttack()
 	beacon:SetupForPlayer( ply )
 
 	ply:EmitSound( "Weapon_PhysCannon.Pickup", 80 )
-	-- quirk list #22: the plant broadcast WAS global (CON.ChatAll to the
-	-- whole server) - the quirk's own text orders removal when it turns
-	-- out global, and it is; only the placer's private confirmation (the
-	-- "Respawn beacon deployed" line from SetupForPlayer) remains.
+	-- Known issue list 22: the plant broadcast was global (`CON.ChatAll` to
+	-- the whole server). The known issue text requires removal when the
+	-- broadcast is global, and it is. Only the private confirmation for the
+	-- placer remains (the "Respawn beacon deployed" line from
+	-- `SetupForPlayer`).
 	ply:StripWeapon( "contention_beacon_kit" )
 end
 

@@ -1,9 +1,9 @@
--- In-game map editor: spawn points, capture points, vehicle respawn points.
--- Zeus-style: the editor's camera detaches and flies freely; the active tool
--- places at the crosshair. Every placement op streams the camera's eye
--- position and view direction (see flyPlacement). The body freezes and is
--- marked con_editing for the session (out of play, damage-ignored).
--- Data persists to data/contention/maps/<map>.json.
+-- In-game map editor: spawn points, capture points, and vehicle respawn
+-- points. The editor camera detaches and moves freely, and the active tool
+-- places objects at the crosshair. Each placement operation sends the camera
+-- eye position and view direction (see `flyPlacement`). The player body
+-- freezes and receives `con_editing` for the session (out of play, damage
+-- ignored). Data persists to data/contention/maps/<map>.json.
 
 CON.Editor = {}
 
@@ -12,9 +12,10 @@ local function clampTeam( n )
 	return 0
 end
 
--- Wire numbers come from the shared table (sh_editor_operations.lua) so the
--- client and the server cannot drift apart: a changed number on one side
--- silently called the wrong operation on the other (assessment finding C-8).
+-- Wire numbers come from the shared table (`sh_editor_operations.lua`).
+-- This rule stops the client and the server from diverging. A changed
+-- number on one side silently called the wrong operation on the other
+-- (assessment finding C-8).
 local EditorOperation = CON.EditorOperation
 
 local function canEdit( ply )
@@ -26,14 +27,15 @@ end
 
 -- Factory -------------------------------------------------------------------
 local function renumberPoints()
-	-- Designations are derived, never stored (saves carry only pos+radius):
-	-- every re-letter walks the LIVE points in register order and stamps the
-	-- NATO word for that position. Re-lettering ALL points - not just unnamed
-	-- ones - is what keeps insertions and deletions from leaving gaps or
-	-- duplicate designations; the earlier skip-named variant handed a fresh
-	-- point the index of an already-named one. The HUD letter is the NATO
-	-- word's INITIAL (see cl_hud captureLetter), and the phonetic alphabet's
-	-- initials are unique, so the letters stay unique too.
+	-- Designations are derived, never stored (saves carry only position and
+	-- radius). Each re-letter pass walks the live points in register order
+	-- and applies the NATO word for that position. Re-lettering all points
+	-- (not only unnamed points) keeps insertions and deletions from leaving
+	-- gaps or duplicate designations. The earlier variant that skipped named
+	-- points gave a new point the index of an already named point. The HUD
+	-- letter is the first character of the NATO word (see `captureLetter` in
+	-- `cl_hud.lua`). The phonetic alphabet initials are unique, so the
+	-- letters stay unique.
 	local i = 0
 	for _, cp in ipairs( CON.Register.capture ) do
 		if IsValid( cp ) and cp.GetNWString then
@@ -81,13 +83,14 @@ function CON.Editor.CreateVehicle( pos, vehKey, teamId )
 end
 
 -- Marker list ----------------------------------------------------------------
--- SERVER-DRIVEN render data for the Zeus editor. Point-typed capture/spawn
--- markers are NEVER networked while they sit outside the player body's PVS
--- (the flycam places them all over the map while the body stays parked, so
--- that is the normal case - same root cause as the F4 spawn list), so the
--- client cannot enumerate them: spheres were invisible and crosshair
--- selection found nothing. This list streams kind + edict index + position,
--- and ops address markers by that index.
+-- Server-driven render data for the map editor. Capture and spawn markers
+-- have no network presence while they sit outside the PVS of the player
+-- body. The free camera places them across the map while the body stays
+-- parked, so this is the usual case. It has the same root cause as the F4
+-- spawn list. The client therefore cannot list them: the spheres were
+-- invisible, and crosshair selection found nothing. This list sends the
+-- kind, the edict index, and the position. Operations address markers by
+-- that index.
 function CON.Editor.SendMarkers( ply )
 	local out = {}
 	for _, e in ipairs( CON.Register.capture ) do
@@ -132,7 +135,9 @@ end
 
 function CON.Editor.Broadcast()
 	for _, ply in ipairs( player.GetAll() ) do
-		CON.Editor.SendMarkers( ply )
+		if IsValid( ply ) and ply:GetNWBool( "con_editing", false ) then
+			CON.Editor.SendMarkers( ply )
+		end
 	end
 end
 
@@ -146,10 +151,10 @@ timer.Create( "contention_editor_markers", 3, 0, function()
 	end
 end )
 
--- Placement along the editor's detached camera ray: the client streams the
--- eye position and view direction with the op, we trace out and nudge the
--- hit point off the surface. (Replaces the old trace from the player's own
--- eyes, which the Zeus flycam made meaningless.)
+-- Placement along the editor camera ray. The client sends the eye position
+-- and view direction with the operation. The server traces the ray and moves
+-- the hit point off the surface. This replaces the old trace from the player
+-- eyes, which the free camera made meaningless.
 local function flyPlacement( src, dir )
 	if src == nil or dir == nil then return nil end
 	if dir:LengthSqr() < 0.001 then return nil end
@@ -181,7 +186,12 @@ function CON.Editor.Save()
 	local capture = {}
 	for _, e in ipairs( CON.Register.capture ) do
 		if IsValid( e ) then
-			table.insert( capture, { pos = enc( e:GetPos() ), radius = e:GetNWFloat( "con_radius", 300 ) } )
+			local speed = e:GetNWFloat( "con_capturespeed", 1 / CON.GetConfig( "CaptureTime", 14 ) )
+			table.insert( capture, {
+				pos = enc( e:GetPos() ),
+				radius = e:GetNWFloat( "con_radius", 300 ),
+				captureTime = math.Round( 1 / math.max( speed, 0.005 ), 2 ),
+			} )
 		end
 	end
 
@@ -220,8 +230,12 @@ function CON.Editor.LoadMapData( silent )
 
 	for _, item in ipairs( data.capture or {} ) do
 		local e = CON.Editor.CreateCapture( dec( item.pos ) )
-		if IsValid( e ) and item.radius then
-			e:SetNWFloat( "con_radius", item.radius )
+		if IsValid( e ) then
+			if item.radius then e:SetNWFloat( "con_radius", item.radius ) end
+			if item.captureTime and tonumber( item.captureTime ) then
+				local t = math.Clamp( tonumber( item.captureTime ), 4, 120 )
+				e:SetNWFloat( "con_capturespeed", 1 / t )
+			end
 		end
 	end
 	for _, item in ipairs( data.spawn or {} ) do
@@ -253,9 +267,10 @@ net.Receive( "con_editor_perm", function( _, ply )
 end )
 
 -- Session body handling -------------------------------------------------------
--- The editor fully DESPAWNS the player body while flying (live-tester request):
--- invisible, unsolid, MOVETYPE_NONE - no frozen hull parked in the world, no
--- death cam, no ticket hit. Everything is reversible at session end.
+-- The editor fully despawns the player body while the camera moves
+-- (live-tester request): invisible, no solid, `MOVETYPE_NONE`. No frozen
+-- hull stays in the world, there is no death camera, and the player takes no
+-- ticket loss. Every change reverses at session end.
 local function enterSession( ply )
 	ply:SetNWBool( "con_editing", true )
 	ply:Freeze( true )
@@ -287,7 +302,7 @@ net.Receive( "con_editor", function( _, ply )
 		CON.Editor.Broadcast()
 	end
 
-	-- flycam session: the editor's body freezes while their camera flies
+	-- Free camera session: the editor body freezes while the camera moves.
 	if op == EditorOperation.SESSION then
 		if net.ReadBool() then
 			enterSession( ply )
@@ -298,10 +313,11 @@ net.Receive( "con_editor", function( _, ply )
 		return
 	end
 
-	-- marker ops carry the target's EDICT INDEX (see con_markers): point-
-	-- typed markers are un-networked outside the player's PVS, so the old
-	-- net.ReadEntity always resolved NULL there. Resolve here where full
-	-- world knowledge lives, and re-validate the class.
+	-- Marker operations carry the edict index of the target (see
+	-- `con_markers`). Point markers have no network presence outside the
+	-- player PVS, so the old `net.ReadEntity` always resolved to NULL there.
+	-- This code resolves the index where full world knowledge is available,
+	-- and then validates the class again.
 	local function readMarker( wantCapture )
 		local idx = net.ReadUInt( 13 )
 		local e = ( idx ~= 0 ) and Entity( idx ) or nil
@@ -325,11 +341,12 @@ net.Receive( "con_editor", function( _, ply )
 			CON.Chat( ply, "Aim the crosshair at the ground to place there." )
 			return nil
 		end
-		-- out-of-world gate: the playfield's low extreme comes FROM THE
-		-- NAVMESH, not a fixed z - gm_bigcity sits ~11000 units below the
-		-- plane, so absolute thresholds (the old z<-6000 kill line, and my
-		-- first pass here) treat every legit street hit as void (live
-		-- report: nothing placed anywhere on the map)
+		-- Out-of-world check: the low extreme of the playfield comes from the
+		-- navigation mesh, not from a fixed z value. gm_bigcity sits about
+		-- 11000 units below the plane. Absolute thresholds treat each valid
+		-- street hit as void. Those thresholds are the old z<-6000 kill line
+		-- and the first version of this check. Live report: nothing placed
+		-- anywhere on the map.
 		if CON.OutOfWorld( pos ) then
 			CON.Chat( ply, "That ray hit below the mapped playfield; nothing placed." )
 			return nil
@@ -383,8 +400,18 @@ net.Receive( "con_editor", function( _, ply )
 	elseif op == EditorOperation.DELETE then
 		local e = readMarker()
 		if IsValid( e ) then
+			local wasCapture = e:GetClass() == "contention_capture_point"
 			e:Remove()
-			confirmed( "Removed." )
+			-- Defer broadcast one tick so Entity:Remove() has cleared IsValid(e).
+			timer.Simple( 0, function()
+				if wasCapture then
+					renumberPoints()
+					for _, sp in ipairs( CON.Register.spawn ) do
+						if IsValid( sp ) and sp.ReassignLink then sp:ReassignLink() end
+					end
+				end
+				confirmed( "Removed." )
+			end )
 		end
 	elseif op == EditorOperation.MOVE then
 		local e = readMarker()
@@ -394,6 +421,11 @@ net.Receive( "con_editor", function( _, ply )
 			e:SetPos( pos )
 			e:SetAngles( angle_zero )
 			if e.ReassignLink then e:ReassignLink() end
+			if e:GetClass() == "contention_capture_point" then
+				for _, sp in ipairs( CON.Register.spawn ) do
+					if IsValid( sp ) and sp.ReassignLink then sp:ReassignLink() end
+				end
+			end
 			confirmed( "Moved." )
 		end
 	elseif op == EditorOperation.ADJ_RADIUS then
@@ -445,7 +477,8 @@ net.Receive( "con_editor", function( _, ply )
 		CON.Bots.desired[ CON.TEAM_COMBINE ] = 0
 		CON.Bots.desired[ CON.TEAM_RESISTANCE ] = 0
 		CON.Bots.Sync() -- kicks every registered bot + cancels queued spawns
-		-- sweep stragglers not managed by the registry (e.g. console `bot`)
+		-- Remove stragglers that the registry does not manage (for example,
+		-- a console `bot`).
 		for _, bot in ipairs( player.GetBots() ) do
 			if IsValid( bot ) then bot:Kick( "Bots removed" ) end
 		end

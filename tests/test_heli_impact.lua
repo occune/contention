@@ -1,7 +1,7 @@
 -- Exercise the actual helicopter collision handler with mocked physics data.
 local f=assert(io.open('gamemode/entities/contention_veh_heli.lua')); local s=f:read('*a'); f:close()
 local a=assert(s:find('local FLIGHT = {',1,true)); local b=assert(s:find('local ROTOR_SND',a,true))
-local c=assert(s:find('function ENT:PhysicsCollide( data )',b,true)); local d=assert(s:find('-- Blast response',c,true))
+local c=assert(s:find('function ENT:PhysicsCollide( data )',b,true)); local d=assert(s:find('-- Apply blast knockback',c,true))
 ENT={}; IN_JUMP=1; IN_DUCK=2
 local now=10
 function CurTime() return now end

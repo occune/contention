@@ -31,7 +31,7 @@ CON = {
         RelateNPCToVehicles = function( ent, teamId, disposition )
                 vehicleCalls[ #vehicleCalls + 1 ] = { ent = ent, team = teamId, disposition = disposition }
         end,
-        -- mock of the shared sh_util sweep; reproduces its contract so the
+        -- mock of the shared sh_util relation rule; reproduces its contract so the
         -- per-antlion relation assertions below keep checking the full path
         RelateNPCToPlayers = function( ent, teamId )
                 playerCalls[ #playerCalls + 1 ] = { ent = ent, team = teamId }

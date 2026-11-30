@@ -1,56 +1,61 @@
 AddCSLuaFile()
 
 -- ============================================================================
--- Combine APC: driver + 4 passenger pods - standalone engine-body SENT.
--- The custom-driven hull was swapped for GMod's prop_vehicle_apc (the jeep
--- precedent), so the driving, audio and animation are the engine's own.
+-- Combine APC: driver and 4 passenger pods. Standalone engine-body SENT.
+-- The project replaced the custom-driven hull with GMod's `prop_vehicle_apc`
+-- (the same approach as the jeep). The engine controls driving, audio, and
+-- animation.
 --
 -- Architecture:
---   * This class is an invisible controller stub (no draw, no solid). It
---     carries the vehicle-system identity keyed to contention_veh_apc -
---     sv_vehicles' health/explode registry, the con_vehtype spawn def, the
---     ownership NWs - plus the legacy seat API (self.seats,
---     GetSeat/GetFreeSeat/GetOccupant).
---   * Initialize spawns the real drivable body (prop_vehicle_apc on GMod's
---     scripts/vehicles/apc_gmod.txt, verified in garrysmod_dir.vpk; the
---     sandbox menu APC is the same class+script pair). The stub co-locates
---     on the body (parented child, identity transform); the body channels
---     its system identity back through con_vehicle / CombineVehicleParent.
---   * Seat 1 IS the engine body; pods 2-5 are prop_vehicle_prisoner_pods
---     (Pods[1] stays empty). E enters, number keys swap pods, E leaves;
---     everything keys through the parent NWs so both seat kinds share one
---     mount/exit path.
---   * Quirk 7: pod 2 is the GUNNER. The turret (IN_ATTACK) and the roof
---     rocket (IN_ATTACK2) belong to seat 2's occupant; the driver cannot
---     fire anything and only drives. Empty gunner seat = neutral parked
---     turret.
---   * Weapons aim at the CLIENT crosshair: the orbit camera (CLIENT, below)
---     net-uplinks the angle it renders ("contention_setvehaim"), the
---     receiver parks it on the seat (con_aim, server weapons read that)
---     and replicates the GUNNER's aim as the body's con_gunaim for the
---     turret renderer.
---   * Muzzles are HULL-FIXED local offsets resolved with body:LocalToWorld.
---     Engine attachment data is undependable on this rig (the live "shots
---     from 0, 0, 0" report), so the attachment preference stays OFF.
---   * The drawn turret is rendered by the CLIENT chase from con_gunaim,
---     written last-word before the bones - the pose PARAM netvars are
---     contested by engine C++, so nothing sources from them (tunables
---     note + the CLIENT renderer).
+--   * This class is an invisible controller stub with no draw and no solid.
+--     It carries the vehicle-system identity for `contention_veh_apc`:
+--     the health and explosion registry in `sv_vehicles.lua`, the vehicle
+--     type spawn definition (`con_vehtype`), and the ownership network
+--     variables. It also carries the legacy seat API (`self.seats`,
+--     `GetSeat`, `GetFreeSeat`, `GetOccupant`).
+--   * `Initialize` spawns the drivable body (`prop_vehicle_apc` with GMod's
+--     `scripts/vehicles/apc_gmod.txt`, verified in `garrysmod_dir.vpk`; the
+--     sandbox menu APC uses the same class and script pair). The stub is a
+--     parented child with an identity transform at the body position. The
+--     body sends its system identity back through `con_vehicle` and
+--     `CombineVehicleParent`.
+--   * Seat 1 is the engine body. Pods 2 to 5 are
+--     `prop_vehicle_prisoner_pod` entities (`Pods[1]` stays empty). E enters,
+--     the number keys switch pods, and E leaves. All paths use the parent
+--     network variables, so both seat types share one mount and exit path.
+--   * Known issue 7: pod 2 is the gunner. The turret (`IN_ATTACK`) and the
+--     roof rocket (`IN_ATTACK2`) belong to the occupant of seat 2. The driver
+--     cannot fire and only drives. An empty gunner seat leaves the turret
+--     parked in the neutral position.
+--   * Weapons aim at the client crosshair. The orbit camera on the client
+--     sends the angle that it renders over `contention_setvehaim`. The
+--     receiver stores it on the seat (`con_aim`), and the server weapons read
+--     that value. The receiver also sends the gunner aim to the body as
+--     `con_gunaim` for the turret renderer.
+--   * Muzzles are fixed local offsets on the hull and use
+--     `body:LocalToWorld`. Engine attachment data is not reliable on this rig
+--     (the live "shots from 0, 0, 0" report), so the attachment preference
+--     stays off.
+--   * The client renders the turret from `con_gunaim`. The code writes that
+--     value immediately before the bones. Engine C++ also writes the pose
+--     parameters, so nothing reads from them (see the tunables note and the
+--     client renderer).
 --
--- Provenance verified against this install's VPKs: scripts/vehicles/
--- apc_gmod.txt + base_vehicles.lua in garrysmod_dir.vpk, combine_apc.mdl
--- (pose params, hull extents) in hl2_misc_dir.vpk, vehicle sound scripts
--- in hl2_game_sounds_vehicles.txt.
--- Edit the offset tables below to re-place passenger seats, exits, camera.
+-- Provenance (verified against the VPK files on this installation):
+-- `scripts/vehicles/apc_gmod.txt` and `base_vehicles.lua` are in
+-- `garrysmod_dir.vpk`. `combine_apc.mdl` (pose parameters and hull extents) is
+-- in `hl2_misc_dir.vpk`. The vehicle sound scripts are in
+-- `hl2_game_sounds_vehicles.txt`.
+-- Edit the offset tables below to move the passenger seats, exits, and camera.
 -- ============================================================================
 
 ENT.Type = "anim"
--- No ENT.Base: engine base classes (base_gmodentity) reach the scripted_ents
--- registry only when the engine finishes booting - after CON.RegisterClasses
--- runs - so deriving here leaves a broken base link: the class stores, but
--- the default client draw that comes from the base dies with it (same root
--- as the heli's missing models, live "Trying to derive entity ... from
--- non existant entity base_gmodentity!").
+-- No `ENT.Base`: engine base classes (`base_gmodentity`) reach the
+-- `scripted_ents` registry only after the engine finishes booting. That moment
+-- is after `CON.RegisterClasses` runs. A base link here is therefore broken:
+-- the class stores, but the default client draw from the base does not work.
+-- This defect also caused the missing helicopter models (live report: "Trying
+-- to derive entity ... from non existant entity base_gmodentity!").
 ENT.PrintName = "Combine APC (Driver + 4 Passengers)"
 ENT.Author = "contention"
 ENT.Category = "Combine Vehicles"
@@ -100,10 +105,11 @@ local ROCKET_IGNITE = "Missile.Ignite"	-- verified sound script name
 -- the gauge is the pacing across bursts:
 local TURRET_BURST_CADENCE = 0.14
 local TURRET_HEAT_PER_SHOT = 0.075	-- receipts: at the 0.14s cadence this
--- RE-RETUNES to "locks in ~3.5s of sustained spray (~25 shots)" - the
--- during-burst decay eats 0.25 gauge-per-second, so the per-shot value
--- must pay it; the old 0.05 was too light (build 110 receipt: burst feel
--- = "does not overheat at all" was pre-fixed by the jeep case)
+-- RE-TUNED to "locks in about 3.5 seconds of sustained fire (about 25
+-- shots)". The decay during the burst removes 0.25 gauge per second, so the
+-- per-shot value must include it. The old 0.05 was too low (build 110
+-- evidence: the burst felt like "does not overheat at all"; the jeep case
+-- already showed this).
 local TURRET_HEAT_DECAY = 0.25		-- gauge slots vented per second while unlocked
 local TURRET_VENT_LOCKOUT = 3.75	-- overheat penalty, seconds (receipt: +50%)
 
@@ -128,35 +134,34 @@ print( "[Contention] APC heat gauge mounted (build " .. ( CON and CON.BUILD or "
 -- IgnoreEntity = body is what self-excludes the hull.
 local MUZZLE = Vector( 0, 28, 100 )
 local GUN_MUZZLE_ARM = 24
--- above the roof tube: z 175 clears the hull AABB (extents end at z
--- 136.8) - a rocket born INSIDE the hull detonates on its own hull
--- (the heli's clung-mines failure class).
+-- The roof tube is at z 175, above the hull AABB (the extents end at z
+-- 136.8). A rocket that spawns inside the hull detonates on its own hull
+-- (the same failure as the mines that stayed on the helicopter).
 local ROCKET_MUZZLE = Vector( 0, 55, 175 )
 
--- Turret traverse: the CLIENT renders from the CLEAN channel - the
--- body's con_gunaim NWAngle, chased per render frame, angle-space,
--- written as the LAST word before the bones. The pose PARAM netvars are
--- CONTESTED by engine C++ (the spawn/exit park "init -> 90" plus
--- per-tick writes mid-drive, proven by the build 43-45 instrument
--- chain), so nothing chains to them: a smoother wired to the netvar
--- piped the writer's parks straight into the render, and the
--- server-side param streaming is retired entirely (Think streams
--- nothing - the chase rewrites the params every frame, so the engine
--- writer's parks live for one network tick at most).
+-- Turret traverse: the client renders from the clean channel, the body's
+-- `con_gunaim` network angle. The code follows it each render frame in angle
+-- space and writes it immediately before the bones. Engine C++ also writes
+-- the pose parameters (the spawn and exit code writes "init -> 90" and
+-- per-tick values during driving, proven by the build 43 to 45 instrument
+-- chain), so nothing reads from them. A smoother connected to the network
+-- variable passed the engine writes into the render. The server-side
+-- parameter stream is removed: `Think` sends nothing, and the chase rewrites
+-- the parameters every frame, so an engine write lasts one network tick at
+-- most.
 --
--- The drawn gun skin is STATE-GATED (build 51 law): the ENGINE draws it
--- at pose + 90 while the GUNNER seat (pod 2, quirk 7) is OCCUPIED and at
--- pose + 0 while EMPTY (identity: 0 front / +90 left / -90 right / 180
--- back). The yaw setpoints split per state - the AIMING branch shifts -90
--- so the drawn barrel = the crosshair, the EMPTY branch keeps the
--- identity nose rest at 0.
+-- The drawn gun skin depends on the seat state (build 51 rule). The engine
+-- draws it at pose + 90 while the gunner seat (pod 2, known issue 7) is
+-- occupied, and at pose + 0 while the seat is empty (identity: 0 front, +90
+-- left, -90 right, 180 back). The yaw setpoint depends on the state. The
+-- aiming branch shifts -90 so the drawn barrel matches the crosshair. The
+-- empty branch keeps the identity nose rest at 0.
 --
--- Rig facts in force (build 36): normalize the desired pose AFTER the
--- base shift and pursue the SHORTEST signed distance (approachPose) -
--- clamping the raw shift pinned a 90-deg aim branch onto pose -180,
--- and a wrap-blind pursuit ground visibly backward across the seam
--- ("turns back"). Rates 120/70 are the tester-validated chase pace;
--- empty/idle runs both at half.
+-- Rig facts (build 36): normalize the desired pose after the base shift and
+-- follow the shortest signed distance (`approachPose`). Clamping the raw
+-- shift put a 90-degree aim branch at pose -180. A pursuit that ignored the
+-- wrap moved visibly backward across the seam ("turns back"). Rates 120 and
+-- 70 are the tester-validated chase pace. Empty and idle runs use half.
 local GUN_YAW_RATE = 120
 local GUN_PITCH_RATE = 70
 local GUN_YAW_BASE_AIM = -90	-- under the occupied skin's pose + 90
@@ -168,26 +173,27 @@ if SERVER then
 -- Seat switching key map (shared with PlayerButtonDown below)
 local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2, [KEY_3] = 3, [KEY_4] = 4, [KEY_5] = 5 }
 
--- Aim channel: hull weapons must hit AT the shooter's crosshair, which is
--- what the shooter's CLIENT renders and follows with its orbit camera. The
--- server's replicated eye angle is the hull-composed pointer (both the
--- build 23 and 24 probes) and cannot serve as the crosshair setpoint.
--- Upload path: the client CalcView net-sends the angle it renders through
--- "contention_setvehaim" (clientside networked vars do NOT reach the
--- server - the build 24 probe read 0.0 0.0 back), and the receiver parks
--- it on the seat. The channel is shared with the heli file; the net.Receive
--- itself is owned HERE (single registration - see the note at the receiver).
+-- Aim channel: hull weapons must hit at the shooter's crosshair, which the
+-- shooter's client renders and follows with its orbit camera. The server's
+-- replicated eye angle is the hull-composed pointer (both the build 23 and 24
+-- probes) and cannot serve as the crosshair setpoint. The upload path: the
+-- client `CalcView` sends the angle that it renders over
+-- `contention_setvehaim` (client network variables do not reach the server;
+-- the build 24 probe read 0.0 0.0 back), and the receiver stores it on the
+-- seat. The channel is shared with the helicopter file. The `net.Receive`
+-- handler is owned here (one registration; see the note at the receiver).
 if not CONTENTION_VEH_AIM_REGISTERED then
 	CONTENTION_VEH_AIM_REGISTERED = true
 	util.AddNetworkString( "contention_setvehaim" )
 end
--- THE shared aim receiver lives HERE and only here: GMod's net.Receive is
--- last-wins, and this file loads BEFORE the heli, so any duplicate
--- registration elsewhere would silently replace this one - the build 33
--- gun hand-off died exactly that way (heli's narrower copy came last; the
--- publish below never ran; heartbeats read "aim p y( 0.0 0.0 )" forever).
--- This one parks seat.con_aim for both vehicles and publishes the gun
--- hand-off for the APC GUNNER pod only (quirk 7: seat 2 owns the turret).
+-- The shared aim receiver lives here and only here. GMod's `net.Receive` uses
+-- the last registered handler, and this file loads before the helicopter, so
+-- a duplicate registration elsewhere would replace this one. The build 33 gun
+-- hand-off failed in exactly that way (the narrower helicopter copy came last,
+-- the publish below never ran, and heartbeats read "aim p y( 0.0 0.0 )"
+-- forever). This receiver stores `seat.con_aim` for both vehicles and
+-- publishes the gun hand-off for the APC gunner pod only (known issue 7:
+-- seat 2 owns the turret).
 net.Receive( "contention_setvehaim", function( _, ply )
 	if not IsValid( ply ) or not ply:IsPlayer() then return end
 	local seat = ply:GetVehicle()
@@ -345,10 +351,10 @@ function ENT:GetOccupant( index )
 end
 
 -- Per-frame logic on the stub: the engine body drives itself (wheel physics,
--- gear audio, dust - all engine-side now), so the stub only has to poll the
--- GUNNER pod (seat 2, quirk 7) for the weapons: top pulse turret (IN_ATTACK)
--- and the dumb rpg_missile (IN_ATTACK2). The driver has no fire paths at
--- all - driving AND aiming the hull happen through the engine body.
+-- gear audio, dust, all engine-side now), so the stub only polls the gunner
+-- pod (seat 2, known issue 7) for the weapons: the top pulse turret
+-- (`IN_ATTACK`) and the dumb `rpg_missile` (`IN_ATTACK2`). The driver has no
+-- fire paths. Driving and aiming the hull use the engine body.
 function ENT:Think()
 	self:NextThink( CurTime() )
 	local dt = FrameTime()
@@ -369,16 +375,16 @@ function ENT:Think()
 		body:SetNWFloat( "con_vhpmax", self:GetNWFloat( "con_vhpmax", 1500 ) )
 	end
 
-	-- burn band (quirk #6): the hull lights below 25% health and burns
-	-- until destroyed or welded back above the band - following the HL2
-	-- APC's burn-before-death behavior. hp comes off the mirror read
-	-- above (-1 default skips in the helper)
+	-- Burn band (known issue 6): the hull ignites below 25% health and burns
+	-- until it is destroyed or a weld raises health above the band. This
+	-- follows the HL2 APC burn-before-death behavior. Health comes from the
+	-- mirror read above (-1 default skips in the helper).
 	CON.VehicleBurn( body, hp, self:GetNWFloat( "con_vhpmax", 1500 ) )
 
-	-- gunner poll (quirk 7): seat 2's occupant owns BOTH guns - the
-	-- Inflictor is THIS stub (tiny, not solid): the cannon self-excludes
-	-- via FireBullets IgnoreEntity = body, the rocket is born above the
-	-- hull AABB (see the muzzle cluster)
+	-- Gunner poll (known issue 7): the occupant of seat 2 owns both guns. The
+	-- inflictor is this stub (small and not solid). The cannon excludes itself
+	-- through `FireBullets` `IgnoreEntity = body`, and the rocket spawns above
+	-- the hull AABB (see the muzzle cluster).
 	local gunner = self:GetOccupant( 2 )
 	local gunOcc = IsValid( gunner )
 	-- stale-entity armor: vehicles spawned by an older file version can
@@ -387,20 +393,20 @@ function ENT:Think()
 	-- a horse from before build 110 must not error the whole poll
 	if self.turretHeat == nil then self.turretHeat = 0 end
 	if self.turretLockedUntil == nil then self.turretLockedUntil = 0 end
-	-- occupancy beacon: the authoritative SERVER state mirrors to the
-	-- engine body for the CLIENT pose gate (change-guarded like the hp
-	-- mirror - a seated gunner costs zero extra traffic). The build 79
-	-- renderer instead trusted pod:GetDriver() CLIENTSIDE, and the live
-	-- report ("turret does not follow the gunner's camera") has the fire
-	-- path healthy - which brackets the break to that client-side seat
-	-- binding the old engine-body gate never exercised. The server poll
-	-- cannot be wrong about who is sitting in pod 2
+	-- Occupancy beacon: the authoritative server state mirrors to the engine
+	-- body for the client pose check (change-guarded like the health mirror,
+	-- so a seated gunner costs no extra traffic). The build 79 renderer
+	-- trusted `pod:GetDriver()` on the client, and the live report ("turret
+	-- does not follow the gunner's camera") had a healthy fire path. That
+	-- report points to the client-side seat binding that the old engine-body
+	-- check never exercised. The server poll cannot be wrong about who sits in
+	-- pod 2.
 	if gunOcc ~= self.lastGunOccupied then
 		self.lastGunOccupied = gunOcc
 		body:SetNWBool( "con_gunoccupied", gunOcc )
-		-- heat-bar hygiene: the departing gunner's pod would otherwise
-		-- keep its last book, and the NEXT gunner's first eye-frames
-		-- would read a stale gauge - the mirror clears on the transition
+		-- Heat-bar cleanup: the departing gunner's pod would keep its last
+		-- value, and the next gunner's first eye frames would read a stale
+		-- gauge. The mirror clears on the transition.
 		if not gunOcc and IsValid( self.heatBookedPod ) then
 			self.heatBookedPod:SetNWFloat( "con_veheat", -1 )
 			self.heatBookedPod:SetNWBool( "con_veheatlocked", false )
@@ -408,27 +414,31 @@ function ENT:Think()
 		self.heatBookedPod = nil
 		print( "[Contention] APC gunner seat " .. ( gunOcc and "occupied - turret follows the gunner." or "empty - turret parked." ) )
 	end
-	if not gunOcc then return true end
 
 	local now = CurTime()
 
-	-- heat gauge service: while unlocked it vents at the background rate;
-	-- when the overheat penalty expires the gauge resets EMPTY (BF4: the
-	-- vent ends with a cold barrel, not a partial gauge)
+	-- Cool and expire overheat even while unmanned so the turret never freezes.
 	if self.turretLockedUntil ~= 0 and now >= self.turretLockedUntil then
 		self.turretLockedUntil = 0
 		self.turretHeat = 0
 	end
-	if self.turretLockedUntil == 0 then
-		self.turretHeat = math.max( 0, self.turretHeat - TURRET_HEAT_DECAY * FrameTime() )
+	if self.turretLockedUntil == 0 and self.turretHeat > 0 then
+		self.turretHeat = math.max( 0, self.turretHeat - TURRET_HEAT_DECAY * dt )
+	end
+
+	if not gunOcc then
+		if self.turretHeat <= 0 and self.turretLockedUntil == 0 and not body:IsOnFire() then
+			self:NextThink( now + 0.1 )
+		end
+		return true
 	end
 
 	if gunner:KeyDown( IN_ATTACK ) and self.turretLockedUntil == 0 and now >= self.nextShot then
 		self.nextShot = now + TURRET_BURST_CADENCE
 		self:FireTurret( gunner )
-		-- every shot climbs the gauge; crossing 1.0 locks the barrel for
-		-- the overheat penalty (the cue: our own fire wav pitched far
-		-- down - a distinct vent hiss is a receipt ask if wanted)
+		-- Each shot increases the gauge. A value of 1.0 locks the barrel for
+		-- the overheat penalty. The cue is the fire sound at a much lower
+		-- pitch. A separate vent sound is a possible future addition.
 		self.turretHeat = self.turretHeat + TURRET_HEAT_PER_SHOT
 		if self.turretHeat >= 1 then
 			self.turretHeat = 1
@@ -442,12 +452,12 @@ function ENT:Think()
 		self:LaunchRocket( gunner )
 	end
 
-	-- NW HEAT BOOK (client bar): booked on the GUNNER'S OWN POD - their
-	-- client reads it off ply:GetVehicle(), so a pod-2 write stays
-	-- invisible to the pilot and the passengers (a hull-wide mirror
-	-- would dress a gun their seat never fires). This whole poll only
-	-- runs while pod 2 is occupied, so the book stops when it empties -
-	-- the exit transition above clears the stale mirror.
+	-- HEAT NETWORK STATE (client bar): the value is stored on the gunner's own
+	-- pod. The gunner's client reads it from `ply:GetVehicle()`, so a pod-2
+	-- write stays invisible to the pilot and the passengers (a hull-wide
+	-- mirror would show a gun that their seat never fires). This poll runs
+	-- only while pod 2 is occupied, so the state stops when the seat empties.
+	-- The exit transition above clears the stale mirror.
 	local pod = gunner:GetVehicle()
 	if IsValid( pod ) then
 		self.heatBookedPod = pod
@@ -501,21 +511,21 @@ function ENT:FireTurret( shooter )
 		Tracer = 0,
 		TracerName = "AR2Tracer",
 		Callback = function( _, tr )
-			-- our tracer: Start = muzzle world pos, Origin = the
-			-- bullet's real hitpos, Normal = the fire dir; the 4th
-			-- bool skips the prediction filter (util.Effect's
-			-- own note recommends it when dispatching from the server)
+			-- Our tracer: `Start` is the muzzle world position, `Origin` is
+			-- the real bullet hit position, and `Normal` is the fire
+			-- direction. The fourth bool skips the prediction filter (the
+			-- `util.Effect` note recommends it for server dispatch).
 			--
-			-- Scale IS the travel speed for this effect (the client
-			-- TracerCallback reads m_flScale as the bullet velocity,
-			-- fx_tracer.cpp; SDK vehicle_jeep.cpp feeds its own
-			-- cannon tracer 6500 through UTIL_Tracer the same way).
-			-- Unset it defaults to 5000 u/s - at this turret's 0.14s
-			-- cadence and typical ranges the streak lives
-			-- 0.2-0.6s and 3-4 crawlers stack on screen (quirk 24,
-			-- live: "every shot, persist, move really slow"). 12000
-			-- lands the streak in 0.08-0.2s: one fast autocannon
-			-- read, damage already hitscan-instant
+			-- `Scale` is the travel speed for this effect (the client
+			-- `TracerCallback` reads `m_flScale` as the bullet velocity,
+			-- `fx_tracer.cpp`; SDK `vehicle_jeep.cpp` sends its cannon tracer
+			-- at 6500 through `UTIL_Tracer` in the same way). If unset, it
+			-- defaults to 5000 units per second. At this turret's 0.14-second
+			-- interval and typical ranges, the streak lives 0.2 to 0.6 seconds
+			-- and 3 or 4 crawlers stack on screen (known issue 24, live:
+			-- "every shot, persist, move really slow"). 12000 puts the streak
+			-- at 0.08 to 0.2 seconds: one fast autocannon read, while damage
+			-- is already hitscan-instant.
 			local fx = EffectData()
 			fx:SetStart( src )
 			fx:SetOrigin( tr.HitPos )
@@ -548,11 +558,11 @@ function ENT:LaunchRocket( shooter )
 	rocket:SetAngles( dir:Angle() )
 	rocket:SetOwner( shooter ) -- credit + lets relations check the shooter
 	rocket:Spawn()
-	-- Seed AFTER Spawn: Lua-spawned rpg_missiles detonate at ZERO damage
-	-- until m_flDamage lands (the C++ CRPG seeding path never runs for
-	-- ents.Create - the same finding class the handheld RPG documented in
-	-- build 64, and the APC's own rockets were every bit as dead as the
-	-- heli's, quirk list #16)
+	-- Set the value after `Spawn`: Lua-spawned `rpg_missile` entities
+	-- detonate at zero damage until `m_flDamage` is set (the C++ `CRPG`
+	-- seeding path never runs for `ents.Create`; the handheld RPG documented
+	-- the same finding in build 64). The APC rockets were as ineffective as
+	-- the helicopter rockets (known issue 16).
 	rocket:SetSaveValue( "m_flDamage", 200 )
 	rocket:SetVelocity( dir * 3600 )
 	rocket:EmitSound( ROCKET_IGNITE, 90, math.random( 98, 106 ) )
@@ -648,6 +658,7 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 		ply:ChatPrint( "Seat " .. idx .. " is taken." )
 		return
 	end
+	ply.conSeatSwapping = true
 	ply:ExitVehicle()
 	-- the re-enter takes one tick: same-tick ExitVehicle+EnterVehicle on
 	-- engine vehicles has wedged the driver-input state enough to stop
@@ -655,7 +666,9 @@ hook.Add( "PlayerButtonDown", "contention_apc_seatkeys", function( ply, button )
 	-- repositioning on the leave side skips because its delayed SetPos
 	-- checks InVehicle after the re-seat has landed
 	timer.Simple( 0, function()
-		if not IsValid( ply ) or ply:InVehicle() then return end
+		if IsValid( ply ) then ply.conSeatSwapping = nil end
+		if not IsValid( ply ) or not ply:Alive() or ply:InVehicle() then return end
+		if not IsValid( target ) or IsValid( target:GetDriver() ) then return end
 		ply:EnterVehicle( target )
 	end )
 end )
@@ -693,7 +706,7 @@ hook.Add( "PlayerLeaveVehicle", "contention_apc_exit", function( ply, vehicle )
 	local pos = tr.Hit and ( tr.HitPos - tr.Normal * 18 ) or desired
 
 	timer.Simple( 0, function()
-		if not IsValid( ply ) or ply:InVehicle() then return end
+		if not IsValid( ply ) or ply:InVehicle() or ply.conSeatSwapping then return end
 		ply:SetPos( pos )
 	end )
 end )
@@ -747,10 +760,10 @@ local function apcRenderGun( body, dt )
 	local rng = apcGunRanges( body )
 	if not rng then return end
 
-	-- quirk 7: the aiming pose follows the GUNNER seat's occupancy - the
-	-- authoritative server mirror (con_gunoccupied, see the stub's Think)
-	-- plus an aim already published on this body's clean channel. The
-	-- driver's mouse moves nothing weapon-related anymore.
+	-- Known issue 7: the aiming pose follows the gunner seat occupancy: the
+	-- authoritative server mirror (`con_gunoccupied`, see the stub `Think`)
+	-- plus an aim already published on this body's clean channel. The driver
+	-- mouse no longer moves any weapon.
 	local aim = body:GetNWAngle( "con_gunaim" )
 	local desYaw, desPitch = GUN_YAW_BASE_EMPTY, 0
 	local yawRate, pitchRate = GUN_YAW_RATE * 0.5, GUN_PITCH_RATE * 0.5
@@ -767,8 +780,8 @@ local function apcRenderGun( body, dt )
 	-- else: empty gunner seat or the aim has not arrived yet - the
 	-- identity nose pose (GUN_YAW_BASE_EMPTY), at half rate.
 
-	-- angle-space chase in our own Lua state, written last before draw;
-	-- the first-ever frame adopts the target directly (no sweep-in).
+	-- Angle-space chase in the Lua state, written immediately before draw.
+	-- The first frame adopts the target directly (no gradual approach).
 	body.conGunYaw = approachPose( body.conGunYaw or desYaw, desYaw, yawRate * dt )
 	body.conGunPitch = approachPose( body.conGunPitch or desPitch, desPitch, pitchRate * dt )
 	body:SetPoseParameter( "vehicle_weapon_yaw", body.conGunYaw )
@@ -776,7 +789,8 @@ local function apcRenderGun( body, dt )
 	if body.InvalidateBoneCache then body:InvalidateBoneCache() end
 end
 
-hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function()
+hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function( bDepth, bSkybox )
+	if bDepth or bSkybox then return end
 	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
 		if IsValid( body ) and IsValid( body:GetNWEntity( "con_vehicle" ) ) then
 			local ok, err = pcall( apcRenderGun, body, FrameTime() )

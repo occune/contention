@@ -22,9 +22,9 @@ local profiles = {
 		heal = { "npc/combine_soldier/vo/affirmative.wav" },
 		enemy = { "npc/combine_soldier/vo/contact.wav", "npc/combine_soldier/vo/contactconfim.wav" },
 		grenade = { "npc/combine_soldier/vo/inbound.wav" },
-		-- Overwatch has no literal grenade-out line in the shipped bank;
-		-- flush ("flushing them out") + prosecuting carry the frag-for-tactics
-		-- semantics instead (both verified present in hl2_sound_misc_dir.vpk)
+		-- Overwatch has no literal grenade-out line in the shipped bank.
+		-- The lines "flushing them out" and "prosecuting" carry the grenade
+		-- meaning instead. Both are present in hl2_sound_misc_dir.vpk.
 		throw = { "npc/combine_soldier/vo/flush.wav", "npc/combine_soldier/vo/prosecuting.wav" },
 	},
 	male = {
@@ -35,10 +35,11 @@ local profiles = {
 		heal = { "vo/npc/male01/heretohelp01.wav", "vo/npc/male01/heretohelp02.wav" },
 		enemy = { "vo/npc/male01/combine01.wav", "vo/npc/male01/combine02.wav" },
 		grenade = { "vo/npc/male01/incoming02.wav", "vo/npc/male01/watchout.wav" },
-		-- Thrower-side: HL2 shipped no "fire in the hole" for citizens
-		-- (Barney's ba_grenade01/02 exist but are voice-mismatched for rebel
-		-- profiles); "heads up" / "get down" gives teammates the duck-warning
-		-- instead. getdown02 only - the bank ships no 01 (VPK TOC receipt).
+		-- Thrower side: HL2 shipped no "fire in the hole" line for citizens.
+		-- Barney's ba_grenade01 and ba_grenade02 exist, but the voice does
+		-- not match the rebel profiles. The lines "heads up" and "get down"
+		-- give teammates the warning instead. Use getdown02 only: the bank
+		-- ships no getdown01 (VPK table of contents record).
 		throw = { "vo/npc/male01/headsup01.wav", "vo/npc/male01/headsup02.wav", "vo/npc/male01/getdown02.wav" },
 	},
 	female = {
@@ -58,27 +59,29 @@ local rules = {
 	heal = { chance = 0.45, cooldown = 18 }, enemy = { chance = 0.45, cooldown = 18 },
 	grenade = { chance = 1, cooldown = 15 },
 	-- warmup = true: this context also speaks during the WAITING FOR PLAYERS
-	-- hold (warmup has live fire by design; the state == 1 hard gate in the
-	-- old validSpeaker muted every context there - tester receipt: frag
-	-- spawns resolved, zero audio, round never opened). Only throw opts in.
-	-- failWindow: Try banks rule.cooldown on failed rolls to keep the scan
-	-- brute-force-proof, but throw events arrive in bursts (a 3-frag
-	-- volley) - a full 12s refusal bank would mute the whole burst behind
-	-- one unlucky roll. Real events retry after the short window; every
-	-- scan-polled context keeps full banking.
-	-- chance = 1: the thrower warning is guaranteed when the gates pass -
-	-- the 0.55 roll shipped in 963f2e5 confused the floor ("audio doesn't
-	-- play when REFUSED" with no visible why), and the sighting callout
-	-- above is already chance 1. The 12s per-speaker bank stays the
-	-- anti-spam throttle: the first throw of a volley calls and the rest
-	-- refuse with a visible countdown. failWindow is dormant at chance 1
-	-- (no failed rolls) but keeps burst retries if the dial returns.
+	-- hold. Warmup has live fire by design. The old `validSpeaker` check
+	-- required round state 1. It muted every context there (tester record:
+	-- grenade spawns resolved, there was no audio, and the round never
+	-- opened). Only throw opts in.
+	-- failWindow: `Try` stores `rule.cooldown` after a failed roll, so a
+	-- scan cannot bypass the cooldown. Throw events arrive in bursts (a
+	-- 3-grenade volley), and a full 12-second refusal store would mute the
+	-- whole burst after one failed roll. Real events retry after the short
+	-- window. Every context that the scan polls keeps the full cooldown.
+	-- chance = 1: the thrower warning is guaranteed when the conditions
+	-- pass. The 0.55 roll in 963f2e5 confused the tester ("audio doesn't
+	-- play when REFUSED" with no visible reason). The sighting callout
+	-- above already uses chance 1. The 12-second per-speaker cooldown stays
+	-- the rate limit: the first throw of a volley calls, and the rest
+	-- refuse with a visible countdown. failWindow is inactive at chance 1
+	-- (there are no failed rolls), but it keeps burst retries if the chance
+	-- value changes.
 	throw = { chance = 1, cooldown = 12, warmup = true, failWindow = 1.5 },
 }
 
--- Round gating moved out of this check into Voice.Try's per-rule gate
--- (below): pre-existing contexts stay active-round-only there, so this
--- predicate is exactly "is this a live speaker at all".
+-- The round condition moved out of this check into the per-rule check in
+-- `Voice.Try` below. Pre-existing contexts stay active-round-only there, so
+-- this predicate only answers "is this a live speaker".
 local function validSpeaker( ply )
 	return enabled:GetBool() and volume:GetFloat() > 0
 		and IsValid( ply ) and ply:IsPlayer() and ply:Alive() and CON.IsCombatTeam( ply:Team() )
@@ -110,10 +113,10 @@ function Voice.Try( ply, context )
 	if not validSpeaker( ply ) then return false end
 	local rule = rules[ context ]
 	if not rule then return false end
-	-- Round gate lives per-rule now: active rounds (state == 1) speak
-	-- everything as before; the postgame hold (state == 2) and any rule
-	-- without a warmup opt-in stay silent on the warmup hold. Every
-	-- pre-existing context behaves exactly as before (none carry warmup).
+	-- The round condition lives in each rule now. Active rounds (state == 1)
+	-- speak every context as before. The postgame hold (state == 2) and any
+	-- rule without a warmup opt-in stay silent on the warmup hold. Every
+	-- pre-existing context behaves as before (none carry warmup).
 	local roundState = CON.Round and CON.Round.state or 0
 	if roundState == 2 or ( roundState ~= 1 and not rule.warmup ) then return false end
 	local st, now = stateFor( ply ), CurTime()
@@ -130,11 +133,11 @@ function Voice.Try( ply, context )
 			return false
 		end
 	end
-	-- Two-phase banking: every attempt banks the short failWindow first -
-	-- it keeps failed rolls from brute-forcing a chance, and bursts retry
-	-- after the window instead of dying behind one unlucky roll. A PLAYED
-	-- attempt then re-banks the full cooldown below. Rules without a
-	-- failWindow simply bank the full cooldown either way (unchanged).
+	-- Two-phase cooldown store: every attempt stores the short failWindow
+	-- first. This step stops failed rolls from bypassing the chance, and a
+	-- burst retries after the window instead of stopping after one failed
+	-- roll. A played attempt then stores the full cooldown below. A rule
+	-- without a failWindow stores the full cooldown either way (unchanged).
 	st.nextContext[ context ] = now + ( rule.failWindow or rule.cooldown )
 	if math.Rand( 0, 1 ) >= math.min( 1, rule.chance * multiplier ) then return false end
 	local pool = profiles[ st.profile ][ context ] or {}
@@ -154,10 +157,10 @@ function Voice.Try( ply, context )
 	st.lastClip[ context ], st.untilTime = path, now + duration + 0.5
 	speaking[ #speaking + 1 ] = { ply = ply, team = ply:Team(), untilTime = now + duration + 0.5 }
 	ply:EmitSound( path, 75, 100, math.Clamp( volume:GetFloat(), 0, 1 ), CHAN_AUTO )
-	-- The play outranks the pre-roll window: real audio demands the full
-	-- per-speaker cooldown (build 149 receipt: throw callouts played
-	-- back-to-back ~1s apart because the failWindow bank was the only
-	-- bank a successful play ever carried).
+	-- The play outranks the pre-roll window: real audio needs the full
+	-- per-speaker cooldown. Build 149 record: throw callouts played
+	-- back-to-back about 1 second apart because a successful play carried
+	-- only the failWindow cooldown.
 	st.nextContext[ context ] = now + rule.cooldown
 	return true
 end
@@ -230,25 +233,29 @@ local function visible( ply, target )
 	local trace = util.TraceLine( { start = ply:EyePos(), endpos = target:WorldSpaceCenter(), filter = { ply }, mask = MASK_SHOT } )
 	return not trace.Hit or trace.Entity == target
 end
--- Thrower attribution, shared by BOTH grenade callout paths (the thrower
--- warning below and the sighting scan above). Receipt-driven, ranked:
--- 1. GetOwner(), hoping the engine attributes a player grenade - the SDK
---    source of weapon_frag (developer.valvesoftware.com/wiki/Weapon_frag)
---    says "Don't set the owner here, or the player can't shoot a frag
---    grenade he just threw", i.e. owner is deliberately unset on the usual
---    path, and server.so ships NO GetThrower binding (strings receipt)
---    despite storing the thrower internally as m_hThrower. The sighting
---    side ran on this check ALONE, which made every player-thrown frag
---    unattributed and the "incoming" sighting callout structurally mute -
---    the same engine receipt the thrower warning was built around.
--- 2. Throw-pose fallback: the nearest LIVE player holding a grenade-capable
---    weapon (frag grenade arms or the SMG secondary) inside 180u of the
---    spawn point - grenades spawn at arm range, so that is the thrower (or
---    a cooker). Dead players cook a death-drop frag on the classic HL2
---    path; Alive() keeps corpses mute.
--- Result is stamped once per spawn for the 0.25s scan, which must not
--- re-run proximity over every nearby flyer; the cache self-heals on edict
--- reuse because new spawns overwrite the slot and expire clears it.
+-- Thrower attribution, shared by both grenade callout paths (the thrower
+-- warning below and the sighting scan above). The order follows the
+-- available evidence:
+-- 1. `GetOwner()`, in case the engine attributes a player grenade. The SDK
+--    source of `weapon_frag` (developer.valvesoftware.com/wiki/Weapon_frag)
+--    contains this warning: "Don't set the owner here, or the player can't
+--    shoot a frag grenade he just threw". The owner is therefore
+--    deliberately unset on the usual path. server.so ships no `GetThrower`
+--    binding (string table record), although it stores the thrower
+--    internally as `m_hThrower`. The sighting side used this check alone.
+--    Every player-thrown grenade therefore had no attribution, and the
+--    "incoming" sighting callout
+--    could not play. This is the same engine limitation that the thrower
+--    warning was built around.
+-- 2. Throw-pose fallback: the nearest live player with a grenade-capable
+--    weapon (grenade or the SMG secondary) within 180 units of the spawn
+--    point. Grenades spawn at arm range, so that player is the thrower (or
+--    a player who holds the grenade). Dead players drop a grenade on the
+--    classic HL2 path. `Alive()` keeps dead players silent.
+-- The result is stored once per spawn for the 0.25-second scan. The scan
+-- must not repeat the proximity search for every nearby grenade. The cache
+-- repairs itself on entity reuse because a new spawn overwrites the slot
+-- and expiry clears it.
 local function attributeThrower( ent )
 	local stamp = attributed[ ent ]
 	if stamp and CurTime() < stamp.expire then return stamp end
@@ -324,20 +331,22 @@ timer.Create( "contention_voice_scan", 0.25, 0, function()
 end )
 
 -- Throw callouts --------------------------------------------------------------
--- The sighting callout ("grenade", above) fires at an ENEMY's flying frag;
--- nothing spoke when a player launched one of their own. The thrower calls
--- the toss through a new rule so teammates get the duck-warning (see the
--- throw pools' receipts in the profile banks). grenadeClasses is the same
--- set the sighting scan uses: player frags plus SMG-secondary rounds.
--- Thrower resolution lives in attributeThrower, shared with the scan.
+-- The sighting callout ("grenade", above) fires at an enemy grenade in
+-- flight. Nothing spoke when a player launched a grenade. The thrower calls
+-- the throw through a rule, so teammates receive the warning to duck. See
+-- the source records for the throw pools in the profile banks.
+-- `grenadeClasses` is the same set that the sighting scan uses: player
+-- grenades and SMG secondary rounds. Thrower resolution lives in
+-- `attributeThrower`, shared with the scan.
 hook.Add( "OnEntityCreated", "contention_voice_fragthrow", function( ent )
+	if not IsValid( ent ) or not grenadeClasses[ ent:GetClass() ] then return end
 	timer.Simple( 0, function()
-		-- Cheap sweep piggybacked on grenade spawns: expired slots or those
-		-- holding removed entities (exploded frags) drop out.
+		-- Lightweight cleanup on each grenade spawn: expired slots and slots
+		-- that hold removed entities (exploded grenades) drop out.
 		for cached, stamp in pairs( attributed ) do
 			if CurTime() >= stamp.expire or not IsValid( cached ) then attributed[ cached ] = nil end
 		end
-		if not IsValid( ent ) or not grenadeClasses[ ent:GetClass() ] then return end
+		if not IsValid( ent ) then return end
 		local stamp = attributeThrower( ent )
 		local played = false
 		if stamp.ply then played = Voice.Try( stamp.ply, "throw" ) end

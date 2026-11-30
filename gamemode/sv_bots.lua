@@ -2,8 +2,9 @@
 -- Requires a listen server with >1 player slot (bots take player slots).
 
 CON.Bots = {}
--- Bot armies are NOT spawned at game start: desired stays 0/0 until bots are
--- queued from the editor's bot spawner (editor op 13) or the con_bots command.
+-- Bot armies do not spawn at game start. `desired` stays 0/0 until bots are
+-- queued from the editor bot spawner (editor op 13) or the `con_bots`
+-- command.
 CON.Bots.desired = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
 CON.Bots.bots = {}            -- entity -> state
 CON.Bots.RouteCache = {}      -- "start-area-id>goal-cell" -> shared route
@@ -206,10 +207,10 @@ function CON.Bots.CountTeamBots( teamId )
 end
 
 function CON.Bots.Sync()
-	-- Finding C-6: enforce the BotAllowed configuration. The editor bot
-	-- spawner and the con_bots command both queue their creation through
-	-- this one entry point. The gate blocks CREATION only: existing bots
-	-- stay in play and removals keep working.
+	-- Finding C-6: enforce the `BotAllowed` configuration. The editor bot
+	-- spawner and the `con_bots` command both queue their creation through
+	-- this entry point. The check blocks creation only: existing bots stay in
+	-- play, and removals continue to work.
 	local allowCreation = CON.GetConfig( "BotAllowed", true ) ~= false
 	-- a later Sync supersedes the staggered spawn timers queued by an
 	-- earlier one (matters for rapidly repeated spawner presses / delete-all)
@@ -220,6 +221,9 @@ function CON.Bots.Sync()
 	for bot in pairs( CON.Bots.bots ) do
 		if not IsValid( bot ) then CON.Bots.bots[ bot ] = nil end
 	end
+	-- Share remaining free slots across both teams so deferred timers cannot overbook.
+	local slack = math.max( game.MaxPlayers() - player.GetCount(), 0 )
+	local staggerIndex = 0
 	for _, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
 		local want = CON.Bots.desired[ teamId ] or 0
 		local have = CON.Bots.CountTeamBots( teamId )
@@ -227,14 +231,16 @@ function CON.Bots.Sync()
 			print( string.format( "[Contention] Bot creation on %s refused: BotAllowed is false in sh_config.lua.",
 				CON.TeamName( teamId ) ) )
 		elseif have < want then
-			-- only queue as many creations as there are free player slots,
-			-- so an oversized target stalls with a console note instead of
-			-- spamming "no free player slots" chat for every pending bot
+			-- Only queue as many creations as there are free player slots.
+			-- An oversized target then stalls with a console note instead of
+			-- repeated "no free player slots" chat messages for every pending
+			-- bot.
 			local need = want - have
-			local slack = math.max( game.MaxPlayers() - player.GetCount(), 0 )
 			local queued = math.min( need, slack )
-			for i = 1, queued do
-				timer.Simple( i * 0.4, function()
+			slack = slack - queued
+			for _ = 1, queued do
+				staggerIndex = staggerIndex + 1
+				timer.Simple( staggerIndex * 0.4, function()
 					if gen ~= CON.Bots.syncGen then return end
 					CON.Bots.CreateBot( teamId )
 				end )
@@ -278,15 +284,15 @@ function CON.Bots.GoalPoint( ply, state )
 			local progress = cp:GetNWFloat( "con_progress", 0 )
 			local score = cp:GetPos():Distance( pos )
 
-			-- goal priority is ownership STATE first, distance second: any
-			-- point not fully ours outranks holding owned ground. Live
-			-- report: five points placed, both teams' bots captured the one
-			-- nearest them and idled there forever - the old flat +2600
-			-- defend penalty is measured from the bots standing ON the
-			-- captured point, so every remaining point past ~2600u lost and
-			-- the whole squad froze on the first cap. Contest pulls stay:
-			-- a running fill bar (either side) wants finishers there, and
-			-- our ground being flipped is the most urgent read of all.
+			-- Goal priority uses ownership state first and distance second. A
+			-- point that is not fully ours outranks holding owned ground. Live
+			-- report: five points placed, both teams' bots captured the point
+			-- nearest them and stayed there. The old flat +2600 defend penalty
+			-- is measured from the bots standing on the captured point. Every
+			-- remaining point beyond about 2600 units therefore lost, and the
+			-- whole squad stayed on the first capture point. Contest pulls
+			-- stay: a running fill bar (either side) needs finishers there, and
+			-- the loss of our ground is the most urgent condition.
 			local hold = owner == myTeam and progress <= 0
 			if owner == myTeam and progress > 0 then
 				score = score * 0.5 -- our point is being flipped: backup
@@ -322,8 +328,9 @@ end
 local function targetPosition( target )
 	local seat = targetSeat( target )
 	if IsValid( seat ) then return seat:GetPos() + Vector( 0, 0, 30 ) end
-	-- APC's registry entity is a small invisible stub; the engine body is
-	-- the visible, shootable hull and may be the entity the trace actually hits.
+	-- The APC registry entity is a small invisible stub. The engine body is
+	-- the visible, shootable hull, and it may be the entity that the trace
+	-- hits.
 	if IsValid( target.engine ) then return target.engine:WorldSpaceCenter() end
 	return target:WorldSpaceCenter()
 end
@@ -370,14 +377,15 @@ end
 
 -- Navmesh pathing ------------------------------------------------------------
 -- Reworked for the live-test report "bots still cannot pathfind around the
--- map properly despite the navmeshes being present". Root causes found:
---   * plain GetAdjacentAreas() never links a ladder's bottom to its top
---     areas, so wherever ladders/stairs are the only connection the search
---     failed and bots fell back to beeline steering into walls
---   * routes built once were cached by goal-cell hash forever - a bot pushed
---     aside or respawned kept walking an out-of-date route
---   * a failed search fell back to beeline steering and never retried
---   * climb edges (route leg going UP) need a hop the old steering never gave
+-- map properly despite the navmeshes being present". Root causes:
+--   * `GetAdjacentAreas()` does not link the bottom of a ladder to the top
+--     areas. Where ladders or stairs are the only connection, the search
+--     fails, and bots steer in a direct line into walls
+--   * routes were built once and cached by goal-cell hash forever. A bot
+--     that was pushed aside or respawned kept an out-of-date route
+--   * a failed search used direct steering and never retried
+--   * climb edges (a route leg that goes up) need a hop. The old steering
+--     never gave that hop
 local LADDER = nil
 local LADDER_FAILED = false
 
@@ -398,38 +406,59 @@ end
 -- navmesh ladders connect bottom <-> top areas as EXTRA graph edges that
 -- GetAdjacentAreas() alone never exposes; index them once per mesh load
 function CON.Bots.BuildLadders()
-	-- Finding C-5: a call before the mesh exists used to wedge an EMPTY
-	-- index in place (LADDER non-nil, so NavPath's lazy rebuild never fired)
-	-- and LADDER_FAILED never reset, so bots lost ladder links for the whole
-	-- session. Stay nil while unloaded and clear the failure flag on every
-	-- build attempt.
+	-- Finding C-5: a call before the mesh exists used to store an empty
+	-- index. LADDER was not nil, so the lazy rebuild in NavPath never ran.
+	-- LADDER_FAILED never reset, so bots lost ladder links for the whole
+	-- session. Keep the value nil while the mesh is unloaded. Clear the
+	-- failure flag on every build attempt.
 	LADDER_FAILED = false
 	if not navmesh.IsLoaded() then
 		LADDER = nil
 		return
 	end
 	LADDER = { up = {}, down = {} }
+	local seenLadders = {}
+	local function indexLadder( lad )
+		if not lad or seenLadders[ lad ] then return end
+		seenLadders[ lad ] = true
+		local bottom = ( lad.GetBottomArea and lad:GetBottomArea() ) or lad.m_bottomArea
+		if not bottom then return end
+		local tops = {
+			( lad.GetTopForwardArea and lad:GetTopForwardArea() ) or lad.m_topForwardArea,
+			( lad.GetTopBehindArea and lad:GetTopBehindArea() ) or lad.m_topBehindArea,
+			( lad.GetTopLeftArea and lad:GetTopLeftArea() ) or lad.m_topLeftArea,
+			( lad.GetTopRightArea and lad:GetTopRightArea() ) or lad.m_topRightArea,
+		}
+		for _, top in ipairs( tops ) do
+			pushLink( LADDER.up, bottom, top )
+			pushLink( LADDER.down, top, bottom )
+		end
+	end
 	local ok, err = pcall( function()
-		local n = navmesh.GetNavLadderCount()
-		for i = 1, n do
-			local lad = navmesh.GetNavLadder( i )
-			if lad then
-				local bottom = lad.m_bottomArea
-				if bottom then
-					for _, name in ipairs( { "m_topForwardArea", "m_topBehindArea", "m_topLeftArea", "m_topRightArea" } ) do
-						pushLink( LADDER.up, bottom, lad[ name ] )
-						pushLink( LADDER.down, lad[ name ], bottom )
+		-- Real GMod API exposes ladders through CNavArea:GetLadders(); retain
+		-- GetNavLadderCount as a fallback for legacy mocks.
+		if navmesh.GetAllNavAreas then
+			for _, area in ipairs( navmesh.GetAllNavAreas() or {} ) do
+				if area and area.GetLadders then
+					for _, lad in ipairs( area:GetLadders() or {} ) do
+						indexLadder( lad )
 					end
 				end
+			end
+		end
+		if navmesh.GetNavLadderCount and navmesh.GetNavLadder then
+			local n = navmesh.GetNavLadderCount()
+			for i = 1, n do
+				indexLadder( navmesh.GetNavLadder( i ) )
 			end
 		end
 	end )
 	if not ok then LADDER_FAILED = true print( "[Contention] nav ladder indexing skipped: " .. tostring( err ) ) end
 end
 
--- Finding C-5: the mesh can finish loading AFTER the first searches already
--- ran (map load order is not guaranteed); re-index the ladder edges the
--- moment it does.
+-- Finding C-5: the mesh can finish loading after the first searches already
+-- ran. Map load order is not guaranteed. Re-index the ladder edges when the
+-- mesh loads.
 hook.Add( "OnNavMeshLoad", "contention_bots_nav_ladders", function()
 	CON.Bots.BuildLadders()
 end )
@@ -448,24 +477,56 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 	if from == to then return finish( {} ) end
 	if LADDER == nil then CON.Bots.BuildLadders() end
 
+	-- Binary min-heap keyed by f-score with O(log N) decrease-key.
 	local open = { { area = from, f = 0 } }
+	local openIdx = { [ from ] = 1 }
 	local gScore = { [ from ] = 0 }
-	local inOpen = { [ from ] = true }
 	local closed = {}
 	local parent = {}
 	local nowSearch = CurTime()
 
-	while #open > 0 do
-		-- lowest f first (the frontier stays small in practice)
-		local bi = 1
-		for i = 2, #open do
-			if open[ i ].f < open[ bi ].f then bi = i end
+	local function siftUp( i )
+		while i > 1 do
+			local p = math.floor( i * 0.5 )
+			if open[ i ].f >= open[ p ].f then break end
+			open[ i ], open[ p ] = open[ p ], open[ i ]
+			openIdx[ open[ i ].area ] = i
+			openIdx[ open[ p ].area ] = p
+			i = p
 		end
-		local node = open[ bi ]
-		table.remove( open, bi )
+	end
+
+	local function popMin()
+		local top = open[ 1 ]
+		local n = #open
+		openIdx[ top.area ] = nil
+		if n == 1 then
+			open[ 1 ] = nil
+			return top
+		end
+		open[ 1 ] = open[ n ]
+		open[ n ] = nil
+		openIdx[ open[ 1 ].area ] = 1
+		local i = 1
+		n = n - 1
+		while true do
+			local l, r = i * 2, i * 2 + 1
+			local best = i
+			if l <= n and open[ l ].f < open[ best ].f then best = l end
+			if r <= n and open[ r ].f < open[ best ].f then best = r end
+			if best == i then break end
+			open[ i ], open[ best ] = open[ best ], open[ i ]
+			openIdx[ open[ i ].area ] = i
+			openIdx[ open[ best ].area ] = best
+			i = best
+		end
+		return top
+	end
+
+	while #open > 0 do
+		local node = popMin()
 		local cur = node.area
 		expanded = expanded + 1
-		inOpen[ cur ] = nil
 		if cur == to then
 			local out = {}
 			local n = to
@@ -481,43 +542,40 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 
 		local curG = gScore[ cur ] or 0
 		local curPos = cur:GetCenter()
-		local _, curId = validNavArea( cur )
+		local curId = cur.GetID and cur:GetID() or nil
 		local function relax( nb, viaLadder )
-			local a, aId = validNavArea( nb )
-			if not a or closed[ a ] then return end
-			-- per-bot banned climb leg: an edge that failed to mount
-			-- repeatedly is skipped for a while so the route reroutes
-			-- elsewhere instead of looping back into the same ledge
-			if bans and curId and aId then
+			if nb == nil or closed[ nb ] then return end
+			local aId = nb.GetID and nb:GetID() or nil
+			if aId == nil then return end
+			-- Per-bot banned climb leg: an edge that failed to mount
+			-- repeatedly is skipped for a while. The route then reroutes
+			-- elsewhere instead of looping back into the same ledge.
+			if bans and curId then
 				local exp = bans[ curId .. ">" .. aId ]
 				if exp and exp > nowSearch then return end
 			end
-			local aPos = a:GetCenter()
-			-- adjacency includes drop-down hops: a ledge a player can only be
-			-- pushed UP is not climbable on foot. Edges whose rise exceeds
-			-- jump height (~40u) over a short horizontal run are walls; skip
-			-- them so routes go AROUND tall obstacles instead of demanding a
-			-- march up an impossible face (live report: bots kept hopping at
-			-- obviously too-tall obstacles). Ladder edges bypass the filter -
-			-- they are genuine vertical climbs.
+			local aPos = nb:GetCenter()
+			local dx, dy = aPos.x - curPos.x, aPos.y - curPos.y
 			if not viaLadder
 				and ( aPos.z - curPos.z ) > 40
-				and Vector( aPos.x, aPos.y, 0 ):Distance( Vector( curPos.x, curPos.y, 0 ) ) < 120 then
+				and ( dx * dx + dy * dy ) < 14400 then
 				return
 			end
 			local g = curG + curPos:Distance( aPos )
-			local oldG = gScore[ a ]
+			local oldG = gScore[ nb ]
 			if oldG == nil or g < oldG then
-				gScore[ a ] = g
-				parent[ a ] = cur
+				gScore[ nb ] = g
+				parent[ nb ] = cur
 				local f = g + aPos:Distance( goalPos )
-				if inOpen[ a ] then
-					for _, node2 in ipairs( open ) do
-						if node2.area == a then node2.f = f break end
-					end
+				local idx = openIdx[ nb ]
+				if idx then
+					open[ idx ].f = f
+					siftUp( idx )
 				else
-					table.insert( open, { area = a, f = f } )
-					inOpen[ a ] = true
+					local newIdx = #open + 1
+					open[ newIdx ] = { area = nb, f = f }
+					openIdx[ nb ] = newIdx
+					siftUp( newIdx )
 				end
 			end
 		end
@@ -525,9 +583,9 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 		for _, nb in ipairs( cur:GetAdjacentAreas() ) do
 			relax( nb )
 		end
-		-- Finding C-5: LADDER stays nil until the mesh loads, and a failed
-		-- build leaves an EMPTY index; both cases skip the ladder edges so
-		-- the next attempt can rebuild them.
+		-- Finding C-5: LADDER stays nil until the mesh loads. A failed build
+		-- leaves an empty index. Both cases skip the ladder edges, so the
+		-- next attempt can rebuild them.
 		if LADDER and not LADDER_FAILED then
 			local upList = LADDER.up[ cur ]
 			if upList then
@@ -553,12 +611,12 @@ function CON.Bots.UpdatePath( ply, state )
 	end
 
 	local goal = cp:GetPos()
-	-- Captured objectives are HELD from a dispersal ring instead of being
-	-- swarmed into the exact centre (live report: bots captured a point then
-	-- stood in its centre jumping - every bot's final waypoint was the
-	-- centre itself, so the whole squad ground into one dot). Each bot keeps
-	-- one stable slot on a ring inside the zone; an enemy working the point
-	-- cancels the hold and everyone storms the centre again.
+	-- Captured objectives are held from a dispersal ring instead of being
+	-- swarmed into the exact center. Live report: bots captured a point and
+	-- then stood in its center jumping. Every bot's final waypoint was the
+	-- center itself, so the whole squad crowded into one point. Each bot
+	-- keeps one stable slot on a ring inside the zone. An enemy that works
+	-- the point cancels the hold, and everyone moves to the center again.
 	if cp:GetNWInt( "con_owner", 0 ) == ply:Team() and cp:GetNWFloat( "con_progress", 0 ) <= 0 then
 		if state.ringGoal ~= cp or not state.ringPos or not state.ringBase
 			or cp:GetPos():Distance( state.ringBase ) > 50 then
@@ -583,9 +641,10 @@ function CON.Bots.UpdatePath( ply, state )
 		if not anyLive then state.edgeBans = nil end
 	end
 
-	-- where am I actually standing on the mesh? (GetNavArea's second
-	-- argument - how far BELOW the query point to search - is mandatory and
-	-- a missing one error-spammed the movement hook when the first capture
+	-- Where is the bot actually standing on the mesh? `GetNavArea`'s second
+	-- argument (how far below the query point to search) is mandatory. A
+	-- missing argument sent repeated errors to the movement hook when the
+	-- first capture
 	-- point appeared after the bots were already alive)
 	local startArea, startId = validNavArea( navmesh.GetNavArea( ply:GetPos() + Vector( 0, 0, 2 ), 120 ) )
 	if not startArea then
@@ -608,7 +667,8 @@ function CON.Bots.UpdatePath( ply, state )
 	end
 	if not offRoute then return end
 
-	-- Goal switches must not inherit a failed route's retry delay.
+	-- Goal switches must not inherit a failed route's retry delay or climb hops.
+	if goalChanged then state.climbHops = nil end
 	if not goalChanged and now < ( state.nextRouteAttempt or 0 ) then return end
 	state.nextRouteAttempt = now + 1.5
 	state.pathAt = 1
@@ -709,11 +769,12 @@ function CON.Bots.UpdatePath( ply, state )
 	state.pathAt = 1
 end
 
--- One dispersal slot per bot on a ring inside an owned capture point:
--- golden-angle spacing keeps neighbours apart, the radius keeps every slot
--- inside the zone so occupancy still counts while the squad fans out around
--- the flag instead of stacking on the exact centre. Slots are ground-probed
--- (down 200u) so basin/void floors are rejected in favour of the next flap.
+-- One dispersal slot per bot on a ring inside an owned capture point.
+-- Golden-angle spacing keeps neighbors apart. The radius keeps every slot
+-- inside the zone. Occupancy still counts while the squad spreads around
+-- the capture point instead of stacking on the exact center. The code probes
+-- the ground for each slot (down 200 units). Basin and void floors are
+-- rejected in favor of the next surface.
 function CON.Bots.RingSlot( cp, entIndex )
 	local base = cp:GetPos()
 	local r = math.max( cp:GetNWFloat( "con_radius", 300 ) * 0.62, 100 )
@@ -744,6 +805,7 @@ function CON.Bots.UpdateBehavior( ply, state )
 		state.target = nil
 		state.fire = false
 		state.goalEnt = nil
+		state.climbHops = nil
 		state.stuckSince, state.stuckYaw, state.stuckAnchor, state.stuckGoal = nil, nil, nil, nil
 		state.stuckCount = 0
 		if CON.BotVehicles then CON.BotVehicles.Reset( ply, state ) end
@@ -806,11 +868,11 @@ function CON.Bots.Drive( ply, cmd )
 		end
 	end
 
-	-- Arrival stand-down: standing on the FINAL waypoint means the objective
-	-- is reached - stop pressing movement entirely. The old flow marched
-	-- into the last waypoint forever, and on a capture point's centre that
-	-- is exactly the "bots stand in its centre jumping" report (the zero-
-	-- speed stuck handler hops at a target that is underfoot).
+	-- Arrival stand-down: standing on the final waypoint means the objective
+	-- is reached. Stop all movement input. The old flow moved into the last
+	-- waypoint forever. On a capture point center, that is exactly the "bots
+	-- stand in its center jumping" report. The zero-speed stuck handler hops
+	-- at a target that is underfoot.
 	local pos = ply:GetPos()
 	local arrived = false
 	if state.path and state.pathAt >= #state.path and #state.path > 0 then
@@ -825,9 +887,9 @@ function CON.Bots.Drive( ply, cmd )
 	local wantFire = false
 	local tPos = nil
 
-	-- prune dead/removed targets immediately: a corpse is a perfectly valid
-	-- entity, so without this a bot keeps firing at a death spot until the
-	-- (0.25s cadence) behavior pass gets around to replacing the target
+	-- Remove dead or removed targets immediately. A corpse is a valid entity.
+	-- Without this check, a bot keeps firing at a death spot until the
+	-- behavior pass (0.25-second cadence) replaces the target.
 	if state.target and not eligibleTarget( ply, state.target ) then state.target = nil end
 
 	if IsValid( state.target ) then
@@ -842,9 +904,10 @@ function CON.Bots.Drive( ply, cmd )
 			state.aimAng = LerpAngle( dtAim, state.aimAng, dirAng )
 		end
 	else
-		-- arrival stand-down parks the bot on the final waypoint: no more
-		-- path-facing (the waypoint is underfoot there), the last aim
-		-- direction stands - targets still take over via engagement above
+		-- Arrival stand-down parks the bot on the final waypoint. The bot
+		-- stops facing the path because the waypoint is underfoot. The last
+		-- aim direction stays. Targets still take over through engagement
+		-- above.
 		if state.path and state.pathAt <= #state.path and not arrived then
 			local wp = state.path[ state.pathAt ]
 			dirAng = ( wp - eye ):Angle()
@@ -854,13 +917,13 @@ function CON.Bots.Drive( ply, cmd )
 		state.aimAng = LerpAngle( dtAim, state.aimAng, dirAng )
 	end
 	cmd:SetViewAngles( state.aimAng )
-	-- BOTH rotation channels: CUserCmd viewangles alone do not rotate a
-	-- player-bot's model/eyes on this engine build (live-tester report:
-	-- bots never turn around when engaging); server-side SetEyeAngles on
-	-- fake clients is the path that actually swings the body
+	-- Use both rotation channels. `CUserCmd` view angles alone do not rotate
+	-- the model or eyes of a player bot on this engine build. Live-tester
+	-- report: bots never turn around when engaging. A server-side
+	-- `SetEyeAngles` on fake clients turns the body.
 	ply:SetEyeAngles( state.aimAng )
 
-	-- fire gate
+	-- fire condition
 	if IsValid( state.target ) and tPos then
 		local dYaw = math.abs( math.AngleDifference( state.aimAng.yaw, dirAng.yaw ) )
 		local dPitch = math.abs( math.AngleDifference( state.aimAng.pitch, dirAng.pitch ) )
@@ -879,9 +942,9 @@ function CON.Bots.Drive( ply, cmd )
 	-- movement toward path
 	local moveTarget = nil
 	local jumpLeg = false
-	-- the waypoint-advance body is byte-identical for both arrival triggers
-	-- (climb legs advance when nearly overhead, walk legs at 76u) - one
-	-- closure keeps the two copies from drifting apart
+	-- The waypoint-advance body is identical for both arrival triggers
+	-- (climb legs advance when nearly overhead, walk legs at 76 units). One
+	-- closure keeps the two copies aligned.
 	local function advanceWaypoint()
 		state.pathAt = math.min( state.pathAt + 1, #state.path )
 		moveTarget = state.path[ state.pathAt ]
@@ -892,12 +955,12 @@ function CON.Bots.Drive( ply, cmd )
 		jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
 
 		if jumpLeg then
-			-- climb legs are HELD until the bot is actually on top: plain 3D
-			-- proximity used to consume the marker from BELOW (the wall
-			-- between bot and marker shrinks the 3D distance), the waypoint
-			-- popped and the bot lost its jump pressure right at the mount
-			-- point (live report: bots struggle climbing over ledges).
-			-- Advance only when nearly overhead of the marker.
+			-- Climb legs are held until the bot is on top. Plain 3D proximity
+			-- used to consume the marker from below. The wall between the bot
+			-- and the marker reduced the 3D distance. The waypoint advanced,
+			-- and the bot lost its jump pressure at the mount point (live
+			-- report: bots struggle to climb over ledges). Advance only when
+			-- the bot is nearly overhead of the marker.
 			local dx, dy = moveTarget.x - pos.x, moveTarget.y - pos.y
 			if dx * dx + dy * dy < 56 * 56 and pos.z > moveTarget.z - 20 then
 				advanceWaypoint()
@@ -909,28 +972,21 @@ function CON.Bots.Drive( ply, cmd )
 		end
 	end
 	if moveTarget and not arrived then
-		-- face movement direction only when not tracking an enemy
-		if not IsValid( state.target ) then
-			local mvAng = ( moveTarget - ply:EyePos() ):Angle()
-			state.aimAng = LerpAngle( 0.5, state.aimAng, mvAng )
-			cmd:SetViewAngles( state.aimAng )
-			ply:SetEyeAngles( state.aimAng )
-		end
 		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
 
-		-- climb leg: hop INTO the base of the ledge to mount it. The trigger
-		-- reads HORIZONTAL closeness so the wall between bot and marker
-		-- keeps pressure on; graph rules guarantee these legs are genuinely
-		-- jumpable (rise <= 40u over a short run - the same cap the A* edge
-		-- filter uses). A cooldown stops machine-gun hopping.
+		-- Climb leg: jump into the base of the ledge to mount it. The trigger
+		-- reads horizontal closeness, so the wall between the bot and the
+		-- marker keeps pressure on. Graph rules guarantee that these legs are
+		-- jumpable (rise <= 40 units over a short run, the same limit as the
+		-- A* edge filter). A cooldown stops rapid repeated jumps.
 		if jumpLeg and ply:OnGround() and CurTime() > ( state.jumpCd or 0 ) then
 			local jdx, jdy = moveTarget.x - pos.x, moveTarget.y - pos.y
 			local d2 = jdx * jdx + jdy * jdy
 			if d2 < 130 * 130 then
-				-- hop when the ledge face is actually within reach (a short
-				-- forward probe at knee height hits) or the marker is close;
-				-- hopping from 120u out lands short and only burns the
-				-- cooldown while the approach rhythm keeps stalling
+				-- Hop when the ledge face is within reach (a short forward
+				-- probe at knee height hits) or the marker is close. A hop
+				-- from 120 units out lands short and only uses the cooldown
+				-- while the approach rhythm continues to stall.
 				local dh = math.sqrt( d2 ) + 0.0001
 				local faceTr = util.TraceLine( {
 					start = pos + Vector( 0, 0, 14 ),
@@ -942,16 +998,16 @@ function CON.Bots.Drive( ply, cmd )
 					cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
 					state.jumpCd = CurTime() + 0.8
 
-					-- a leg that keeps eating hops without advancing is
-					-- unclimbable in practice (nav data can miss built
-					-- geometry): ban the edge for this bot and replan
+					-- A leg that uses hops without advancing is not climbable
+					-- in practice (navigation data can miss built geometry).
+					-- Ban the edge for this bot and replan.
 					local hopKey = tostring( math.floor( moveTarget.x * 0.05 ) ) .. ":" .. tostring( math.floor( moveTarget.y * 0.05 ) )
 					state.climbHops = state.climbHops or {}
 					local hops = state.climbHops[ hopKey ] or 0
 					state.climbHops[ hopKey ] = hops + 1
 					if hops + 1 >= 3 then
 						local ids = state.pathAreaIds or {}
-						local prevId = ids[ state.pathAt - 1 ]
+						local prevId = ( state.pathAt > 1 ) and ids[ state.pathAt - 1 ] or state.pathStartId
 						local nextId = ids[ state.pathAt ]
 						if prevId and nextId then
 							state.edgeBans = state.edgeBans or {}
@@ -965,11 +1021,12 @@ function CON.Bots.Drive( ply, cmd )
 			end
 		end
 
-		-- Steer against walls instead of grinding into them: direct steering
-		-- has no path knowledge, so on maps without a navmesh this sliding
-		-- keeps bots moving around corners toward the objective. During a
-		-- mount attempt the sliding is OFF: the bot must press straight
-		-- into the ledge face - tangential skim slides it off the climb.
+		-- Steer against walls instead of grinding into them. Direct steering
+		-- has no path knowledge. On maps without a navigation mesh, this
+		-- sliding keeps bots moving around corners toward the objective.
+		-- During a mount attempt, the sliding is off. The bot must press
+		-- straight into the ledge face. A tangential skim slides it off the
+		-- climb.
 		local fwd = Vector( moveTarget.x - pos.x, moveTarget.y - pos.y, 0 ):GetNormalized()
 		local slideTr = util.TraceLine( {
 			start = pos + Vector( 0, 0, 44 ),
@@ -1012,9 +1069,10 @@ function CON.Bots.Drive( ply, cmd )
 		end
 	end
 
-	-- Stuck handling: charge off on a randomized break bearing instead of
-	-- hopping in place, then replan the route, then give up on the objective
-	-- for a while if it keeps failing (typical on maps without a navmesh).
+	-- Stuck handling: move away on a random break bearing instead of hopping
+	-- in place. Then replan the route. Then give up on the objective for a
+	-- while if the route keeps failing (usual on maps without a navigation
+	-- mesh).
 	local vel = ply:GetVelocity()
 	local hSpeed = Vector( vel.x, vel.y, 0 ):Length()
 	if state.stuckGoal ~= state.goalEnt or arrived then
@@ -1053,10 +1111,10 @@ function CON.Bots.Drive( ply, cmd )
 		cmd:SetSideMove( 0 )
 		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
 		if stuckFor > 0.8 then
-			-- climb legs own their hop management; for everything else hop
-			-- only when the obstruction ahead is LOW. A face reaching chest
-			-- height is a dead end - hopping there just machine-guns tiny
-			-- bounds against the wall instead of moving around it
+			-- Climb legs manage their own hop. For every other case, hop
+			-- only when the obstruction ahead is low. An obstacle at chest
+			-- height is a dead end. Repeated small hops against the wall do
+			-- not move the bot around it.
 			local doHop = false
 			if jumpLeg then
 				doHop = true
@@ -1069,10 +1127,11 @@ function CON.Bots.Drive( ply, cmd )
 					filter = ply,
 					mask = MASK_SOLID_BRUSHONLY,
 				} )
-				-- a waypoint essentially UNDERFOOT is no obstruction: the
-				-- face direction degenerates into a zero-length trace,
-				-- which reports "clear" and made standers hop forever
-				-- (capture point centre jumpers). Never hop at one.
+				-- A waypoint that is essentially underfoot is not an
+				-- obstruction. The face direction becomes a zero-length
+				-- trace, which reports "clear" and made standing bots hop
+				-- forever (capture point center jumpers). Never hop at such a
+				-- waypoint.
 				doHop = sd > 20 and not chestTr.Hit
 			end
 			if doHop then

@@ -7,10 +7,13 @@ end
 -- Applies damage with a DamageInfo so attacker/inflictor credit works.
 function CON.Damage( target, amount, attacker, inflictor, dmgType )
         if not IsValid( target ) or amount <= 0 then return end
+        local fallback = ( game and game.GetWorld and game.GetWorld() ) or ( Entity and Entity( 0 ) )
+        local resolvedAttacker = IsValid( attacker ) and attacker or fallback
+        local resolvedInflictor = IsValid( inflictor ) and inflictor or resolvedAttacker
         local dmg = DamageInfo()
         dmg:SetDamage( amount )
-        dmg:SetAttacker( IsValid( attacker ) and attacker or entity( 1 ) )
-        dmg:SetInflictor( IsValid( inflictor ) and inflictor or ( IsValid( attacker ) and attacker or entity( 1 ) ) )
+        if resolvedAttacker then dmg:SetAttacker( resolvedAttacker ) end
+        if resolvedInflictor then dmg:SetInflictor( resolvedInflictor ) end
         dmg:SetDamageType( dmgType or DMG_BULLET )
         target:TakeDamageInfo( dmg )
 end
@@ -37,20 +40,45 @@ function CON.Explosion( pos, radius, dmgMax, attacker, inflictor )
         end
 
         local physComp = ents.FindInSphere( pos, radius )
+        local damaged = {}
         for _, e in ipairs( physComp ) do
-                local phys = ( not e:IsWorld() ) and ( not CON.IsPlayer( e ) ) and e:GetPhysicsObject()
-                if IsValid( phys ) then
-                        local dir = ( e:GetPos() - pos ):GetNormalized()
-                        local dist = pos:Distance( e:GetPos() )
-                        local power = 1200 * ( 1 - math.min( dist / radius, 1 ) )
-                        phys:ApplyForceCenter( dir * power * math.min( phys:GetMass(), 300 ) )
+                if IsValid( e ) and not e:IsWorld() and not CON.IsPlayer( e ) then
+                        local dist = pos:Distance( e:WorldSpaceCenter() )
+                        if dist < radius then
+                                local scale = 1 - ( dist / radius )
+                                local target = e
+                                if CON.Vehicles and CON.Vehicles.IsLive then
+                                        if not CON.Vehicles.IsLive( target ) and target.GetNWEntity then
+                                                local parent = target:GetNWEntity( "con_vehicle" )
+                                                if IsValid( parent ) and CON.Vehicles.IsLive( parent ) then target = parent end
+                                        end
+                                        if CON.Vehicles.IsLive( target ) and target ~= inflictor and not damaged[ target ] then
+                                                damaged[ target ] = true
+                                                CON.Damage( target, dmgMax * scale * scale, attacker, inflictor, DMG_BLAST )
+                                        elseif e:IsNPC() and e ~= inflictor and not damaged[ e ] then
+                                                damaged[ e ] = true
+                                                CON.Damage( e, dmgMax * scale * scale, attacker, inflictor, DMG_BLAST )
+                                        end
+                                elseif e:IsNPC() and e ~= inflictor and not damaged[ e ] then
+                                        damaged[ e ] = true
+                                        CON.Damage( e, dmgMax * scale * scale, attacker, inflictor, DMG_BLAST )
+                                end
+                        end
+                        local phys = e:GetPhysicsObject()
+                        if IsValid( phys ) then
+                                local dir = ( e:GetPos() - pos ):GetNormalized()
+                                local pdist = pos:Distance( e:GetPos() )
+                                local power = 1200 * ( 1 - math.min( pdist / radius, 1 ) )
+                                phys:ApplyForceCenter( dir * power * math.min( phys:GetMass(), 300 ) )
+                        end
                 end
         end
 end
 
--- The consumable kit tools (turret, ammo, beacon, gunship call, headcrab
--- shell, medkit) all open with identical viewmodel handling; one pair of
--- helpers keeps the copies aligned. KitDeploy returns the Deploy flag.
+-- The consumable kit tools (turret, ammunition pack, beacon, gunship call,
+-- headcrab shell, and medical kit) all use the same viewmodel handling. One
+-- pair of helpers keeps the copies aligned. `KitDeploy` returns the deploy
+-- flag.
 function CON.KitInit( swep )
         swep:SetHoldType( swep.HoldType )
 end
@@ -86,15 +114,16 @@ if SERVER then
                 net.Broadcast()
         end
 
-        -- Vehicle low-health burn (quirk #6): light the hull when its health
-        -- drops into the burn band (<= 25%, the HL2 APC's burn-before-death
-        -- pattern) and extinguish when welded back above it. The engine's
-        -- flames bleed damage back through the vehicle health hook, so a
-        -- burning hull keeps losing con_vhp until death (normal Explode
-        -- path) or repair - no new damage model. IsOnFire guards both edges:
-        -- re-Igniting every tick would reset the fuel, re-Extinguishing is
-        -- just redundant traffic. hp < 0 (missing seed) skips instead of
-        -- burning a full-health hull.
+        -- Vehicle low-health burn (known issue 6). The hull ignites when its
+        -- health enters the burn band (<= 25%, the HL2 APC burn-before-death
+        -- pattern). It extinguishes when a weld raises health above that
+        -- value. The engine flames send damage back through the vehicle
+        -- health hook. A burning hull therefore continues to lose `con_vhp`
+        -- until death (the normal `Explode` path) or repair. This code adds
+        -- no new damage model. `IsOnFire` guards both edges: `Ignite` on every tick
+        -- would reset the fuel, and `Extinguish` on every tick is redundant
+        -- traffic. A negative health value (missing seed) skips the check
+        -- instead of burning a full-health hull.
         local BURN_FRACTION = 0.25
         function CON.VehicleBurn( body, hp, max )
                 if not IsValid( body ) or ( hp or 0 ) < 0 then return end
@@ -124,7 +153,7 @@ if SERVER then
                 return trace.Hit and trace.HitPos or ply:GetShootPos() + ply:GetAimVector() * 2000
         end
 
-        -- Team gate carrying the shared Combine-only chat copy.
+        -- Team check with the shared Combine-only chat text.
         function CON.RequireTeam( ply, teamId, why )
                 if ply:Team() == teamId then return true end
                 CON.Chat( ply, why )
@@ -156,12 +185,13 @@ if SERVER then
                 return pod
         end
 
-        -- Vehicle seat combat, shared by the heli and APC hulls. Weapons aim
-        -- through the seat's CLIENT-uploaded camera angle (seat.con_aim, see
-        -- CON.VehicleOrbitView in the CLIENT block) and fall back to the
-        -- replicated eye vector - the server's own view of the shooter is the
-        -- hull-composed pointer (build 23/24 probes), which is why guessing the
-        -- aim here cannot be trusted and the upload is the real channel.
+        -- Vehicle seat combat, shared by the helicopter and APC hulls. The
+        -- weapons aim with the camera angle that the client sends for the
+        -- seat (`seat.con_aim`; see `CON.VehicleOrbitView` in the client
+        -- block). They fall back to the replicated eye vector. The server
+        -- view of the shooter is the hull-composed pointer (build 23 and 24
+        -- probes). The server therefore cannot estimate the aim, and the
+        -- client upload is the only reliable channel.
         function CON.SeatCrosshairDir( shooter )
                 local seat = shooter:GetVehicle()
                 if IsValid( seat ) and seat.con_aim then
@@ -170,9 +200,10 @@ if SERVER then
                 return shooter:GetAimVector()
         end
 
-        -- Damage gate for hull-fired shots: alive, not the hull itself, not the
-        -- shooter, not the hull's own rider pods, and not the vehicle team's
-        -- players (neutral = owner 0 = hurt everyone).
+        -- Damage check for hull-fired shots. The target must be alive. It
+        -- must not be the hull, the shooter, a rider pod of the hull, or a
+        -- player on the vehicle team. Neutral means owner 0, which can damage
+        -- everyone.
         function CON.SeatIsEnemyOf( victim, shooter, body )
                 if not IsValid( victim ) then return false end
                 if victim == body then return false end
@@ -182,21 +213,22 @@ if SERVER then
                         local seatOf = victim:GetNWEntity( "con_vehicle" )
                         if IsValid( seatOf ) and seatOf == body then return false end
                 end
-                -- same team as the vehicle owner (neutral = owner 0 = hurt everyone)
-                local ownerTeam = body:GetNWInt( "con_owner", 0 )
-                if ownerTeam ~= 0 and victim:IsPlayer() and victim:Team() == ownerTeam then
+                -- Filter friendly players by shooter team so stolen enemy
+                -- vehicles can shoot enemies and neutral vehicles cannot FF.
+                local shooterTeam = CON.IsPlayer( shooter ) and shooter:Team() or body:GetNWInt( "con_owner", 0 )
+                if shooterTeam ~= 0 and victim:IsPlayer() and victim:Team() == shooterTeam then
                         return false
                 end
                 return true
         end
 
-        -- Shared NPC-vs-player relation sweep: the support turret (sv_gamemode),
-        -- the Combine gunship (sv_air_support) and the antlion group
-        -- (sv_antlion_support) all carried the same loop - combat players of
-        -- the caller's team are D_LI, the other combat team D_HT, priority 99.
-        -- One sweep keeps the copies from drifting; pair it with the shared
-        -- NPC-vs-vehicle sweep (CON.RelateNPCToVehicles, sv_gamemode) for the
-        -- vehicle half.
+        -- Shared NPC-to-player relation rule. The support turret
+        -- (`sv_gamemode.lua`), the Combine gunship (`sv_air_support.lua`), and
+        -- the antlion group (`sv_antlion_support.lua`) all used the same loop.
+        -- Combat players on the caller team receive D_LI. The other combat
+        -- team receives D_HT. The priority is 99. One rule keeps the copies
+        -- aligned. Pair it with the shared NPC-to-vehicle rule
+        -- (`CON.RelateNPCToVehicles` in `sv_gamemode.lua`) for vehicles.
         function CON.RelateNPCToPlayers( ent, teamId )
                 for _, ply in ipairs( player.GetAll() ) do
                         if CON.IsCombatTeam( ply:Team() ) then
@@ -221,21 +253,23 @@ function CON.ClampHeliGunnerAim( body, worldAim )
 end
 
 if CLIENT then
-        -- Shared vehicle aim and third-person orbit (heli pilot + APC): the orbit
-        -- camera sits behind the mouse-aim angles, anchored to the hull
-        -- center with an anti-clip trace; mouse look spins the seat's eye
-        -- angles and this view follows. The smoothed angle this client renders
-        -- is the uplink the server's weapons aim with (CON.SeatCrosshairDir) -
-        -- vars written clientside do not reach the server (the build 24 probe
-        -- read 0.0 0.0 back), hence it travels over net. Sends only when the
-        -- smoothed view changed: an idle mouse sends nothing. defDist and
-        -- defHeight are the hull's orbit defaults (overridable via its
-        -- CamDistance/CamHeight fields).
+        -- Shared vehicle aim and third-person orbit (helicopter pilot and
+        -- APC). The orbit camera sits behind the mouse-aim angles and is
+        -- anchored to the hull center with an anti-clip trace. Mouse look
+        -- turns the seat eye angles, and this view follows. The smoothed
+        -- angle that the client renders is the upload that the server weapons
+        -- aim with (`CON.SeatCrosshairDir`). Client-side variables do not
+        -- reach the server (the build 24 probe read 0.0 0.0 back), so the
+        -- angle travels over the network. The client sends only when the
+        -- smoothed view changes; an idle mouse sends nothing. `defDist` and
+        -- `defHeight` are the orbit defaults for the hull (the
+        -- `CamDistance` and `CamHeight` fields can override them).
         local camSmooth = {}
         local lastAimSeat
 
-        -- The same camera angles drive APC/heli weapons on the server. Send once
-        -- on every new seat session even if the mouse has not moved.
+        -- The same camera angles drive the APC and helicopter weapons on the
+        -- server. Send once for each new seat session, even if the mouse has
+        -- not moved.
         function CON.VehicleViewAim( ply, seat, body )
                 local aim = ply:EyeAngles()
                 local heliGunner = body:GetClass() == "contention_veh_heli"
@@ -253,12 +287,16 @@ if CLIENT then
 
                 -- Refresh a gunner upload periodically even if the view is stationary:
                 -- a same-tick exit/re-entry can otherwise miss the client session hook.
-                if lastAimSeat ~= seat or not seat.conAimSent
-                        or ( heliGunner and CurTime() >= ( seat.conAimNextRefresh or 0 ) )
-                        or math.abs( sm.p - seat.conAimSent.p ) > 0.3
-                        or math.abs( math.NormalizeAngle( sm.y - seat.conAimSent.y ) ) > 0.3 then
+                local now = CurTime()
+                local forceSend = lastAimSeat ~= seat or not seat.conAimSent
+                        or ( heliGunner and now >= ( seat.conAimNextRefresh or 0 ) )
+                local moved = seat.conAimSent
+                        and ( math.abs( sm.p - seat.conAimSent.p ) > 0.3
+                                or math.abs( math.NormalizeAngle( sm.y - seat.conAimSent.y ) ) > 0.3 )
+                if forceSend or ( moved and now >= ( seat.conAimNextSend or 0 ) ) then
                         seat.conAimSent = Angle( sm.p, sm.y, sm.r )
-                        if heliGunner then seat.conAimNextRefresh = CurTime() + 0.5 end
+                        seat.conAimNextSend = now + 0.033
+                        if heliGunner then seat.conAimNextRefresh = now + 0.5 end
                         net.Start( "contention_setvehaim" )
                         net.WriteAngle( sm )
                         net.SendToServer()
@@ -286,7 +324,7 @@ if CLIENT then
 
                 local tr = util.TraceLine( { start = pivot, endpos = desired, filter = { body, seat }, mask = MASK_SOLID_BRUSHONLY } )
                 if tr.Hit then
-                        desired = tr.HitPos - sm:Forward() * 12
+                        desired = tr.HitPos + sm:Forward() * 12
                 end
 
                 return { origin = desired, angles = sm, fov = fov }

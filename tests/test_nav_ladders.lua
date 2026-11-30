@@ -92,4 +92,23 @@ ladderFail = false
 hooks.OnNavMeshLoad.contention_bots_nav_ladders()
 assert( ladderRoute() ~= nil, "the ladder route recovers after a transient failure" )
 
+-- 4) Standard GMod navmesh API: navmesh.GetAllNavAreas() + area:GetLadders()
+--    with CNavLadder accessor methods (no GetNavLadderCount/GetNavLadder).
+local gmodLadder = {
+	GetBottomArea = function() return bottom end,
+	GetTopForwardArea = function() return top end,
+	GetTopBehindArea = function() return nil end,
+	GetTopLeftArea = function() return nil end,
+	GetTopRightArea = function() return nil end,
+}
+bottom.GetLadders = function() return { gmodLadder } end
+top.GetLadders = function() return { gmodLadder } end
+navmesh = {
+	IsLoaded = function() return true end,
+	GetAllNavAreas = function() return { bottom, top } end,
+}
+CON.Bots.BuildLadders()
+local gmodRoute = assert( ladderRoute(), "GMod GetAllNavAreas/GetLadders API resolves ladder routes" )
+assert( gmodRoute[ 1 ] == top, "GMod ladder route crosses to the top area" )
+
 print( "Nav ladder rebuild contracts passed" )

@@ -11,7 +11,8 @@ SWEP.HoldType = "ar2"
 -- content (verified against the install's VPKs - that path renders error.mdl,
 -- live report). HL2's pulse rifle files are named irifle; both paths below
 -- confirmed shipped on every install via GMod's own content.
-SWEP.ViewModel = "models/weapons/v_irifle.mdl"
+SWEP.ViewModel = "models/weapons/c_irifle.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_irifle.mdl"
 
 SWEP.Primary = {

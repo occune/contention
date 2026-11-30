@@ -1,71 +1,77 @@
 AddCSLuaFile()
 
 -- ============================================================================
--- Combine Hunter-Chopper (2 seats: Pilot + Gunner) - standalone SENT.
+-- Combine Hunter-Chopper (2 seats: pilot and gunner). Standalone SENT.
 --
--- Architecture (per spec):
---   * standalone anim SENT (no ENT.Base - see the ENT.Base note below),
---     spawnable in "Combine Vehicles"
---   * one base physics prop (models/combine_helicopter.mdl) parented
---     prop_vehicle_prisoner_pod seats via ENT:CreateSeat -> self.Pods
---   * movement authored in ENTITY:Think (straight SetVelocity/SetAngles
---     kinematics on the physics object - the live-proven pattern these two
---     shipped with; build 18's motion-controller detour did not command the
---     hull, live report "can't drive / can't fly"); hull yaw AND pitch
---     rate-cap toward the pilot's UPLOADED camera heading (seat.con_aim,
---     parked by the APC-owned "contention_setvehaim" receiver) - NEVER the
---     replicated eye: the server's eye is the hull-composed pointer, so
---     chasing it feeds the hull's own rotation back into itself (live
---     report: entering the pilot seat spun the heli)
---   * quirk 9, real-life shaped (Frostbite model, per the live spec):
---     a heli ON ITS GEAR is a physics object under gravity - the Think
---     authors NOTHING (the engine rests the skids, sleeps the hull;
---     blasts and props move it like any body). Nobody piloting it
---     mid-air at speed = a REAL rigidbody the engine flies on its own
---     terms (attitude + momentum kept); slower = the authored craft
---     with rotor SPOOL-DOWN: lift decays over FLIGHT.spoolDown, glide
---     on air-drag, slow pendulum nose-over. Impacts are COLLISION MATH
---     (ENT:PhysicsCollide): contacts ground soft arrivals and damage
---     hard ones by NORMAL impact speed x orientation (upright gear-area
---     landings are more forgiving; tilted ~2.5x, flipped ~4x). Takeoff = IN_JUMP under a pilot;
---     boarding again spools the rotor up before full climb returns.
---     Exited riders inherit the hull velocity fully with a short
---     collision grace. A flown hull standing empty FLIGHT.abandonTime
---     blows up to free its spawner
---   * weapons and think services in ENTITY:Think; the pilot has a third-person
---     orbit, the gunner a first-person cannon-mount view; seated player models are
---     NOT drawn (live report: "you dont have to render the playmodels when
---     inside of a vehicle")
---   * weapons: the PILOT fires rockets (IN_ATTACK, rpg_missile off the nose
---     muzzle - live request "swap the heli gun for the pilot for rockets");
---     the gunner keeps the airboat cannon (IN_ATTACK) and the belly mines
---     (IN_ATTACK2, spawned under the deck with full velocity inheritance so
---     they cannot cling to the hull); a solo pilot inherits the mines only
---   * seat switching with number keys 1-2 via GM:PlayerButtonDown
---   * exiting players are repositioned outside the hull (PlayerLeaveVehicle),
---     inherit the FULL hull velocity at the exit frame and hold a short
---     hull-collision grace (ShouldCollide, ~0.4s) so the hull cannot bump
---     its own ejectee midair
+-- Architecture:
+--   * The entity is a standalone animated SENT with no `ENT.Base` (see the
+--     `ENT.Base` note below). It is spawnable in "Combine Vehicles".
+--   * One base physics prop (`models/combine_helicopter.mdl`) parents the
+--     `prop_vehicle_prisoner_pod` seats through `ENT:CreateSeat` ->
+--     `self.Pods`.
+--   * `ENTITY:Think` controls movement with direct `SetVelocity` and
+--     `SetAngles` calls on the physics object. This is the pattern that the
+--     two shipped vehicles use. Build 18 used a motion controller, but it did
+--     not control the hull. The live report was "can't drive / can't fly".
+--     The hull yaw and pitch follow the pilot's uploaded camera heading
+--     (`seat.con_aim`). The APC-owned `contention_setvehaim` receiver stores
+--     that heading. The code never uses the replicated eye. The server eye is
+--     the hull-composed pointer, so following it feeds the hull rotation back
+--     into itself. The live report was: entering the pilot seat spun the
+--     helicopter.
+--   * Known issue 9 (Frostbite model): a helicopter on its gear is a physics
+--     object under gravity. `Think` does not author movement. The engine
+--     rests the skids and sleeps the hull. Explosions and props move it like any
+--     other body. If no pilot is present at speed, the hull is a real
+--     rigidbody that the engine controls. The engine keeps the attitude and
+--     momentum. At lower speed, the authored craft controls the hull with
+--     rotor spool-down. Lift decays over `FLIGHT.spoolDown`, the hull glides
+--     on air drag, and the nose moves down in a slow pendulum. Impacts use
+--     collision math (`ENT:PhysicsCollide`). A contact grounds a soft arrival
+--     and damages a hard arrival by normal impact speed times orientation.
+--     Upright gear-area landings are more tolerant. A tilted landing costs
+--     about 2.5 times more, and a flipped landing costs about 4 times more.
+--     Takeoff uses `IN_JUMP` under a pilot. Boarding again spools the rotor
+--     up before full climb returns. Exited riders inherit the full hull
+--     velocity and receive a short collision grace. A flown hull that stands
+--     empty for `FLIGHT.abandonTime` explodes to free its spawner.
+--   * `ENTITY:Think` contains the weapons and think services. The pilot has a
+--     third-person orbit view. The gunner has a first-person cannon-mount
+--     view. The code does not draw seated player models. The live report was:
+--     "you dont have to render the playmodels when inside of a vehicle".
+--   * Weapons: the pilot fires rockets (`IN_ATTACK`, `rpg_missile` from the
+--     nose muzzle). The live request was to replace the pilot's cannon with
+--     rockets. The gunner keeps the airboat cannon (`IN_ATTACK`) and the
+--     belly mines (`IN_ATTACK2`). The mines spawn under the deck with full
+--     velocity inheritance so they cannot cling to the hull. A solo pilot
+--     inherits the mines only.
+--   * Number keys 1 and 2 switch seats through `GM:PlayerButtonDown`.
+--   * Exiting players move outside the hull (`PlayerLeaveVehicle`). They
+--     inherit the full hull velocity at the exit frame and receive a short
+--     hull-collision grace (`ShouldCollide`, about 0.4 seconds) so the hull
+--     cannot bump its own ejectee in midair.
 --
--- Content provenance verified against this install's VPKs:
---   * models/combine_helicopter.mdl -> GMod's hl2_misc_dir.vpk; the model
---     carries the looping "idle" sequence (string-scanned), so ResetSequence
---     ("idle") cannot fail here.
---   * prop pod script scripts/vehicles/prisoner_pod.txt + model
---     models/vehicles/prisoner_pod_inner.mdl ship in garrysmod_dir.vpk.
---   * Rotor + cannon audio uses RAW .wav paths (sound scripts for
---     NPC_Combine_Copter.* are NOT shipped in this install's packs):
---     vehicles/chopper_rotor2.wav and weapons/airboat/airboat_gun_energyN.wav
---     are disk-verified raw files - raw paths play without sound scripts
---     ("ambient/rotor_blade_loop1.wav", the pre-rewrite loop, does not exist
---     on disk and never played).
---   * Pilot rocket audio uses SOUND SCRIPT names, unlike the raw wav calls
---     above: "Weapon_RPG.Single" is keyed in scripts/sounds/
---     hl2_game_sounds_weapons.txt and "Missile.Ignite" in scripts/sounds/
---     hl2_game_sounds_items.txt, both shipped in garrysmod_dir.vpk (verified
---     on this install). Same launcher the APC already runs.
+-- Content provenance (verified against the VPK files on this installation):
+--   * `models/combine_helicopter.mdl` is in GMod's `hl2_misc_dir.vpk`. The
+--     model has the looping "idle" sequence (string scan). `ResetSequence`
+--     ("idle") therefore cannot fail here.
+--   * The pod script `scripts/vehicles/prisoner_pod.txt` and the model
+--     `models/vehicles/prisoner_pod_inner.mdl` are in
+--     `garrysmod_dir.vpk`.
+--   * Rotor and cannon audio use raw `.wav` paths. The sound scripts for
+--     `NPC_Combine_Copter.*` are not in the packs on this installation.
+--     `vehicles/chopper_rotor2.wav` and
+--     `weapons/airboat/airboat_gun_energyN.wav` are raw files on disk. Raw
+--     paths play without sound scripts. The previous loop
+--     `"ambient/rotor_blade_loop1.wav"` is not on disk and never played.
+--   * Pilot rocket audio uses sound script names, not raw `.wav` calls.
+--     "Weapon_RPG.Single" is in
+--     `scripts/sounds/hl2_game_sounds_weapons.txt`, and "Missile.Ignite" is
+--     in `scripts/sounds/hl2_game_sounds_items.txt`. Both files are in
+--     `garrysmod_dir.vpk` (verified on this installation). This is the same
+--     launcher that the APC uses.
 --
--- Edit the offset tables below to re-place seats, exits and the camera.
+-- Edit the offset tables below to move the seats, exits, and camera.
 -- ============================================================================
 
 ENT.Type = "anim"
@@ -107,14 +113,15 @@ ENT.CamDistance = 280
 ENT.CamHeight = 46
 ENT.CannonMuzzle = Vector( 130, 0, -8 )
 
--- Flight tuning (piloted = the authored chase; the unpowered state adds
--- spool-down/passive hand-back; arrivals are collision math)
+-- Flight tuning. The piloted state uses the authored chase. The unpowered
+-- state adds rotor spool-down and passive control. Arrivals use collision
+-- calculations.
 local FLIGHT = {
 	maxSpeed = 640,		-- u/s forward
 	reverse = 330,		-- u/s backward
 	strafe = 340,		-- u/s sideways (IN_MOVELEFT/MOVERIGHT strafe)
 	climb = 330,		-- u/s vertical (IN_JUMP / IN_DUCK)
-	descendCap = -80,	-- unmanned gentle sink cap, reached AFTER spool-down
+	descendCap = -80,	-- unmanned gentle sink limit, reached after spool-down
 	glideDrag = 0.12,	-- 1/s: unmanned air-drag on glide momentum (slow state)
 	spoolDown = 3.0,	-- s: rotor lift decay after a bail (Frostbite spool-down)
 	spoolUp = 1.2,		-- s: climb throttle ramp on re-boarding
@@ -128,25 +135,24 @@ local FLIGHT = {
 	-- normal's up-fraction separates the two surfaces (a wall side
 	-- reads |n.z| < 0.5, a deck reads near 1)
 	impactWallSpeed = 240,	-- u/s: wall-brush free-landing band (below the deck 340: walls charge damage sooner)
-	impactWallMult = 0.28,	-- x: wall-hit damage multiplier on top of the attitude multiplier (build 96 calibration from the receipt: two full-speed wall smashes were a kill; a 640 face now pays ~450 of 1000, mid ~260)
+	impactWallMult = 0.28,	-- x: wall-hit damage multiplier on top of the attitude multiplier (build 96 calibration from the measurement: two full-speed wall impacts were a kill; a 640 face now costs ~450 of 1000, mid ~260)
 	impactSkidMult = 1,	-- x: upright contact outside the gear-landing envelope
 	gearLandingSpeed = 480, -- u/s normal speed: upright gear-area touchdown is free below this
 	gearLandingDmgPerU = 1.5, -- hp/u above the gear landing threshold; extreme impacts still destroy
 	impactTiltMult = 2.5,	-- x: nose / side / tilted impact (0..0.7)
 	impactFlopMult = 4,	-- x: upside-down impact (<= 0)
 	crashDmgPerU = 4,	-- hp per u/s of NORMAL impact beyond impactSpeed (ratio-matched to the spec: hover pancake ~150hp = light, 400-normal nose/side hit ~1000 = disabled-zone, 550+ dives/wall slams destroy)
-	-- BURN LIMP (build 98 live: "flames lit - starts wiggling, actually a
-	-- good addition, also restrict the climb speed at that state"): a
-	-- burning hull limps by DESIGN. The wiggle is authored - a slow sine
-	-- wander added on top of the chase's attitude assert - so the limp
-	-- the tester liked happens deterministically instead of leaking from
-	-- engine fire-entity behavior (the accidental wobble varied with
-	-- map and conditions; this is tunable). The wobble never writes back
-	-- into the pilot's aim state, so it cannot feed the chase or the
-	-- unmanned dive feed
-	burnClimbMult = 0.45,	-- x: IN_JUMP climb up-power while the hull burns (descent keeps full authority)
-	burnWobbleDeg = 2.5,	-- deg: limp wobble amplitude on pitch/yaw/roll
-	burnWobbleHz = 0.38,	-- Hz walk rate of the wobble phase
+	-- BURN CLIMB LIMIT (build 98 live: "flames lit - starts wiggling, actually a
+	-- good addition, also restrict the climb speed at that state"): a burning
+	-- hull has a deliberate climb limit. The code adds a slow sine wander on
+	-- top of the chase attitude. The wander is deterministic and does not
+	-- depend on engine fire-entity behavior. The accidental wobble varied with
+	-- the map and conditions; this value is tunable. The wander never writes
+	-- to the pilot aim state, so it cannot affect the chase or the unmanned
+	-- descent.
+	burnClimbMult = 0.45,	-- x: IN_JUMP climb power while the hull burns (descent keeps full authority)
+	burnWobbleDeg = 2.5,	-- deg: burn wobble amplitude on pitch/yaw/roll
+	burnWobbleHz = 0.38,	-- Hz phase rate of the wobble
 	abandonTime = 55,	-- s: an empty flown hull standing here is destroyed
 	yawRate = 150,		-- deg/s max rate the yaw follows the pilot's mouse deltas
 	pitchRate = 110,	-- deg/s max rate the pitch follows the pilot's look deltas
@@ -172,30 +178,29 @@ local BOMBFALL = "weapons/mortar/mortar_shell_incomming1.wav" -- (engine's missp
 -- garrysmod_dir.vpk (verified on this install). Same launcher the APC runs.
 local ROCKET_WAV = "Weapon_RPG.Single"
 local ROCKET_IGNITE = "Missile.Ignite"
--- Detonation damage seed for the Lua-spawned rpg_missile. ents.Create
--- bypasses C++ CRPG::CreateRocket, which is what seeds sk_plr_dmg_rpg, so a
--- missile never handed m_flDamage detonates at ZERO damage - it burns
--- nothing anywhere ("does no damage at all at any object", build 64 live
--- report on the handheld SWEP; THE SAME seed rule governs the hull rigs:
--- the quirk list's "Heli's RPG does not do any damage" (and the runner-up
--- "no damage to the APC" chain, builds 91-94) was this one branch all
--- along - the funnel, the blast carry and the toss all short-circuit on
--- dmg <= 0 before any of them could act). 200 is the engine's own
--- CMissile spawn default and matches the handheld RPG.
+-- Detonation damage seed for the Lua-spawned `rpg_missile`. `ents.Create`
+-- bypasses `C++ CRPG::CreateRocket`, which seeds `sk_plr_dmg_rpg`. A missile
+-- without `m_flDamage` detonates at zero damage. It then causes no damage to
+-- any object ("does no damage at all at any object", build 64 live report on
+-- the handheld SWEP). The same seed rule applies to the vehicle rigs. The
+-- known-issue entry for the helicopter RPG and the related "no damage to the
+-- APC" chain (builds 91 to 94) came from this branch. The damage handler, the
+-- blast movement, and the knockback all stop on `dmg <= 0` before they act.
+-- 200 is the engine default for `CMissile` and matches the handheld RPG.
 local ROCKET_DAMAGE = 200
 
--- Rocket muzzle, LOCAL to the hull, WELL clear of the physics mesh: parsed
--- combine_helicopter.mdl hull extents end at x 409.5 (the mesh nose), and the
--- old src Vector(170,0,-8) sat ~240 units INSIDE the fuselage - the missile
--- detonated on the hull the instant it spawned (live report "rockets explode
--- right before being shot", same failure class as the clung mines). 470 puts
--- the muzzle ~60 units ahead of the mesh. FireCannon's src needs no such
--- clearance: FireBullets self-excludes the shooter, physical projectiles do
--- not.
+-- Rocket muzzle, LOCAL to the hull, clear of the physics mesh. The parsed
+-- `combine_helicopter.mdl` hull extents end at x 409.5 (the mesh nose). The
+-- old source `Vector(170,0,-8)` was about 240 units inside the fuselage, so
+-- the missile detonated on the hull at spawn (live report "rockets explode
+-- right before being shot", the same failure as the mines that stayed on the
+-- hull). 470 puts the muzzle about 60 units ahead of the mesh. `FireCannon`'s
+-- source needs no such clearance because `FireBullets` excludes the shooter,
+-- but physical projectiles do not.
 local ROCKET_MUZZLE = Vector( 470, 0, -8 )
--- Launch gate: fired into the rear arc the missile would cross the fuselage
--- and detonate on it. A fixed nose tube only serves the forward half-space;
--- steeper launches are skipped and cost no cooldown.
+-- Launch limit: a missile fired into the rear arc would cross the fuselage and
+-- detonate on it. A fixed nose tube only serves the forward half-space. The
+-- code skips steeper launches and does not start the cooldown.
 local ROCKET_GATE = 0.4 -- dot( aim, hull nose ) floor (about 66 degrees off the nose)
 
 if SERVER then
@@ -205,12 +210,12 @@ if SERVER then
 -- so the old 1-5 map's extra keys were guarded no-ops.
 local SEAT_KEYS = { [KEY_1] = 1, [KEY_2] = 2 }
 
--- EDJECTION no-collide book: keyed per ejecting player, parts = every
--- solid of the rig the ejectee must slip through. Declared HERE so the
--- Think's per-tick pre-arm (below) and the PlayerLeaveVehicle machinery
--- (further down) share ONE book. HELI_EJECT_GRACE 1.4 covers a
--- ballistic hull's descent past its ex-rider; the roadkill quirk stays
--- real after the lapse
+-- Ejection no-collide table: the key is the ejecting player. `parts` is every
+-- solid of the rig that the ejectee must pass through. The table is declared
+-- here so the Think pre-arm below and the `PlayerLeaveVehicle` code further
+-- down use one table. `HELI_EJECT_GRACE` (1.4 seconds) covers the descent of a
+-- ballistic hull past its former rider. The vehicle can hit the rider after
+-- the grace period.
 local EJECT_GRACE = {}
 local HELI_EJECT_GRACE = 1.4
 
@@ -225,15 +230,16 @@ local function RigParts( body, extra )
 	return parts
 end
 
--- Shared camera uplink: the shooter's CLIENT renders the crosshair its own
--- orbit camera follows, so the server must learn the true aim from it.
--- Networked vars written CLIENTSIDE do not reach the server (the build 24
--- probe read 0.0 0.0 back), hence this net channel. THE RECEIVER IS OWNED
--- BY contention_veh_apc - net.Receive is last-wins and the heli loads
--- later, so a duplicate here would silently replace the APC's one (which
--- parks seat.con_aim for BOTH vehicles and publishes the gun-rig aim).
--- One receiver, one owner; this file only parks the AddNetworkString
--- behind the gate, and the flight chase below reads seat.con_aim.
+-- Shared camera uplink: the shooter's client renders the crosshair that its
+-- orbit camera follows, so the server must receive the true aim from the
+-- client. Networked variables written on the client do not reach the server
+-- (the build 24 probe read 0.0 0.0 back). This network channel therefore
+-- carries the aim. The receiver belongs to `contention_veh_apc`.
+-- `net.Receive` uses the last registered handler, and the helicopter loads
+-- later, so a duplicate receiver here would replace the APC receiver. That
+-- receiver stores `seat.con_aim` for both vehicles and publishes the gun-rig
+-- aim. One receiver has one owner. This file only registers the network
+-- string after the check, and the flight chase below reads `seat.con_aim`.
 if not CONTENTION_VEH_AIM_REGISTERED then
 	CONTENTION_VEH_AIM_REGISTERED = true
 	util.AddNetworkString( "contention_setvehaim" )
@@ -264,10 +270,10 @@ function ENT:InternalPhysicsInit()
 	if IsValid( phys ) then
 		phys:SetMass( 2400 )
 		phys:EnableDrag( false )
-		-- Gravity starts off for AT MOST one tick: gravity is owned from
-		-- the first Think on, per state (grounded / passive-unmanned = ON,
-		-- piloted / slow-authored = OFF) - SetGrounded no longer toggles
-		-- it, so there is no state where it is left staring
+		-- Gravity starts off for at most one tick. The first Think owns
+		-- gravity for each state: grounded and passive-unmanned use gravity
+		-- ON; piloted and slow-authored use gravity OFF. `SetGrounded` no
+		-- longer changes gravity, so no state leaves it unset.
 		phys:EnableGravity( false )
 		phys:Wake()
 	end
@@ -303,7 +309,7 @@ function ENT:Initialize()
 		if not IsValid( self ) then return end
 		self:CreateSeats()
 		-- Animation initialization is owned by UpdateRotorAnimation, including
-		-- hot-reloaded hulls; don't reset an already advancing sequence here.
+		-- hot-reloaded hulls; do not reset a sequence that already advances here.
 	end )
 end
 
@@ -365,21 +371,23 @@ function ENT:Use( activator, caller )
 	activator:ChatPrint( "Vehicle full - every seat is taken." )
 end
 
--- Rider kill (quirk #11): everyone seated in THIS hull's pods is killed
--- when the hull dies - 10000 blast, the exact call CON.Vehicles.Explode
--- uses on the same paths. The pods already carry the con_vehicle
--- backlink (CreateSeat), so sv_vehicles' kill loop ought to catch them;
--- the reported case is riders SURVIVING a destroyed heli and its funnel
--- has three teardown paths, two of which this net covers without
--- touching read-only sv_vehicles:
---   * Think gate: hp reaches 0 through any path that never calls
---     Explode (the NW float is mirrored without the funnel) - idempotent
---     via the alive check, runs every frame while the hull still exists
---   * OnRemove gate: the hull is removed OUT-OF-BAND while still live
---     in the registry (engine-side destruction - the case the gamemode's
---     death watch only logs). Round cleanup is excluded by construction:
---     CON.Vehicles.Cleanup clears the registry entry BEFORE Remove(),
---     so a live entry here is always an unplanned removal
+-- Rider kill (known issue 11): every player seated in this hull's pods dies
+-- when the hull dies. The call is 10000 blast damage, the same call that
+-- `CON.Vehicles.Explode` uses on the same paths. The pods already carry the
+-- `con_vehicle` backlink (`CreateSeat`), so the kill loop in `sv_vehicles.lua`
+-- should catch them. The reported case is riders that survive a destroyed
+-- helicopter. The damage handler has three removal paths, and this network
+-- handler covers two of them without changes to the read-only
+-- `sv_vehicles.lua`:
+--   * Think check: health reaches 0 through a path that never calls
+--     `Explode` (the network float is mirrored without the damage handler).
+--     The alive check makes this path idempotent, and it runs every frame
+--     while the hull exists.
+--   * OnRemove check: the hull is removed out-of-band while it is still live
+--     in the registry (engine-side destruction, the case that the gamemode
+--     death watch only logs). Round cleanup is excluded by design:
+--     `CON.Vehicles.Cleanup` clears the registry entry before `Remove()`, so a
+--     live entry here is always an unplanned removal.
 local function KillPodRiders( ent )
 	for _, pod in ipairs( ent.Pods or {} ) do
 		local occ = IsValid( pod ) and pod:GetDriver() or nil
@@ -389,48 +397,49 @@ local function KillPodRiders( ent )
 	end
 end
 
--- GROUNDED <-> FLIGHT hand-over (quirk 9, real-life shaped). Grounded = a
--- physical resting hull: gravity ON, NOTHING authored - the engine owns
--- rest, overlap resolution (the build 84 spawn-clip trap died here) and
--- its own sleep; outside forces move it like any body. Flight = the
--- authored kinematic craft, gravity off. Entering grounded zeroes the
--- arrival velocity so the engine receives a hull to REST, not a projectile
--- to bounce; leaving it re-seats the authored chase onto the REAL pose
--- because the engine may have rotated the hull while it was physical
--- (uneven deck, slopes, knocks).
+-- GROUNDED <-> FLIGHT transition (known issue 9, Frostbite model). A grounded
+-- hull is a physical resting hull: gravity ON, and the code does not author
+-- movement. The engine controls rest, overlap resolution (the build 84
+-- spawn-clip defect ended here), and sleep. Outside forces move it like any
+-- body. A flight hull is the authored kinematic craft with gravity OFF.
+-- Entering the grounded state sets the arrival velocity to zero, so the engine
+-- receives a hull to rest, not a projectile to bounce. Leaving the grounded
+-- state applies the authored chase to the real pose, because the engine may
+-- have rotated the hull while it was physical (uneven deck, slopes, knocks).
 function ENT:SetGrounded( grounded )
 	if self.conGrounded == grounded then return end
 	self.conGrounded = grounded
 	local phys = self:GetPhysicsObject()
 	if not IsValid( phys ) then return end
-	-- GRAVITY IS NOT TOGGLED HERE: ownership moved to the per-tick state
-	-- logic in Think (grounded and passive-unmanned = gravity ON; piloted
-	-- and slow-unmanned = gravity OFF). Velocity is NOT zeroed either: a
-	-- grounding that happens ON a real contact already had the impact
-	-- absorbed by the solver, so the engine receives what the ground
-	-- leaves (a settling glide, a slide) instead of a pinned statue
+	-- Gravity is not changed here. The per-tick state logic in `Think` owns it:
+	-- grounded and passive-unmanned use gravity ON; piloted and slow-unmanned
+	-- use gravity OFF. Velocity is not set to zero either. A grounding that
+	-- occurs on a real contact already had the impact absorbed by the solver,
+	-- so the engine receives the remaining motion (a settling glide or a
+	-- slide), not a fixed body.
 	if grounded then
-		print( "[Contention] Heli grounded - on the gear, engine physics owns it (quirk 9)." )
+		print( "[Contention] Helicopter grounded - on the gear, engine physics owns it (known issue 9)." )
 	else
-		-- re-seat the chase on the REAL pose, yaw AND pitch: the engine
-		-- may have rested the hull tilted (dead-wreck attitude, uneven
-		-- ground) - sailing aimPitch at 0 would snap the nose level on
-		-- its first airborne tick; the chase instead starts from where
-		-- the hull physically sits and flies out of it
+		-- Apply the chase to the real pose, yaw and pitch. The engine may
+		-- have rested the hull at a tilt (dead-wreck attitude, uneven ground).
+		-- An `aimPitch` of 0 would set the nose level on the first airborne
+		-- tick. The chase instead starts from the physical pose of the hull
+		-- and continues from there.
 		self.aimYaw = self:GetAngles().yaw
 		self.aimPitch = math.Clamp( math.NormalizeAngle( self:GetAngles().pitch ), -FLIGHT.pitchMax, FLIGHT.pitchMax )
-		print( "[Contention] Heli airborne - engine physics or the authored state owns it (quirk 9)." )
+		print( "[Contention] Helicopter airborne - engine physics or the authored state owns it (known issue 9)." )
 	end
 	phys:Wake()
 end
 
--- Per-frame logic: MOVEMENT first (Think-authored kinematics - the pattern
--- this hull shipped with; build 18's motion-controller detour left it deaf
--- to input because returned motion data only applies with a SIM flag above
--- SIM_NOTHING, and manual velocity/angle sets inside PhysicsSimulate never
--- commanded the hull), then engine audio and the weapons: the PILOT fires
--- rockets (IN_ATTACK; a solo pilot also keeps the mines on IN_ATTACK2), the
--- gunner keeps the cannon (IN_ATTACK) and the mines (IN_ATTACK2).
+-- Per-frame logic: movement first (`Think` kinematics, the pattern that this
+-- hull uses). Build 18 used a motion controller, but the hull did not respond
+-- to input because returned motion data applies only with a SIM flag above
+-- `SIM_NOTHING`, and manual velocity and angle changes inside
+-- `PhysicsSimulate` never controlled the hull. Then engine audio and the
+-- weapons: the pilot fires rockets (`IN_ATTACK`; a solo pilot also keeps the
+-- mines on `IN_ATTACK2`), and the gunner keeps the cannon (`IN_ATTACK`) and
+-- the mines (`IN_ATTACK2`).
 function ENT:Think()
 	-- Only the explicit server FrameAdvance below owns sequence advancement.
 	self.AutomaticFrameAdvance = false
@@ -440,46 +449,46 @@ function ENT:Think()
 	if dt <= 0 then return true end
 	local now = CurTime()
 
-	-- death gate (quirk #11): a hull at/past zero health kills its
-	-- riders FIRST - the normal funnel already does this inside Explode,
-	-- this only covers the paths that never reach it
+	-- Death check (known issue 11): a hull at or below zero health kills its
+	-- riders first. The normal damage handler already does this inside
+	-- `Explode`; this code covers only the paths that never reach `Explode`.
 	if self:GetNWFloat( "con_vhp", 1 ) <= 0 then
 		KillPodRiders( self )
 	end
 
-	-- burn band (quirk #6): lights below 25% health, extinguishes when
-	-- welded back above it. The flames bleed damage through the vehicle
-	-- health hook, so a burning hull keeps losing hp until it dies or is
-	-- repaired - no new damage model, no engine fire this hull authored
+	-- Burn band (known issue 6): the hull ignites below 25% health and
+	-- extinguishes when a weld raises health above that value. The flames
+	-- apply damage through the vehicle health hook, so a burning hull loses
+	-- health until it dies or is repaired. This hull does not add a new damage
+	-- model or an engine fire.
 	CON.VehicleBurn( self, self:GetNWFloat( "con_vhp", -1 ), self:GetNWFloat( "con_vhpmax", 1500 ) )
 
 	local pilot = self:GetOccupant( 1 )
 	local gunner = self:GetOccupant( 2 )
 	local phys = self:GetPhysicsObject()
-	-- aliveness matters: a CORPSE in the pilot pod is not a pilot - the
-	-- hull goes unpowered the tick its commander dies (Frostbite: the
-	-- engine cuts the moment the seat empties)
+	-- Alive state matters: a dead player in the pilot pod is not a pilot. The
+	-- hull loses power on the tick that its pilot dies (Frostbite: the engine
+	-- stops when the seat is empty).
 	local pilotLive = IsValid( pilot ) and pilot:Alive() or false
-	-- burn-band truth for the limp: the limp keys the actual FLAME state
-	-- (IsOnFire), not the bare band fraction - a hull welded back above
-	-- 25% is extinguished and walks its limp off immediately
+	-- Burn state for the climb limit: the limit uses the actual flame state
+	-- (`IsOnFire`), not the health fraction. A hull welded above 25% is
+	-- extinguished and immediately loses the climb limit.
 	local burning = self:IsOnFire()
 
-	-- EJECTION GRACE KEPT WARM (build 99 live: the bail still collided -
-	-- the grant used to open ONLY when the engine's pod exit transaction
-	-- finished, leaving the first separation ticks ungraced). Every live
-	-- occupant refreshes the grant while seated: the pair is already
-	-- granted from the first seated tick, so whenever the unseat lands -
-	-- ours (the early KEY_E bail) or the engine's - the separation runs
-	-- graced, with no transaction-timing window left. Rules refresh only
-	-- at a grant's birth (a seated pair's rules were already flipped on
-	-- that grant); every other tick the expiry alone extends
+	-- EJECTION GRACE PRE-ARM (build 99 live: the ejected player still
+	-- collided). The grace used to start only when the engine pod exit
+	-- transaction finished, so the first separation ticks had no grace. Every
+	-- live occupant now refreshes the grace while seated. The pair has the
+	-- grace from the first seated tick, so the unseat (our early `KEY_E` bail
+	-- or the engine exit) starts with the grace active. The rules refresh only
+	-- when a grace starts (a seated pair already had the rules changed on that
+	-- grace). On every other tick, only the expiry extends.
 	for _, pod in ipairs( self.Pods or {} ) do
 		local occ = IsValid( pod ) and pod:GetDriver() or nil
 		if IsValid( occ ) and occ:Alive() then
 			local g = EJECT_GRACE[ occ ]
-			if not g then
-				EJECT_GRACE[ occ ] = { expiry = now + HELI_EJECT_GRACE, parts = RigParts( self ) }
+			if not g or g.body ~= self then
+				EJECT_GRACE[ occ ] = { body = self, expiry = now + HELI_EJECT_GRACE, parts = RigParts( self ) }
 				occ:CollisionRulesChanged()
 				self:CollisionRulesChanged()
 			else
@@ -488,16 +497,15 @@ function ENT:Think()
 		end
 	end
 
-	-- PILOT TRANSITIONS (bail / board). The bail starts the spool-down
-	-- clock (lift decays over FLIGHT.spoolDown). The spool-UP window
-	-- re-arms ONLY on a genuinely fresh board: the rotor is a HULL
-	-- state, not a seat state - a seat swap (build 96 live: pilot ->
-	-- gunner -> pilot restarted the audio AND dead-legged the climb)
-	-- crosses a 1-tick vacancy and must not re-stamp; only a vacancy
-	-- of 0.6s+ (the conOccupiedUntil stamp) reads as a fresh rotor.
-	-- The board branch still re-seats the chase onto the REAL pose -
-	-- the engine may have rotated the hull while it ran bare
-	-- (spool state, blast, uneven deck)
+	-- PILOT TRANSITIONS (bail and board). The bail starts the spool-down
+	-- clock (lift decays over `FLIGHT.spoolDown`). The spool-up window starts
+	-- again only after a real board. The rotor is a hull state, not a seat
+	-- state. A seat swap (build 96 live: pilot -> gunner -> pilot restarted
+	-- the audio and removed the climb) crosses a 1-tick vacancy and must not
+	-- restart the window. Only a vacancy of 0.6 seconds or more (the
+	-- `conOccupiedUntil` stamp) is a new rotor start. The board branch also
+	-- applies the chase to the real pose, because the engine may have rotated
+	-- the hull while it ran without a pilot (spool state, blast, uneven deck).
 	local anyOccupant = pilotLive or ( IsValid( gunner ) and gunner:Alive() )
 	if anyOccupant and not self.conHadOccupant
 		and now > ( self.conOccupiedUntil or 0 ) + 0.6 then
@@ -514,46 +522,46 @@ function ENT:Think()
 	self.conHadPilot = pilotLive
 	self.conHadOccupant = anyOccupant
 
-	-- abandonment cleanup (Frostbite post-crash rules): a FLOWN hull
-	-- standing empty (both seats) and on its gear for FLIGHT.abandonTime
-	-- is destroyed so its spawner's respawn cycle continues. Fresh
-	-- spawnmarker hulls never start it (conHadPilot gate) and anyone in
-	-- either seat keeps it alive
+	-- Abandonment cleanup (Frostbite post-crash rules): a flown hull that
+	-- stands empty (both seats) and on its gear for `FLIGHT.abandonTime` is
+	-- destroyed so its spawner can continue the respawn cycle. A fresh
+	-- spawn-marker hull never starts this timer (`conHadPilot` check), and an
+	-- occupant in either seat keeps the hull alive.
 	local bothEmpty = not anyOccupant
-	-- flown-ness reads conHadPilot OR the bail clock: on the tick a pilot
-	-- DIES the aliveness flag has already flipped (the transition block
-	-- above) - conBailT carries the "was flown" truth for the sniped
-	-- pilot's grounded hull too
+	-- The flown state uses `conHadPilot` or the bail clock. On the tick that a
+	-- pilot dies, the alive flag has already changed (the transition block
+	-- above). `conBailT` records the flown state for the grounded hull of a
+	-- sniped pilot.
 	if bothEmpty and not self.conAbandon and ( self.conHadPilot or self.conBailT ) and self.conGrounded then
 		self.conAbandon = now + FLIGHT.abandonTime
 	elseif not bothEmpty then
 		self.conAbandon = nil
 	end
 	if self.conAbandon and now >= self.conAbandon then
-		print( "[Contention] Heli abandoned - freed its spawner (quirk 9)." )
+		print( "[Contention] Helicopter abandoned - freed its spawner (known issue 9)." )
 		CON.Vehicles.Explode( self, "abandoned" )
 		return true
 	end
 
-	-- GROUNDED / FLIGHT (quirk 9, Frostbite model): a grounded heli is
-	-- simply a physics object under gravity - no Lua authoring at any
-	-- level; the engine rests the skids and sleeps it, and outside
-	-- forces (blasts, props) move it like any body. Gravity ownership
-	-- is PER TICK per state below, never in SetGrounded. Airborne:
-	-- piloted = the authored flight chase; unmanned = a spool-down
-	-- hand-back - fast hulls become REAL rigidbodies (gravity on, zero
-	-- authoring), slow hulls stay authored while the rotors die (glide
-	-- drag, ramping sink, pendulum nose-over). Impacts are CONTACT
-	-- MATH in ENT:PhysicsCollide: contacts GROUND the hull and damage
-	-- it by normal impact speed x hull attitude; the old "arrivals
-	-- split by speed at the gear band" is gone
+	-- GROUNDED / FLIGHT (known issue 9, Frostbite model). A grounded
+	-- helicopter is a physics object under gravity with no Lua authoring. The
+	-- engine rests the skids and sleeps the hull. Outside forces (explosions,
+	-- props) move it like any body. The code owns gravity per tick and per
+	-- state below, never in `SetGrounded`. In the air, a piloted hull uses the
+	-- authored flight chase. An unmanned hull uses rotor spool-down: a fast
+	-- hull becomes a real rigidbody (gravity on, no authoring), and a slow
+	-- hull stays authored while the rotor slows (glide drag, increasing sink,
+	-- pendulum nose-over). Impacts use contact calculations in
+	-- `ENT:PhysicsCollide`: a contact grounds the hull and applies damage by
+	-- normal impact speed times hull attitude. The old arrival split by speed
+	-- at the gear band is gone.
 
-	-- Rotor spool clock: conBailT was armed at the pilot-loss edge
-	-- above; remaining lift falls 1 -> 0 across FLIGHT.spoolDown. A
-	-- hull with NO bail on record is either under a live pilot (rotors
-	-- hot; the piloted branch never reads this) or was never piloted
-	-- at all - a spawnmarker tossed unmanned fires no bail edge, and
-	-- hulls that never spun rotors have no lift left to leak out
+	-- Rotor spool clock: `conBailT` starts at the pilot-loss edge above.
+	-- Remaining lift falls from 1 to 0 across `FLIGHT.spoolDown`. A hull with
+	-- no bail record is either under a live pilot (rotor at full power; the
+	-- piloted branch never reads this value) or was never piloted. A
+	-- spawn-marker hull that moves without a pilot does not start a bail edge,
+	-- and a hull that never turned its rotor has no lift to lose.
 	local spoolT, lift
 	if self.conBailT then
 		spoolT = math.Clamp( ( now - self.conBailT ) / FLIGHT.spoolDown, 0, 1 )
@@ -564,26 +572,24 @@ function ENT:Think()
 	end
 
 	if IsValid( phys ) then
-		-- landing-gear calibration (lazied, one print): the gear plane's
-		-- depth below the physics origin - fixed bands could never match
-		-- a rested hull, and the probe must reach past the landing plane
-		-- at any spawn height
+		-- Landing gear calibration (one print): the gear plane depth below the
+		-- physics origin. Fixed bands could not match a rested hull, and the
+		-- probe must reach past the landing plane at any spawn height.
 		if not self.conFloorBand then
 			local gearDepth = math.max( -self:OBBMins().z, 1 )
 			self.conGearDepth = gearDepth
-			-- ground-band semantics CHANGED (build 90, live "nose keeps
-			-- touching the ground and bumping, never lands"): the band is
-			-- no longer "origin height above the deck" (that number is
-			-- calibrated for a LEVEL hull and any tilt blew straight past
-			-- it - a 25-degree nose-down hull touches the deck ~50u above
-			-- the level rest plane, grounded one tick and ungrounded the
-			-- next, bumping forever). It is now a tiny DECK-GAP
-			-- tolerance against the hull's actual lowest world point, so
-			-- nearFloor stays true at ANY attitude once the hull really
-			-- contacts its ground
+			-- The ground band changed in build 90 (live: "nose keeps touching
+			-- the ground and bumping, never lands"). The band is no longer the
+			-- origin height above the deck. That value is correct only for a
+			-- level hull, and any tilt passed it. A 25-degree nose-down hull
+			-- touches the deck about 50 units above the level rest plane, so it
+			-- grounded for one tick and ungrounded the next and bumped without
+			-- end. The band is now a small deck-gap tolerance against the
+			-- actual lowest world point of the hull. `nearFloor` therefore
+			-- stays true at any attitude after the hull touches its ground.
 			self.conFloorBand = 8
 			self.conProbeDepth = gearDepth + 120
-			print( string.format( "[Contention] Heli landing calibration: gear depth %.0f, deck-gap band %.0f, probe %.0f.",
+			print( string.format( "[Contention] Helicopter landing calibration: gear depth %.0f, deck-gap band %.0f, probe %.0f.",
 				gearDepth, self.conFloorBand, self.conProbeDepth ) )
 		end
 
@@ -594,26 +600,25 @@ function ENT:Think()
 			filter = podFilter( self ),
 			mask = MASK_SOLID_BRUSHONLY,
 		} )
-		-- NEAR the ground reads the hull's ACTUAL lowest world point
-		-- (rotated OBB bottom) against the deck: attitude-proof. The old
-		-- origin-height band said "floor close" for level hulls only and
-		-- evicted every tilted touch from its own grounding one tick
-		-- later - the build 89 bump loop
+		-- The near-ground check uses the actual lowest world point of the
+		-- hull (the bottom of the rotated OBB) against the deck. This value is
+		-- correct at any attitude. The old origin-height band reported "floor
+		-- close" only for level hulls and removed every tilted contact from its
+		-- own grounding one tick later (the build 89 bump loop).
 		local hullBottom = self:WorldSpaceAABB()
 		local nearFloor = floor.Hit and ( hullBottom.z - floor.HitPos.z ) <= self.conFloorBand
 
-		-- lazy spawn verdict (quirk 9) + SPAWN-SURFACE SNAP (build 88,
-		-- live "still spawns in below the map geometry"). The engine owns
-		-- a grounded hull, but a hull spawned INTO deck brush wedges -
-		-- static contact does not reliably lift a 2400-massed body out,
-		-- so right before hand-over the hull is PLACED on the rest plane
-		-- measured off the same floor trace (origin = surface + gear
-		-- depth): the engine receives a hull KISSING the ground, not a
-		-- sunk one. The trace starting INSIDE solid reports the start
-		-- point as its hit - in that degenerate case the snap lifts the
-		-- hull a full gear depth, which clears any shallow deck overlap
-		-- the right way up; a calm marker just needs no correction and
-		-- stays exactly where it was
+		-- Spawn check (known issue 9) and spawn-surface snap (build 88, live
+		-- "still spawns in below the map geometry"). The engine owns a
+		-- grounded hull, but a hull that spawns into deck brush can become
+		-- stuck. Static contact does not reliably lift a 2400-mass body out.
+		-- Before hand-over, the code places the hull on the rest plane measured
+		-- from the same floor trace (origin = surface + gear depth). The engine
+		-- therefore receives a hull that touches the ground, not a hull that is
+		-- below it. A trace that starts inside solid reports the start point as
+		-- its hit. In that case, the snap lifts the hull by one full gear depth,
+		-- which clears a shallow deck overlap in the correct direction. A
+		-- marker on clear ground needs no correction and stays in place.
 		if self.conGrounded == nil then
 			if nearFloor then
 				local restZ = floor.HitPos.z + self.conGearDepth
@@ -624,11 +629,11 @@ function ENT:Think()
 			self:SetGrounded( nearFloor )
 		end
 
-		-- grounded upkeep: gravity is OWNED HERE per tick (grounded =
-		-- plain resting engine physics; SetGrounded no longer touches
-		-- it), climb-under-power (IN_JUMP) is the only authored escape,
-		-- and being carried off the ground (blast fling, slope slide)
-		-- returns us to the airborne flow
+		-- Grounded upkeep: the code owns gravity here for each tick (grounded =
+		-- normal resting engine physics; `SetGrounded` no longer changes it).
+		-- Climb under power (`IN_JUMP`) is the only authored exit. If the hull
+		-- leaves the ground (blast movement, slope slide), the airborne flow
+		-- continues.
 		if self.conGrounded then
 			phys:EnableGravity( true )
 			if not nearFloor then
@@ -643,20 +648,21 @@ function ENT:Think()
 			local targetVel
 
 			if IsValid( pilot ) then
-				-- WASD drives, jump/duck climbs. Hull yaw AND pitch chase the
-				-- pilot's UPLOADED camera heading (seat.con_aim over the
-				-- "contention_setvehaim" net channel): rate-capped slew, the
-				-- nose parks where the camera looks, flick-and-release
-				-- completes. The setpoint MUST be the uploaded camera angle,
-				-- NOT the replicated eye: the build 24 probe proved the server
-				-- eye is the hull-composed pointer (eye delta == hull delta to
-				-- 0.1 deg with the mouse provably static, aim-in-hull pinned)
-				-- - chasing it manufactures a moving setpoint that feeds the
-				-- hull's own rotation back into itself, exactly the build 24
-				-- regression ("spins again and yawns towards the ground").
-				-- With nothing uploaded yet (freshly mounted seat) the hull
-				-- HOLDS its heading: the composed eye is never a fallback,
-				-- that shape spun in the build 20 era.
+				-- WASD drives, and jump or duck climbs. Hull yaw and pitch
+				-- follow the pilot's uploaded camera heading (`seat.con_aim`
+				-- over the `contention_setvehaim` network channel). The code
+				-- limits the turn rate, and the nose stops where the camera
+				-- looks. A quick turn and release completes the movement. The
+				-- setpoint must be the uploaded camera angle, not the
+				-- replicated eye. The build 24 probe proved that the server eye
+				-- is the hull-composed pointer (eye delta equals hull delta to
+				-- 0.1 degree with the mouse static and aim-in-hull pinned).
+				-- Following it creates a moving setpoint that feeds the hull
+				-- rotation back into itself (the build 24 regression: "spins
+				-- again and turns toward the ground"). With no upload yet (a
+				-- freshly mounted seat), the hull holds its heading. The code
+				-- never uses the composed eye as a fallback; that shape spun in
+				-- the build 20 era.
 				local seat = pilot:GetVehicle()
 				local cam = IsValid( seat ) and seat.con_aim or nil
 				if cam then
@@ -671,70 +677,67 @@ function ENT:Think()
 				local dir = Angle( 0, self.aimYaw, 0 )
 				targetVel = dir:Forward() * fwdIn * FLIGHT.maxSpeed
 				targetVel = targetVel + dir:Right() * strafeIn * FLIGHT.strafe
-				-- vertical authority spools in: a fresh board (a bail
-				-- repented, the gunner seat swap) ramps climb from 0 to
-				-- full over FLIGHT.spoolUp - full thrust waits for the
-				-- rotor (Frostbite repent window). During the ramp a
-				-- JUMP-held departing hull sags at the band without
-				-- re-grounding (the contact gate below honors JUMP)
+				-- Vertical authority increases: a new board (a bail that
+				-- reverses, the gunner seat swap) increases climb from 0 to
+				-- full over `FLIGHT.spoolUp`. Full thrust waits for the rotor
+				-- (Frostbite spool-up window). During the ramp, a departing
+				-- hull with `JUMP` held loses altitude at the band without
+				-- re-grounding (the contact check below accepts `JUMP`).
 				local spoolFactor = 1
 				if self.conSpoolUp then
 					spoolFactor = math.Clamp( 1 - ( self.conSpoolUp - now ) / FLIGHT.spoolUp, 0, 1 )
 				end
-				-- THE BURN LIMP'S CLIMB RESTRICTION (build 98 live: "flames
-				-- lit ... also restrict the climb speed at that state"): a
-				-- burning hull loses most of its up-power. Descent keeps
-				-- full authority on purpose - the limp must not trap the
-				-- pilot aloft; the escape down stays unrestricted
+				-- BURN CLIMB LIMIT (build 98 live: "flames lit ... also
+				-- restrict the climb speed at that state"): a burning hull
+				-- loses most of its climb power. Descent keeps full authority
+				-- on purpose so the limit does not trap the pilot in the air.
+				-- The descent escape stays unrestricted.
 				if burning and liftIn > 0 then
 					liftIn = liftIn * FLIGHT.burnClimbMult
 				end
 				targetVel.z = liftIn * FLIGHT.climb * spoolFactor
 
-				-- NO arrival gate here anymore (build 89): deck contact -
-				-- however hot - resolves in ENT:PhysicsCollide (its one
-				-- funnels grounding AND impact damage for both piloted
-				-- and unmanned hulls). IN_JUMP keeps a touch contact-free
-				-- (powered out of it), a controlled IN_DUCK descent may
-				-- still land hard without crashing
+				-- There is no arrival check here (build 89). Deck contact,
+				-- however fast, resolves in `ENT:PhysicsCollide`, which
+				-- applies grounding and impact damage for piloted and unmanned
+				-- hulls. `IN_JUMP` keeps a touch contact-free (the hull powers
+				-- out of it), and a controlled `IN_DUCK` descent can still land
+				-- hard without a crash.
 			else
-				-- UNMANNED (Frostbite spool-down, build 89): lift falls out
-				-- over spoolDown (the clock at the top of Think), and the
-				-- state itself is picked on CURRENT speed every tick - a
-				-- fast bail hands the ENGINE a real rigidbody, a slow bail
-				-- keeps the authored glide until the blade dies
+				-- UNMANNED (Frostbite spool-down, build 89): lift decreases
+				-- over `spoolDown` (the clock at the top of `Think`). The code
+				-- selects the state from the current speed every tick. A fast
+				-- bail gives the engine a real rigidbody. A slow bail keeps the
+				-- authored glide until the rotor stops.
 				local speed = vel:Length()
 
-				-- PASSIVE vs GLIDE split (build 97 live: "swapping seats
-				-- from pilot to gunner at top speed immediately rotates
-				-- the hull into the free falling", and "after doing that
-				-- for a couple of times makes the hull wiggle again"):
-				-- the raw rigidbody hand-off runs for a GENUINELY
-				-- ABANDONED hull only - no live occupant left in either
-				-- seat. A swap leaves an occupant aboard (the gunner
-				-- seat), and handing THAT hull to the engine made a
-				-- 2400 kg fuselage under gravity with no steering tumble
-				-- on the exit tick; every return trip then re-entered
-				-- from a ballistic gap and snapped the chase's stale
-				-- pre-swap setpoint onto the tumbled real pose - snap
-				-- and fight each round trip, exactly the returning
-				-- wiggle. Health was probed as a suspect and is
-				-- UNCOUPLED: con_vhp feeds the burn band (Ignite/
-				-- Extinguish + funnel bleed), the rider-death gate and
-				-- prints only - no physics reader anywhere. An occupied
-				-- hull rides the authored spool-down glide below
-				-- instead: gravity off, drag decay, ramping sink - the
-				-- same gentle book a hover bail gets - so re-boarding
-				-- the pilot seat finds an untumbled, still-authored
-				-- hull (no angle snap; the climb clock stays hot)
+				-- PASSIVE vs GLIDE (build 97 live: "swapping seats from pilot
+				-- to gunner at top speed immediately rotates the hull into the
+				-- free falling", and "after doing that for a couple of times
+				-- makes the hull wiggle again"). The raw rigidbody hand-off
+				-- runs only for a hull with no live occupant in either seat. A
+				-- seat swap leaves an occupant in the gunner seat. If that hull
+				-- goes to the engine, a 2400 kg fuselage under gravity with no
+				-- steering tumbles on the exit tick. Every return trip then
+				-- starts from a ballistic gap and applies the stale pre-swap
+				-- setpoint to the tumbled real pose. The result is a snap and
+				-- fight on each round trip (the returning wiggle). Health was a
+				-- suspect and is not connected: `con_vhp` feeds the burn band
+				-- (`Ignite`/`Extinguish` and damage), the rider-death check, and
+				-- messages only. No physics code reads it. An occupied hull uses
+				-- the authored spool-down glide below instead: gravity off, drag
+				-- decay, increasing sink. This is the same gentle descent that a
+				-- hover bail gets, so a pilot who re-boards finds an untumbled,
+				-- still-authored hull (no angle snap, and the climb clock stays
+				-- at full power).
 				if speed > FLIGHT.passiveSpeed and not anyOccupant then
-					-- PASSIVE: beyond rotor flight speed this is a plain
-					-- rigidbody the ENGINE arbitrates - gravity ON, zero
-					-- authoring (targetVel stays nil, which skips the
-					-- motion block below entirely: no SetVelocity, no
-					-- SetAngles, no steering). Blast arcs and prop shoves
-					-- act on it like on any real body, and the dying rotor
-					-- lift leaks out as a center impulse while it lasts
+					-- PASSIVE: above rotor flight speed, this is a plain
+					-- rigidbody that the engine controls. Gravity is ON, and
+					-- the code does not author movement (`targetVel` stays nil,
+					-- which skips the motion block below: no `SetVelocity`, no
+					-- `SetAngles`, no steering). Blast movement and prop pushes
+					-- act on it like any real body, and the remaining rotor lift
+					-- applies as a center impulse while it lasts.
 					phys:EnableGravity( true )
 					self.conPassive = true
 					targetVel = nil
@@ -742,23 +745,23 @@ function ENT:Think()
 						phys:ApplyForceCenter( Vector( 0, 0, FLIGHT.antiGravity * lift * phys:GetMass() * dt ) )
 					end
 				else
-					-- SLOW: under rotor flight speed the hull is back in the
-					-- authored glide, gravity OFF, while the blades run out:
-					-- horizontal momentum decays on air-drag, the sink RAMPS
-					-- from zero to descendCap across the spool (a hover bail
-					-- floats first, then sinks progressively), a diving
-					-- attitude feeds its own descent, and a hull with no
-					-- stabilizer noses over on a slow pendulum toward tipCap.
-					-- (fresh Vector: never write components onto the shared
-					-- vector_origin global)
+					-- SLOW: below rotor flight speed, the hull returns to the
+					-- authored glide with gravity OFF while the rotor slows.
+					-- Horizontal momentum decays on air drag. The sink increases
+					-- from zero to `descendCap` across the spool (a hover bail
+					-- floats first, then sinks gradually). A diving attitude adds
+					-- its own descent, and a hull with no stabilizer moves its
+					-- nose down in a slow pendulum toward `tipCap`. (Use a fresh
+					-- `Vector`; never write components to the shared
+					-- `vector_origin` global.)
 					phys:EnableGravity( false )
 					if self.conPassive then
-						-- passive -> slow hand-off: the engine may have
-						-- TUMBLED the hull on real torque while it flew as
-						-- a rigidbody; the authored chase re-seats on the
-						-- REAL pose, or the next SetAngles here would snap
-						-- the hull from its tumbled attitude to a stale
-						-- authored one (instant teleport-rotation)
+						-- Passive -> slow hand-off: the engine may have tumbled
+						-- the hull with real torque while it flew as a
+						-- rigidbody. The authored chase applies to the real
+						-- pose; otherwise the next `SetAngles` here would move
+						-- the hull from its tumbled attitude to a stale authored
+						-- attitude (an instant rotation).
 						self.conPassive = false
 						local realAng = self:GetAngles()
 						self.aimYaw = realAng.yaw
@@ -773,37 +776,37 @@ function ENT:Think()
 								* math.sin( math.rad( math.min( self.aimPitch, FLIGHT.pitchMax ) ) )
 							targetVel.z = targetVel.z - diveRate * spoolT
 						end
-						-- the pendulum is a property of a genuinely FALLING
-						-- hull: gate it on real sink speed. The authored
-						-- gentle ramp never crosses tipFall, so a hover
-						-- bail descends LEVEL and settles onto its skids
-						-- (Frostbite soft landing) instead of sinking nose-
-						-- down and plowing its front corner through the
-						-- deck plane; dive-fed and passive-falling hulls
-						-- cross the gate and nose over as designed
+						-- The pendulum applies only to a hull that is actually
+						-- falling: use the real sink speed as the condition.
+						-- The authored gentle ramp never crosses `tipFall`, so a
+						-- hover bail descends level and lands on its skids
+						-- (Frostbite soft landing) instead of sinking nose-down
+						-- and pushing its front corner through the deck plane.
+						-- Dive-fed and passive-falling hulls cross the threshold
+						-- and move the nose down as designed.
 						if -vel.z > FLIGHT.tipFall and self.aimPitch < FLIGHT.tipCap then
 							self.aimPitch = math.Approach( self.aimPitch, FLIGHT.tipCap, FLIGHT.tipRate * dt )
 						end
 					end
 				end
 
-				-- ARRIVALS are contact math now: the gear band probe does not
-				-- judge speed anymore, ENT:PhysicsCollide owns grounding AND
-				-- impact damage for every arrival. One authored tie-break
-				-- survives: a fully spooled-down hull loitering INSIDE the
-				-- gear band with no fresh contact (it sank to a stop just
-				-- above the rest plane) grounds the honest way instead of
-				-- hovering under a dead rotor forever
+				-- ARRIVALS use contact calculations now. The gear band probe
+				-- does not measure speed. `ENT:PhysicsCollide` applies
+				-- grounding and impact damage for every arrival. One authored
+				-- tie-break remains: a fully spooled-down hull that stays inside
+				-- the gear band with no new contact (it sank to a stop just
+				-- above the rest plane) grounds normally instead of hovering
+				-- under a dead rotor.
 				if nearFloor and spoolT >= 1 and speed < FLIGHT.impactSpeed then
 					self:SetGrounded( true )
 				end
 			end
 
-			-- authored motion runs only while we are STILL airborne this
-			-- tick (the arrival branches above can ground the hull) and
-			-- only when the state actually authored a setpoint: the
-			-- passive-unmanned hull leaves targetVel nil and skips this
-			-- block entirely - the engine owns that body outright
+			-- Authored motion runs only while the hull is still airborne this
+			-- tick (the arrival branches above can ground the hull) and only
+			-- when the state authored a setpoint. The passive-unmanned hull
+			-- leaves `targetVel` nil and skips this block because the engine
+			-- owns that body.
 			if not self.conGrounded and targetVel then
 				local velNew = LerpVector( math.min( dt * FLIGHT.velGain, 1 ), vel, targetVel )
 				if IsValid( pilot )
@@ -817,12 +820,11 @@ function ENT:Think()
 				end
 				phys:SetVelocity( velNew )
 
-				-- roll is purely cosmetic; the chase above drives BOTH
-				-- the yaw and the actual hull pitch. The BURN LIMP adds
-				-- its slow sine wander on TOP of the assert: additive
-				-- attitude only, it never writes into the pilot's aim
-				-- state, so it cannot feed back into the chase, the
-				-- velocity authoring or the unmanned dive feed
+				-- Roll is cosmetic. The chase above controls both yaw and the
+				-- actual hull pitch. The burn climb limit adds a slow sine
+				-- wander on top of the attitude. The wander is additive and
+				-- never writes to the pilot aim state, so it cannot affect the
+				-- chase, the velocity authoring, or the unmanned descent.
 				self.visRoll = math.Approach( self.visRoll, 0, dt * 26 )
 				local wobP, wobY, wobR = 0, 0, 0
 				if burning then
@@ -837,29 +839,28 @@ function ENT:Think()
 		end
 	end
 
-	-- Engine/rotor loop: starts when ANY live occupant is seated - the old
-	-- gate keyed only on the PILOT (live report, quirk list #25: a gunner
-	-- boarding a pilotless hull heard NOTHING, and the pilotless hull's
-	-- own spool-down had already parked the sound at Stop). The
-	-- gunner-only board now runs the same spool-up recovery the pilot's
-	-- does; a corpse pod still counts as nobody (not a live occupant);
-	-- on a bail it spools DOWN audibly - the pitch falls with the
-	-- remaining rotor lift (Frostbite: engine cutoff + spool-down) -
-	-- instead of cutting dead on the exit frame, and stops when the
-	-- decay finishes or the last live occupant leaves.
-	-- seat-change bridge (build 95 live: pilot -> gunner -> pilot
-	-- restarted the audio): the loop survives a 0.6s occupancy gap; the
-	-- conOccupiedUntil stamp itself now lives in the transitions block
-	-- above, shared with the rotor spool-up rule
-	-- MOUNT-REQUEST bridge (build 99 live: "newly respawned heli still
-	-- sometimes do not produce engine sounds when entering the pilot
-	-- seat"): seating is ours, and the Use handler's con_board stamp is
-	-- OUR earliest truth of a request, but the engine transaction behind
-	-- the seat can lag (the SDK pod class is transactional by design: it
-	-- carries enter/exit anim machinery), so GetDriver can be late. The
-	-- stamp feeds the same 0.6s bridge the seat swap rides; a mount that
-	-- never lands decays out through the existing Stop branch (a fresh
-	-- hull has no bail record, lift reads 0, the loop stops itself)
+	-- Engine and rotor loop: starts when any live occupant is seated. The old
+	-- check used only the pilot (live report, known issue 25: a gunner who
+	-- boarded a pilotless hull heard nothing, and the pilotless hull's
+	-- spool-down had already stopped the sound). A gunner-only board now runs
+	-- the same spool-up recovery as a pilot board. A dead player in a pod
+	-- counts as no occupant. On a bail, the sound spools down: the pitch falls
+	-- with the remaining rotor lift (Frostbite engine cutoff and spool-down)
+	-- instead of stopping on the exit frame. The sound stops when the decay
+	-- finishes or the last live occupant leaves.
+	-- Seat-change bridge (build 95 live: pilot -> gunner -> pilot restarted
+	-- the audio): the loop continues through a 0.6-second occupancy gap. The
+	-- `conOccupiedUntil` stamp is in the transitions block above and is shared
+	-- with the rotor spool-up rule.
+	-- MOUNT-REQUEST bridge (build 99 live report: a newly respawned helicopter
+	-- sometimes did not produce engine sounds when a player entered the pilot
+	-- seat). The gamemode owns the seating, and the Use handler's `con_board`
+	-- stamp is the earliest request record. The engine seat transaction can be
+	-- late because the SDK pod class is transactional by design (it has enter
+	-- and exit animation code), so `GetDriver` can be late. The stamp feeds the
+	-- same 0.6-second bridge that the seat swap uses. A mount that never
+	-- completes decays through the existing Stop branch (a fresh hull has no
+	-- bail record, lift is 0, and the loop stops).
 	local audioLive = anyOccupant
 		or ( self.conOccupiedUntil and now < self.conOccupiedUntil + 0.6 )
 		or ( self.conBoardT and now < self.conBoardT + 0.6 )
@@ -867,18 +868,18 @@ function ENT:Think()
 		self.engineSound = CreateSound( self, ROTOR_SND )
 	end
 	if audioLive then
-		-- board audio follows the ROTOR's own spool-up clock - the same
-		-- window the climb authority uses. Build 91 live report: entering
-		-- a still-flying bailed hull played NOTHING - the sound object
-		-- was alive at its spooled-down pitch (about 40, near-silent)
-		-- with no branch to recover it, and a re-board that arrives
-		-- after the full Stop() was the only path that restored pitch
+		-- Board audio follows the rotor spool-up clock, the same window that
+		-- the climb authority uses. Build 91 live report: entering a
+		-- still-flying bailed hull played nothing. The sound object was alive at
+		-- its spooled-down pitch (about 40, near silent) with no branch to
+		-- recover it. Only a re-board after the full `Stop()` restored the
+		-- pitch.
 		local boardFactor = 1
 		if self.conSpoolUp and now < self.conSpoolUp then
-			-- audible spool floor 0.3 (build 96 live: fresh boards read
-			-- as "no audio at all" - the 0.05 floor kept them near-silent
-			-- for the whole 3s ramp; the CLIMB authority keeps its own
-			-- full 0->1 window untouched)
+			-- Audible spool floor 0.3 (build 96 live: new boards read as "no
+			-- audio at all"). The 0.05 floor kept them near silent for the
+			-- whole 3-second ramp. The climb authority keeps its own full 0 to 1
+			-- window.
 			boardFactor = 0.3 + 0.7 * math.Clamp( 1 - ( self.conSpoolUp - now ) / FLIGHT.spoolUp, 0, 1 )
 		end
 		if not self.engineOn then
@@ -903,13 +904,13 @@ function ENT:Think()
 	self:UpdateRotorAnimation( self.conRotorRate, dt )
 	self:UpdateGunnerAim( gunner )
 
-	-- Weapons: the pilot fires rockets on IN_ATTACK (his own weapon pod -
-	-- live request: swap the pilot's gun for rockets). The airboat cannon
-	-- and the belly mines belong to the gunner seat; a solo pilot still
-	-- inherits the mines on IN_ATTACK2.
+	-- Weapons: the pilot fires rockets on `IN_ATTACK` from the pilot weapon
+	-- pod (live request: replace the pilot cannon with rockets). The airboat
+	-- cannon and the belly mines belong to the gunner seat. A solo pilot still
+	-- inherits the mines on `IN_ATTACK2`.
 	if IsValid( pilot ) and pilot:KeyDown( IN_ATTACK ) and now >= self.nextRocket then
-		-- FireRocket consumes the cooldown itself ONLY on a real launch, so
-		-- a rear-arc-gated attempt stays free to retry.
+		-- `FireRocket` consumes the cooldown only on a real launch, so an
+		-- attempt into the rear arc costs no cooldown and can retry.
 		self:FireRocket( pilot )
 	end
 
@@ -926,6 +927,12 @@ function ENT:Think()
 			self.nextBomb = now + 2.5
 			self:DropBomb( pilot )
 		end
+	end
+
+	if self.conGrounded and not anyOccupant and not burning and not self.engineOn
+		and ( self.conRotorRate or 0 ) <= 0 and ( self.cannonHeat or 0 ) <= 0
+		and ( self.cannonLockedUntil or 0 ) == 0 then
+		self:NextThink( now + 0.1 )
 	end
 
 	return true
@@ -1047,14 +1054,14 @@ end
 function ENT:FireRocket( shooter )
 	local dir = CON.SeatCrosshairDir( shooter )
 	dir:Normalize()
-	-- Gate FIRST, before any side effects: rear-arc attempts cost no
-	-- cooldown (the ROCKET_GATE note holds the geometry).
+	-- Check the launch arc first, before any side effects. Rear-arc attempts
+	-- cost no cooldown (the `ROCKET_GATE` note has the geometry).
 	if dir:Dot( self:GetForward() ) < ROCKET_GATE then return end
 
 	local src = self:LocalToWorld( ROCKET_MUZZLE )
 
-	-- Dumb-fire HL2 rocket: spawn, aim, launch (same launcher the APC
-	-- runs; muzzle clearance per the ROCKET_MUZZLE note).
+	-- Dumb-fire HL2 rocket: spawn, aim, launch. This is the same launcher that
+	-- the APC uses; muzzle clearance follows the `ROCKET_MUZZLE` note.
 	local rocket = ents.Create( "rpg_missile" )
 	if not IsValid( rocket ) then
 		print( "[Contention] Hunter-chopper: rpg_missile unavailable, shot skipped." )
@@ -1065,13 +1072,14 @@ function ENT:FireRocket( shooter )
 	rocket:SetAngles( dir:Angle() )
 	rocket:SetOwner( shooter ) -- credit + lets relations check the shooter
 	rocket:Spawn()
-	-- m_flDamage must land AFTER Spawn so an engine default can't clobber
-	-- it - the same seeded-after-spawn rule the handheld RPG documents
-	-- (build 64, Facepunch reproduction identical). Without the seed every
-	-- heli rocket detonated at ZERO damage: the funnel, the friendly-blast
-	-- carry and the toss all gate on dmg <= 0, so "heli RPG does no
-	-- damage" (quirk list #16 and the neutral-heli/APC chain) was THIS
-	-- branch, not a damage-routing failure
+	-- `m_flDamage` must be set after `Spawn` so an engine default cannot
+	-- replace it. This is the same after-spawn rule that the handheld RPG
+	-- documents (build 64, identical Facepunch reproduction). Without the
+	-- value, every helicopter rocket detonated at zero damage. The damage
+	-- handler, the friendly-blast movement, and the knockback all stop on
+	-- `dmg <= 0`, so the known-issue entry for the helicopter RPG and the
+	-- neutral-helicopter/APC chain came from this branch, not from a damage
+	-- routing failure.
 	rocket:SetSaveValue( "m_flDamage", ROCKET_DAMAGE )
 	rocket:SetVelocity( dir * 3600 )
 	rocket:EmitSound( ROCKET_IGNITE, 90, math.random( 98, 106 ) )
@@ -1079,12 +1087,12 @@ function ENT:FireRocket( shooter )
 end
 
 function ENT:DropBomb( shooter )
-	-- Spawn under the deck, not AT it: the old src (z -58) sat at the hull's
-	-- bottom plane (hull extends to z -60), so the mine was born touching
-	-- the collision mesh, clung to the hull and its contact damage bit the
-	-- heli (live report "sometimes the mine could get stuck in the heli and
-	-- damage it"). ~50 units of clearance makes the first physics step carry
-	-- it away clean.
+	-- Spawn under the deck, not at it. The old source (z -58) was at the
+	-- bottom plane of the hull (the hull extends to z -60), so the mine
+	-- spawned touching the collision mesh, stayed on the hull, and its contact
+	-- damage hit the helicopter (live report: the mine could stay on the
+	-- helicopter and damage it). About 50 units of clearance lets the first
+	-- physics step move it away.
 	local src = self:LocalToWorld( Vector( 0, 0, -110 ) )
 	local bomb = ents.Create( "grenade_helicopter" )
 	if not IsValid( bomb ) then
@@ -1099,34 +1107,34 @@ function ENT:DropBomb( shooter )
 	bomb:SetOwner( shooter )
 	bomb:Spawn()
 	local phys = self:GetPhysicsObject()
-	-- FULL velocity inheritance (was a 0.35x damp): a dampened mine lags
-	-- behind the hull's motion and the hull slides over the spawn point.
-	-- With full inherit the mine keeps the hull's velocity exactly, so it
-	-- simply falls away - the clean launch-channel drop of a real aircraft.
+	-- Full velocity inheritance (the old code used 0.35x damping). A damped
+	-- mine lags behind the hull motion, and the hull moves over the spawn
+	-- point. With full inheritance, the mine keeps the hull velocity exactly
+	-- and falls away cleanly, as a real aircraft release does.
 	local inherit = IsValid( phys ) and phys:GetVelocity() or vector_origin
 	bomb:SetVelocity( inherit + Vector( 0, 0, -170 ) )
 	bomb:EmitSound( BOMBFALL, 80, math.random( 90, 110 ) )
 	self:EmitSound( BOMB_LAUNCH, 95, math.random( 85, 100 ) )
 end
 
--- Seat switching: number keys 1-5 while seated swap to an EMPTY seat without
--- leaving the vehicle (exit + re-enter in the same tick; the orbit camera is
--- anchored to the hull, so the swap is visually seamless).
+-- Seat switching: number keys 1 and 2 while seated move to an empty seat
+-- without leaving the vehicle (exit and re-enter in the same tick). The orbit
+-- camera is anchored to the hull, so the swap is visually seamless.
 hook.Add( "PlayerButtonDown", "contention_heli_seatkeys", function( ply, button )
+	if not IsValid( ply ) or not ply:Alive() or not ply:InVehicle() then return end
 	-- EARLY BAIL (build 99 live: "still present... could that be because
-	-- pods actually have eject animations that take time?"): the SDK
-	-- source (vehicle_prisoner_pod.cpp) finds the class's exit gate, NOT
-	-- an animation: CanExitVehicle demands GetLocalAngularVelocity() be
-	-- EXACTLY zero, and this hull is SetAngles'd every tick, so a
-	-- turning hull denies the engine's USE-exit press after press until
-	-- a no-rotation tick happens to land (the deny path even plays the
-	-- use-deny sound; a burning hull with the limp wobble could be
-	-- denied indefinitely). The bail is OURS now: player:ExitVehicle()
-	-- is the direct driver release - the seat keys already prove it
-	-- bypasses the gate (their swaps unseat instantly at speed) -
-	-- and PlayerLeaveVehicle keeps doing repositioning + inheritance +
-	-- the pre-warmed grace. The engine's own same-tick USE-exit is
-	-- idempotent once the seat is empty.
+	-- pods actually have eject animations that take time?"). The SDK source
+	-- (`vehicle_prisoner_pod.cpp`) finds the class exit condition, not an
+	-- animation. `CanExitVehicle` requires `GetLocalAngularVelocity()` to be
+	-- exactly zero, and this hull calls `SetAngles` every tick. A turning hull
+	-- therefore denies the engine USE-exit press after press until a tick with
+	-- no rotation occurs (the deny path also plays the use-deny sound, so a
+	-- burning hull with the climb-limit wobble can be denied indefinitely).
+	-- The bail is now the gamemode's: `player:ExitVehicle()` is the direct
+	-- driver release. The seat keys prove that it bypasses the condition
+	-- (their swaps unseat instantly at speed). `PlayerLeaveVehicle` still does
+	-- the repositioning, the inheritance, and the pre-armed grace. The engine
+	-- same-tick USE-exit is idempotent after the seat is empty.
 	if button == KEY_E then
 		local seat = ply:GetVehicle()
 		local body = IsValid( seat ) and seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
@@ -1153,27 +1161,30 @@ hook.Add( "PlayerButtonDown", "contention_heli_seatkeys", function( ply, button 
 	ply:EnterVehicle( target )
 end )
 
--- EDJECTION (Frostbite model): the grace book (EJECT_GRACE /
--- HELI_EJECT_GRACE, shared with the Think pre-arm) makes the ejected
--- pair no-collide for HELI_EJECT_GRACE seconds after a bail - rules
--- only refresh on an explicit CollisionRulesChanged, hence the calls at
--- grace open, at expiry, and at the Think pre-arm's grant birth
--- (report: "after i bail i can see heli bumping into me midair and
--- stopping consecutively"; build 99 live: the grant is now also
--- PRE-WARMED for every seated occupant, so the unseat lands inside an
--- already-graced pair whatever the transaction timing is). The
--- roadkill quirk stays real after the lapse; parts (RigParts) lists
--- every solid of the rig the ejectee must slip through
+-- EJECTION (Frostbite model): the grace table (`EJECT_GRACE` /
+-- `HELI_EJECT_GRACE`, shared with the Think pre-arm) makes the ejected pair
+-- no-collide for `HELI_EJECT_GRACE` seconds after a bail. The rules refresh
+-- only on an explicit `CollisionRulesChanged`, so the code calls it at grace
+-- start, at expiry, and at the Think pre-arm grant start. (Report: "after i
+-- bail i can see the helicopter bumping into me midair and stopping
+-- consecutively"; build 99 live: the grace is also pre-armed for every seated
+-- occupant, so the unseat starts inside an active grace pair whatever the
+-- transaction timing is.) The vehicle can hit the rider after the grace
+-- period. `parts` (`RigParts`) lists every solid of the rig that the ejectee
+-- must pass through.
 hook.Add( "ShouldCollide", "contention_heli_eject_grace", function( a, b )
 	local g = EJECT_GRACE[ a ] or EJECT_GRACE[ b ]
 	if not g or g.expiry <= CurTime() then return end
-	local ply = a
-	local other = b
-	if not EJECT_GRACE[ a ] then
-		ply = b
-		other = a
-	end
+	local other = EJECT_GRACE[ a ] and b or a
 	if g.parts[ other ] then return false end
+end )
+
+hook.Add( "PlayerDisconnected", "contention_heli_eject_cleanup", function( ply )
+	EJECT_GRACE[ ply ] = nil
+end )
+
+hook.Add( "PlayerDeath", "contention_heli_eject_death", function( ply )
+	EJECT_GRACE[ ply ] = nil
 end )
 
 -- Exit repositioning: drop exiting players OUTSIDE the hull so they never
@@ -1195,15 +1206,15 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 	if not exitSpot then return end
 
 	local seatPos = vehicle:GetPos()
-	-- The offsets live in the HULL'S LOCAL frame: a pitched or rolled
-	-- hull ROTATES that frame, and the world spot can land half-inside
-	-- the collision mesh (live build 91 report: "i feel like the hull
-	-- collides with me for a sec" - the no-collide grace then hides
-	-- the overlap until expiry (0.4s then, 1.4s now), and the solver POPS the rider out at
-	-- grace close instead). Widen the spot along the planar axis it
-	-- already leans outside of, by a player capsule radius + slack:
-	-- outside in the ROTATED local frame is provably outside the
-	-- rotated hull at ANY attitude (the OBB's faces rotate with it)
+	-- The offsets are in the hull local frame. A pitched or rolled hull
+	-- rotates that frame, and the world position can land partly inside the
+	-- collision mesh (live build 91 report: "i feel like the hull collides with
+	-- me for a sec"). The no-collide grace then hides the overlap until expiry
+	-- (0.4 seconds then, 1.4 seconds now), and the solver pushes the rider out
+	-- when the grace ends. Widen the position along the planar axis where it
+	-- already leans outside, by a player capsule radius plus slack. A point
+	-- outside the rotated local frame is outside the rotated hull at any
+	-- attitude because the OBB faces rotate with it.
 	local lv = Vector( exitSpot.pos.x, exitSpot.pos.y, exitSpot.pos.z )
 	local mins, maxs = body:OBBMins(), body:OBBMaxs()
 	local pad = 18
@@ -1227,19 +1238,18 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 		if IsValid( vphys ) then hullVel = vphys:GetVelocity() end
 	end
 
-	-- grace open: this pair stops colliding from the bail frame itself
-	-- (usually already pre-warmed by the Think loop - this path stays
-	-- authoritative, re-stamping the grant with the FULL RIG parts:
-	-- hull + this seat + every other pod aboard; the old {hull, seat}
-	-- pair left the second pod solid on the ejectee)
-	EJECT_GRACE[ ply ] = { expiry = CurTime() + HELI_EJECT_GRACE, parts = RigParts( body, vehicle ) }
+	-- Grace start: this pair stops colliding from the bail frame (usually
+	-- already pre-armed by the Think loop; this path remains authoritative and
+	-- sets the grant with the full rig parts: hull, this seat, and every other
+	-- pod aboard. The old `{hull, seat}` pair left the second pod solid to the
+	-- ejectee).
+	EJECT_GRACE[ ply ] = { body = body, expiry = CurTime() + HELI_EJECT_GRACE, parts = RigParts( body, vehicle ) }
 	ply:CollisionRulesChanged()
 	body:CollisionRulesChanged()
-	-- grace close: flip the rules back for both ends (the seat or the
-	-- hull may have died meanwhile - Explode tears hulls away fast).
-	-- Seated ex-riders are skipped, never torn down: if this timer
-	-- fires while a rider re-seated within the window, their
-	-- pre-warmed grant must survive
+	-- Grace end: restore the collision rules for both ends. The seat or the
+	-- hull may have died in the meantime; `Explode` removes hulls quickly.
+	-- Seated former riders are skipped, not removed: if this timer fires after
+	-- a rider re-seated within the window, the pre-armed grace must survive.
 	timer.Simple( HELI_EJECT_GRACE, function()
 		if not IsValid( ply ) or ply:InVehicle() then return end
 		EJECT_GRACE[ ply ] = nil
@@ -1250,33 +1260,35 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 	timer.Simple( 0, function()
 		if not IsValid( ply ) or ply:InVehicle() then return end
 		ply:SetPos( pos )
-		-- 100% velocity inheritance (Frostbite): an exiting rider leaves
-		-- with the hull's speed exactly - no authored up-kick, no damping
-		-- (the 0.7x + 120 shape made bail exits feel like catapult shots
-		-- and left the hull able to plow the slower ejectee). A calm hull
-		-- inherits its near-zero velocity, i.e. the exit is untouched
+		-- 100% velocity inheritance (Frostbite): an exiting rider leaves with
+		-- the exact hull speed. There is no added upward velocity and no
+		-- damping. The old 0.7x plus 120 shape made bail exits feel like
+		-- catapult launches and let the hull hit the slower ejectee. A calm
+		-- hull passes its near-zero velocity, so the exit is unchanged.
 		ply:SetVelocity( hullVel )
 	end )
 end )
 
--- IMPACT MATH (quirk 9, Frostbite model): every WORLD contact the hull
--- makes is interpreted here - a contact GROUNDS the hull and/or DAMAGES
--- it by the NORMAL impact velocity (|velocity . surface normal|) against
--- a per-SURFACE gate: FLIGHT.impactSpeed for deck contacts, the lower
--- FLIGHT.impactWallSpeed for wall-brush (building) sides - split on the
--- contact normal's up fraction (|n.z| < 0.5 reads as a wall) - scaled by
--- the hull's attitude (gear-first deck contacts receive the dedicated landing
--- allowance; tilted = 2.5x, flipped = 4x) times the wall surface multiplier
--- (build 95 report: wall smashes register sooner AND pay less overall). This replaces the old
--- speed-band arrival gate AND ENT:CrashArrive: both were Think-probe
--- fiction that could ground (or refuse to ground) a hull a full band's
--- width away from its real contact. One-shot per burst via the 0.1s
--- impact-deafness window (multi-contact impacts read as several events
--- in a single tick). Damage runs THROUGH the regular vehicle funnel
--- (TakeDamage -> contention_vehiclehealth -> ApplyDamage -> Explode at
--- zero hp), so a hot hull destroys itself on its own contact.
--- Player/prop/entity contacts are skipped entirely: the world is the
--- only judge (entity accosts resolve as physics, never as crash damage)
+-- IMPACT MATH (known issue 9, Frostbite model). Every world contact that the
+-- hull makes is interpreted here. A contact grounds the hull and/or damages it
+-- by the normal impact velocity (`|velocity . surface normal|`) against a
+-- per-surface threshold: `FLIGHT.impactSpeed` for deck contacts and the lower
+-- `FLIGHT.impactWallSpeed` for wall contacts (building sides). The code splits
+-- the two surface types by the vertical component of the contact normal
+-- (`|n.z| < 0.5` is a wall). The damage is scaled by hull attitude: gear-first
+-- deck contacts receive the landing allowance; tilted contacts cost 2.5 times
+-- more, and flipped contacts cost 4 times more. The wall surface multiplier
+-- also applies (build 95 report: wall impacts register sooner and cost less
+-- overall). This replaces the old speed-band arrival check and
+-- `ENT:CrashArrive`; both used `Think` probes that could ground or refuse to
+-- ground a hull a full band width from its real contact. The code applies one
+-- hit for each burst through the 0.1-second impact ignore window (a
+-- multi-contact impact sends several events in one tick). Damage goes through
+-- the standard vehicle damage handler (`TakeDamage` ->
+-- `contention_vehiclehealth` -> `ApplyDamage` -> `Explode` at zero health), so
+-- a fast hull destroys itself on its own contact. Player, prop, and entity
+-- contacts are skipped: the world is the only source of crash damage, and
+-- entity contacts use physics only.
 function ENT:PhysicsCollide( data )
 	-- contacts BEFORE the first Think mean nothing: its spawn verdict
 	-- owns grounding from there on (and its spawn snap handles the
@@ -1292,10 +1304,10 @@ function ENT:PhysicsCollide( data )
 	local nv = math.abs( data.OurOldVelocity:Dot( data.HitNormal ) )
 	local pilot = self:GetOccupant( 1 )
 	local pilotLive = IsValid( pilot ) and pilot:Alive() or false
-	-- WALL vs DECK: the contact normal's up fraction separates a building
-	-- side from a deck slab. Build 95 live report drove the split in BOTH
-	-- directions: building smashes must register (the deck threshold sat
-	-- too high for wall arrivals) AND wall hits must deal less overall.
+	-- WALL vs DECK: the vertical component of the contact normal separates a
+	-- building side from a deck slab. Build 95 live report required the split
+	-- in both directions: building impacts must register (the deck threshold
+	-- was too high for wall arrivals), and wall hits must cause less damage.
 	local upFrac = data.HitNormal.z
 	local wall = math.abs( upFrac ) < 0.5
 	local upDot = self:GetUp().z
@@ -1311,31 +1323,19 @@ function ENT:PhysicsCollide( data )
 	end
 	local gate = gearLanding and FLIGHT.gearLandingSpeed or ( wall and FLIGHT.impactWallSpeed or FLIGHT.impactSpeed )
 
-	-- PILOT AUTHORITY over contacts: a JUMP-held pilot is powering OUT of
-	-- a GRAZING touch only. The old gate freed EVERYTHING while the climb
-	-- key was down - the report "smashed into buildings a couple of times
-	-- with no damage received, damage only showed up after flying for a
-	-- prolonged period" was THIS branch eating every hot arrival off a
-	-- hand still resting on the climb key; a real hit damages now even
-	-- jump-held (the powered-out grace keeps covering grazes)
+	-- PILOT AUTHORITY over contacts: a pilot who holds `JUMP` is powering out
+	-- of a light touch only. The old check released everything while the climb
+	-- key was down. The report "smashed into buildings a couple of times with
+	-- no damage received, damage only showed up after flying for a prolonged
+	-- period" came from this branch, which ignored every fast arrival while a
+	-- hand rested on the climb key. A real hit now causes damage even with
+	-- `JUMP` held (the powered-out grace still covers light touches).
 	local pilotJumps = pilotLive and pilot:KeyDown( IN_JUMP )
-	local pilotDucks = pilotLive and pilot:KeyDown( IN_DUCK )
 	if pilotJumps and nv < FLIGHT.impactSpeed then return end
 	if nv < gate then
-		-- free roll-in (under safe-landing speed for the surface, or a
-		-- gentle skid): grounding hands the hull to engine physics;
-		-- velocity is left exactly as the solver left it after absorbing
-		-- the contact
-		self.conLastImpact = now
-		self:SetGrounded( true )
-		return
-	end
-
-	-- a DUCK-held pilot owns a hard controlled descent to the DECK - it
-	-- may slam the gear plane but does not crash; the waiver is grazed-
-	-- scoped now (the old branch also waived hot wall smashes, which is
-	-- not a descent)
-	if pilotDucks and nv < FLIGHT.impactSpeed then
+		-- Light touch (below the safe landing speed for the surface, or a
+		-- gentle skid): grounding gives the hull to engine physics. The
+		-- velocity stays as the solver left it after the contact.
 		self.conLastImpact = now
 		self:SetGrounded( true )
 		return
@@ -1348,120 +1348,51 @@ function ENT:PhysicsCollide( data )
 	elseif upDot <= 0.7 then
 		mult = FLIGHT.impactTiltMult
 	end
-	-- wall hits pay the extra surface multiplier (their ask: building
-	-- brush impacts register but stay softer than a deck pancake)
+	-- Wall hits use the extra surface multiplier (the requirement: building
+	-- impacts register but cause less damage than a deck impact).
 	if wall then mult = mult * FLIGHT.impactWallMult end
 	local dmg = ( nv - gate ) * ( gearLanding and FLIGHT.gearLandingDmgPerU or FLIGHT.crashDmgPerU * mult )
-	print( string.format( "[Contention] Heli impact: %.0f u/s vs %s (mult %.2fx), %.0f damage.",
+	print( string.format( "[Contention] Helicopter impact: %.0f u/s vs %s (mult %.2fx), %.0f damage.",
 		nv, gearLanding and "gear" or ( wall and "wall" or "deck" ), mult, dmg ) )
 	self:TakeDamage( dmg, self, self )
-	-- the funnel may have Exploded + removed the hull inside TakeDamage
+	-- The damage handler may have called `Explode` and removed the hull inside
+	-- `TakeDamage`.
 	if not IsValid( self ) then return end
 	self:SetGrounded( true )
 end
 
--- Blast response (build 88, live "blast a parked hull hard - stays in
--- place"): engine explosion impulses are mass-scaled against ~100kg
--- props, so on a 2400 kg hull they read as pokes (the hull genuinely
--- did not move). DMG_BLAST hits on a REGISTERED vehicle get a real
--- toss: the impact force's direction turns into a blast-kick impulse
--- applied AT the damage position (torque included - real detonations
--- tip as well as shove). Kick scales with the damage dealt (u/s of
--- toss per point, capped). Build 91 live report "heli RPG doesn't do
--- any damage": the vehicle funnel (contention_vehiclehealth) RETURNS
--- TRUE on every live-vehicle hit, which ends GMod's EntityTakeDamage
--- chain on the spot - anything registered after it (this hook, once)
--- never ran for OWN-TEAM hits (the funnel's friendly-fire gate) and
--- sometimes not for enemy hits. Registered with a priority so it runs
--- FIRST, and same-team blast damage is carried by the exact mirror of
--- the funnel's own gate (so the funnel can never apply the same hit
--- twice; the funnel's gate-true branch blocks WITHOUT applying).
--- Build 92 report fixed the scope: the carry used to fire on the heli
--- class only - "Heli RPG still does not damage towards OTHER vehicles"
--- - so it now uses the registry (any registered hull: heli, APC, jeep).
--- Build 93 report "neutral heli rockets a Resistance APC, no damage":
--- the carry routed through CON.Vehicles.ApplyDamage, which honors the
--- 2s fresh-spawn grace for EVERYTHING (build 88 parked hull repro made
--- contact-damage during spawn-settle skip, but the code skips any
--- damage) - so a rocket into a just-raised hull died silently. A
--- remote detonation is NOT settle contact: the carry now applies the
--- book directly off the gamemode's own registry table and clears the
--- grace stamp, so later hits route through the funnel normally.
+-- Apply blast knockback on PostEntityTakeDamage so it never races
+-- contention_vehiclehealth's return true and respects friendly-fire rules.
 local HELI_BLAST_KICK_VPS = 1.5	-- u/s of toss per point of blast damage
-hook.Add( "EntityTakeDamage", "contention_heli_blasttoss", function( target, dmginfo )
-	if not IsValid( target ) or not CON.Vehicles.IsLive( target ) then return end
-	if not dmginfo:IsDamageType( DMG_BLAST ) then return end
-	local phys = target:GetPhysicsObject()
+hook.Add( "PostEntityTakeDamage", "contention_heli_blasttoss", function( target, dmginfo )
+	if not IsValid( target ) or not dmginfo:IsDamageType( DMG_BLAST ) then return end
+	local veh = CON.Vehicles.IsLive( target ) and target or nil
+	if not veh and target.GetNWEntity then
+		local parent = target:GetNWEntity( "con_vehicle" )
+		if IsValid( parent ) and CON.Vehicles.IsLive( parent ) then veh = parent end
+	end
+	if not veh then return end
+	local attacker = dmginfo:GetAttacker()
+	local owner = veh:GetNWInt( "con_owner", 0 )
+	if owner ~= 0 and CON.IsPlayer( attacker ) and attacker:Team() == owner then return end
+	local physEnt = IsValid( veh.engine ) and veh.engine or target
+	local phys = physEnt:GetPhysicsObject()
 	if not IsValid( phys ) then return end
 	local dmg = dmginfo:GetDamage()
 	if dmg <= 0 then return end
-	local attacker = dmginfo:GetAttacker()
-	local st = CON.Vehicles.Live[ target ]
-	if CON.IsPlayer( attacker ) and attacker:Team() == target:GetNWInt( "con_owner", 0 ) then
-		if st then
-			st.graceUntil = nil
-			st.hp = st.hp - dmg
-			target:SetNWFloat( "con_vhp", math.max( st.hp, 0 ) )
-			if st.hp <= 0 then
-				print( string.format(
-					"[Contention] Vehicle %s destroyed (%.0f dmg from %s, inflictor %s, type %s)",
-					tostring( st.type ), dmg, tostring( attacker ),
-					tostring( dmginfo:GetInflictor() ), tostring( dmginfo:GetDamageType() ) ) )
-				CON.Vehicles.Explode( target, "damage" )
-			else
-				if dmg >= st.max * 0.25 then
-					print( string.format(
-						"[Contention] Vehicle %s took a heavy hit (%.0f dmg from %s, type %s)",
-						tostring( st.type ), dmg, tostring( attacker ),
-						tostring( dmginfo:GetDamageType() ) ) )
-				end
-				local fx = EffectData()
-				fx:SetOrigin( target:WorldSpaceCenter() )
-				fx:SetNormal( Vector( 0, 0, 1 ) )
-				fx:SetScale( 0.6 )
-				util.Effect( "MuzzleFlash", fx )
-			end
-		end
-	end
 	local dir = dmginfo:GetDamageForce()
 	if dir:LengthSqr() <= 0 then dir = Vector( 0, 0, 1 ) else dir:Normalize() end
 	local dv = math.min( HELI_BLAST_KICK_VPS * dmg, 200 )
 	phys:ApplyForceOffset( dir * ( phys:GetMass() * dv ), dmginfo:GetDamagePosition() )
-end, 100 )
-
--- Quirk #11 direct guarantee (build 96 live: a wall-smash hull exploded
--- and the PILOT WALKED AWAY, quirk 11 exists precisely so this cannot
--- happen). The hull's death sweep (funnel-side, sv_vehicles) clears the
--- registry and re-hurts its riders through the same EntityTakeDamage
--- chain with THE HULL AS THE ATTACKER and con_vhp already stamped 0 -
--- which link dropped that 10000-dmg call was never pinned (the
--- gamemode's own PlayerShouldTakeDamage rules statically allow a
--- vehicle attacker). The kill is pinned
--- here instead, at the head of the chain, judged by the one marker the
--- sweep cannot fail to leave: hull class + hull hp at 0 + a player
--- target. A live hull's own contact damage lands on the VEHICLE, never
--- on a player, so this cannot false-fire on healthy hulls.
-hook.Add( "EntityTakeDamage", "contention_heli_riderdeath", function( target, dmginfo )
-	if not SERVER or not IsValid( target ) or not target:IsPlayer() then return end
-	local att = dmginfo:GetAttacker()
-	if not IsValid( att ) or att:GetClass() ~= "contention_veh_heli" then return end
-	if att:GetNWFloat( "con_vhp", -1 ) > 0 then return end
-	if dmginfo:GetDamage() < 1000 then return end
-	-- the sweep fires per rider; Kill() is deterministic regardless of
-	-- what any downstream channel does with the damage. Priority 100:
-	-- same head-of-chain placement the blast hook argues for - a hook
-	-- that returns true for the rider before us eats this call sight
-	-- unseen
-	target:Kill()
-end, 100 )
+end )
 
 function ENT:OnRemove()
-	-- out-of-band removal backstop (quirk #11): the system's own teardowns
-	-- (Explode, round Cleanup) clear the registry entry BEFORE Remove(),
-	-- so a live entry here means engine-side destruction - the case the
-	-- death watch only logs aloud. Riders die with the hull instead of
-	-- being ejected at the blast site; idempotent with the Explode kill
-	-- (they are already dead by then).
+	-- Out-of-band removal backstop (known issue 11): the system's own removals
+	-- (`Explode`, round `Cleanup`) clear the registry entry before `Remove()`.
+	-- A live entry here therefore means engine-side destruction, the case that
+	-- the death watch only logs. Riders die with the hull instead of being
+	-- ejected at the blast site. The check is idempotent with the `Explode`
+	-- kill (they are already dead at that point).
 	if CON.Vehicles.IsLive( self ) then
 		KillPodRiders( self )
 	end

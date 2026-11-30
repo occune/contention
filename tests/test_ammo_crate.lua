@@ -1,4 +1,4 @@
--- Ammo crates use finite resupply sounds and ignore allied damage.
+-- Ammunition crates use finite resupply sounds and ignore allied damage.
 SERVER=true
 function AddCSLuaFile() end
 function IsValid(v) return type(v)=='table' and not v.invalid end

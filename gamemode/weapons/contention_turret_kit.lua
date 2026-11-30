@@ -10,7 +10,8 @@ SWEP.Spawnable = false
 SWEP.Slot = 2
 SWEP.SlotPos = 1
 SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
+SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
 function SWEP:Initialize()
@@ -56,11 +57,11 @@ function SWEP:PrimaryAttack()
 	turret:SetHealth( 350 )
 
 	turret:SetNWInt( "con_owner", ply:Team() )
-	-- Match active antlion teams immediately, before the periodic sweep.
+	-- Match the active antlion teams immediately, before the periodic scan.
 	if CON.TurretRelations then CON.TurretRelations() end
-	-- placer bookkeeping travels on plain fields: the EntityRemoved hook
-	-- (sv_gamemode) reads these after the NPC dies/expires/gets swept -
-	-- NWtables are not guaranteed readable in that hook
+	-- The placer record travels on plain fields. The `EntityRemoved` hook
+	-- (`sv_gamemode.lua`) reads these fields after the NPC dies, expires, or
+	-- is removed. Network tables are not guaranteed readable in that hook.
 	turret.conContention = ply
 
 	local lifetime = CON.GetConfig( "TurretLifetime", 240 )

@@ -18,7 +18,8 @@ SWEP.DrawCrosshair = true
 SWEP.ContentionGun = true
 
 SWEP.HoldType = "rpg"
-SWEP.ViewModel = "models/weapons/v_rpg.mdl"
+SWEP.ViewModel = "models/weapons/c_rpg.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_rocket_launcher.mdl"
 
 SWEP.Primary = {
@@ -95,7 +96,7 @@ function SWEP:PrimaryAttack()
 	rocket:SetPos( ply:GetShootPos() + dir * 40 )
 	rocket:SetAngles( dir:Angle() )
 	rocket:Spawn()
-	-- Damage must be seeded AFTER Spawn so an engine default can't clobber
+	-- Damage must be seeded after `Spawn`, so an engine default cannot replace
 	-- it (the Facepunch reproduction is identical: Lua-spawned rpg_missile
 	-- detonates silently until m_flDamage is set).
 	rocket:SetSaveValue( "m_flDamage", ROCKET_DAMAGE )

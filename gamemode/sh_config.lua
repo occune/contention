@@ -1,4 +1,4 @@
--- Central config for the Contention gamemode.
+-- Central configuration for the Contention gamemode.
 
 CONTENTION = CONTENTION or {}
 CON = CONTENTION
@@ -37,8 +37,8 @@ CON.Config = {
 	CaptureLinkDist = 1400, -- spawn points bind to capture points within this distance
 
 	-- Respawns
-	RespawnDelay = 4,
-	AutoDeployExtra = 8, -- auto-pick a point this long after the initial delay expires
+	RespawnDelay = 4, -- bot respawn and minimum time before deployment
+	RespawnMenuDelay = 10, -- seconds after death before the human deploy menu
 
 	-- Vehicles
 	VehicleRespawnTime = 40,
@@ -52,7 +52,7 @@ CON.Config = {
 	AmmoCrateHealth = 100,
 	GunshipDuration = 90,
 
-	-- Assault stim
+	-- Assault stimulant
 	StimDuration = 8,
 	StimCooldown = 22,
 

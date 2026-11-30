@@ -11,12 +11,31 @@ local function ownerColor( owner, alpha )
 	return Color( 220, 220, 220, alpha )
 end
 
-hook.Add( "PostDrawTranslucentRenderables", "contention_flags", function( bDepth, bSkybox )
-	if bSkybox then return end
+local cachedCaptures, cachedBeacons, cachedVehicles = {}, {}, {}
+local nextWorldScan = 0
 
+local function refreshWorldVisuals()
+	local now = CurTime()
+	if now < nextWorldScan then return end
+	nextWorldScan = now + 0.25
+	cachedCaptures = ents.FindByClass( "contention_capture_point" )
+	cachedBeacons = ents.FindByClass( "contention_respawn_beacon" )
+	local vehicles = {}
+	for _, cls in ipairs( { "prop_vehicle_jeep", "contention_veh_apc", "contention_veh_heli" } ) do
+		for _, veh in ipairs( ents.FindByClass( cls ) ) do
+			vehicles[ #vehicles + 1 ] = veh
+		end
+	end
+	cachedVehicles = vehicles
+end
+
+hook.Add( "PostDrawTranslucentRenderables", "contention_flags", function( bDepth, bSkybox )
+	if bDepth or bSkybox then return end
+
+	refreshWorldVisuals()
 	local isEditing = CON.EditorClient and CON.EditorClient.open or false
 
-	for _, cp in ipairs( ents.FindByClass( "contention_capture_point" ) ) do
+	for _, cp in ipairs( cachedCaptures ) do
 		if IsValid( cp ) then
 			local owner = cp:GetNWInt( "con_owner", 0 )
 			local contested = cp:GetNWBool( "con_contested", false )
@@ -43,7 +62,7 @@ hook.Add( "PostDrawTranslucentRenderables", "contention_flags", function( bDepth
 		end
 	end
 
-	for _, b in ipairs( ents.FindByClass( "contention_respawn_beacon" ) ) do
+	for _, b in ipairs( cachedBeacons ) do
 		if IsValid( b ) then
 			local pos = b:GetPos() + Vector( 0, 0, 4 )
 			local col = ownerColor( b:GetNWInt( "con_owner", 0 ), 200 )
@@ -53,30 +72,29 @@ hook.Add( "PostDrawTranslucentRenderables", "contention_flags", function( bDepth
 	end
 
 	-- vehicle ownership beam: these bodies can be someone's, or nobody's.
-	-- An UNCLAIMED vehicle marker raises a genuinely neutral vehicle (owner
-	-- 0) - the old silent def-team promotion read "unteammed marker" as
-	-- "Resistance jeep" / "Combine APC" with no way to tell from outside,
-	-- so a tester watching bots hunt it called it "the neutral jeep" when
-	-- it had actually been enemy-owned all along. White beam = neutral.
-	for _, cls in ipairs( { "prop_vehicle_jeep", "contention_veh_apc", "contention_veh_heli" } ) do
-		for _, veh in ipairs( ents.FindByClass( cls ) ) do
-			if IsValid( veh ) then
-				local pos = veh:GetPos() + Vector( 0, 0, 10 )
-				local col = ownerColor( veh:GetNWInt( "con_owner", 0 ), 170 )
-				render.SetMaterial( beamMat )
-				render.DrawBeam( pos, pos + Vector( 0, 0, 130 ), 6, 0, 1, col )
-			end
+	-- An unclaimed vehicle marker raises a neutral vehicle (owner 0). The
+	-- old silent default-team promotion read "unteamed marker" as "Resistance
+	-- jeep" or "Combine APC" with no external indication. A tester who
+	-- watched bots attack it called it "the neutral jeep" when the vehicle
+	-- had been enemy-owned the whole time. A white beam means neutral.
+	for _, veh in ipairs( cachedVehicles ) do
+		if IsValid( veh ) then
+			local pos = veh:GetPos() + Vector( 0, 0, 10 )
+			local col = ownerColor( veh:GetNWInt( "con_owner", 0 ), 170 )
+			render.SetMaterial( beamMat )
+			render.DrawBeam( pos, pos + Vector( 0, 0, 130 ), 6, 0, 1, col )
 		end
 	end
 
-	-- editor markers: MUST stay visible at all times while Zeus is open -
-	-- through walls, at any distance, from ANY angle. Drawn from the
-	-- SERVER-STREAMED marker list (CON.EditorClient.markers): point-typed
-	-- capture/spawn markers are un-networked while outside the body's PVS,
-	-- so ents.FindByClass rendered empty there (live report: only vehicle
-	-- spheres showed). Each marker gets a solid SPHERE at its base (vertical
-	-- beams are nearly invisible when the flycam looks straight down - live
-	-- report) plus a tall colored beam; everything draws IgnoreZ.
+	-- Editor markers must stay visible at all times while the map editor is
+	-- open: through walls, at any distance, and from any angle. The code draws
+	-- them from the server stream in `CON.EditorClient.markers`. Capture and
+	-- spawn markers have no network presence while they are outside the PVS
+	-- of the player body, so `ents.FindByClass` rendered nothing there (live
+	-- report: only the vehicle spheres appeared). Each marker receives a solid
+	-- sphere at its base and a tall colored beam. A vertical beam is nearly
+	-- invisible when the free camera looks straight down (live report).
+	-- Everything draws with `IgnoreZ`.
 	if isEditing then
 		cam.Start3D()
 		cam.IgnoreZ( true )

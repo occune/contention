@@ -1,6 +1,6 @@
 -- Finding C-6: the BotAllowed configuration now gates bot creation in
 -- CON.Bots.Sync. The editor bot spawner and the con_bots command both queue
--- their creation through that one entry point. The gate blocks creation
+-- their creation through that one entry point. The check blocks creation
 -- only: existing bots stay in play and removals keep working.
 CON = { TEAM_COMBINE = 1, TEAM_RESISTANCE = 2 }
 CON.Config = { BotAllowed = true }
@@ -56,7 +56,7 @@ queuedSimple = 0
 CON.Bots.Sync()
 assert( queuedSimple == 3, "the pending target queues once BotAllowed allows creation" )
 
--- Existing bots survive a Sync while the gate is on.
+-- Existing bots survive a Sync while the check is on.
 CON.Config.BotAllowed = false
 CON.Bots.desired[ CON.TEAM_COMBINE ] = 3
 local bot = fakeBot( CON.TEAM_COMBINE )
@@ -65,7 +65,7 @@ queuedSimple = 0
 CON.Bots.Sync()
 assert( CON.Bots.bots[ bot ] ~= nil, "existing bots are not removed by the gate" )
 
--- Removal still works while the gate is on: dropping the target kicks the excess.
+-- Removal still works while the check is on: dropping the target kicks the excess.
 CON.Bots.desired[ CON.TEAM_COMBINE ] = 0
 local kicked = 0
 bot.Kick = function() kicked = kicked + 1 end

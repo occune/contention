@@ -1,14 +1,16 @@
 AddCSLuaFile()
 
--- Assault/Medic medkit. Hold LMB on a teammate (or yourself, half rate) to heal.
+-- Assault and Medic medical kit. Hold the left mouse button on a teammate
+-- (or on yourself at half rate) to heal.
 
-SWEP.PrintName = "Medkit"
+SWEP.PrintName = "Medical Kit"
 SWEP.Author = "contention"
 SWEP.Base = "weapon_base"
 SWEP.Category = "Contention Tools"
 SWEP.Spawnable = false
 SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/v_physcannon.mdl"
+SWEP.ViewModel = "models/weapons/c_physcannon.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_physcannon.mdl"
 
 -- Minimal shared tables: the engine's weapon_base consults them on BOTH
@@ -29,9 +31,10 @@ function SWEP:Deploy()
 end
 
 function SWEP:PrimaryAttack()
-	-- Keep the fire gate + viewmodel animation shared so prediction runs
-	-- matching code on both realms; without this override the client-side
-	-- weapon falls back to the engine's generic attack and fires bullets.
+	-- Keep the fire condition and the viewmodel animation shared, so
+	-- prediction runs the same code on both realms. Without this override,
+	-- the client weapon falls back to the generic engine attack and fires
+	-- bullets.
 	self:SetNextPrimaryFire( CurTime() + self.Primary.Delay )
 
 	if not SERVER then return end
@@ -42,7 +45,7 @@ function SWEP:PrimaryAttack()
 	local remain = self:GetNWInt( "con_med", 0 )
 	if remain <= 0 then
 		ply:StripWeapon( "contention_medkit" )
-		CON.Chat( ply, "Medkit depleted." )
+		CON.Chat( ply, "Medical kit depleted." )
 		return
 	end
 

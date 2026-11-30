@@ -1,4 +1,5 @@
--- HUD: tickets, timer, flag strip, health/ammo, vehicle HP, beams FX, notices.
+-- HUD: tickets, timer, capture point strip, health and ammunition, vehicle
+-- health, beam effects, and notices.
 
 local beamMat = Material( "sprites/physbeam.vmt" )
 local beams = {}
@@ -12,7 +13,7 @@ net.Receive( "con_fx_beam", function()
 end )
 
 hook.Add( "PostDrawTranslucentRenderables", "contention_fx_beams", function( bDepth, bSkybox )
-	if bSkybox or #beams == 0 then return end
+	if bDepth or bSkybox or #beams == 0 then return end
 	local now = CurTime()
 	for i = #beams, 1, -1 do
 		local b = beams[ i ]
@@ -115,7 +116,7 @@ end
 -- tau charge and gun heat gauges draw backing+fill in one call, while
 -- the welder bar's fill lives inside a multi-state branch and uses the
 -- backing alone. The caller keeps its own width expression (some gauges
--- ceil, some don't).
+-- ceil, some do not).
 local function meterBacking( w, y, tall )
 	surface.SetDrawColor( 20, 20, 20, 180 )
 	surface.DrawRect( w / 2 - 140, y, 280, tall )
@@ -136,12 +137,20 @@ local function captureDesignation( cp )
 	return string.match( name, "([%a%d]+)%s*$" ) or "?"
 end
 
--- The capture zone the local player currently stands in (radius + a little
--- leeway, nearest first). Shared by the burn bar and the tick sound.
+-- The capture zone where the local player currently stands (radius plus a
+-- small margin, nearest first). Shared by the burn bar and the tick sound.
+local cachedCapturePoints = {}
+local nextCaptureScan = 0
+
 local function zoneTarget( lp )
+	local now = CurTime()
+	if now >= nextCaptureScan then
+		nextCaptureScan = now + 0.25
+		cachedCapturePoints = ents.FindByClass( "contention_capture_point" )
+	end
 	local ppos = lp:GetPos()
 	local best, bestD
-	for _, cp in ipairs( ents.FindByClass( "contention_capture_point" ) ) do
+	for _, cp in ipairs( cachedCapturePoints ) do
 		if IsValid( cp ) then
 			local cpos = cp:GetPos()
 			local d = Vector( ppos.x - cpos.x, ppos.y - cpos.y, 0 ):Length()
@@ -167,8 +176,8 @@ timer.Create( "contention_capture_tick", 0.4, 0, function()
 end )
 
 -- Vehicle HUD uses only registered Contention hulls and their seat backlinks.
--- The server books seat existence and occupancy on the hull; hidden pods do
--- not reliably expose their drivers to clients.
+-- The server records seat existence and occupancy on the hull. Hidden pods
+-- do not reliably show their drivers to clients.
 local vehicleRoles = {
 	apc = { "DRIVER", "GUNNER", "PASSENGER", "PASSENGER", "PASSENGER" },
 	heli = { "PILOT", "GUNNER" },
@@ -295,8 +304,8 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	-- waiting state was up, which silently deleted every other HUD element
 	-- with it: flag strip, objective icons, hints (live report: the capture
 	-- UI was "completely missing" - most of a bot-testing session is spent
-	-- holding for the population gate). The countdown draws whenever a round
-	-- end time exists; warmup keeps the icons and strip visible instead.
+	-- holding for the population threshold). The countdown draws whenever a
+	-- round end time exists. Warmup keeps the icons and the strip visible.
 	local endAt = GetGlobalFloat( "con_round_endat", 0 )
 	if endAt > 0 then
 		local left = math.max( endAt - CurTime(), 0 )
@@ -494,22 +503,22 @@ hook.Add( "HUDPaint", "contention_hud", function()
 
 	if not lp:Alive() then
 		local diedAt = lp:GetNWFloat( "con_diedat", 0 )
-		local respawnAfter = CON.GetConfig( "RespawnDelay", 4 )
+		local respawnAfter = CON.GetConfig( "RespawnMenuDelay", 10 )
 		local left2 = math.max( respawnAfter - ( CurTime() - diedAt ), 0 )
 		if diedAt > 0 and left2 > 0 then
-			draw.SimpleText( string.format( "Deploying in %.1f...", left2 ), "DermaLarge", w / 2, h * 0.5, Color( 255, 220, 160 ), TEXT_ALIGN_CENTER )
+			draw.SimpleText( string.format( "Deploy menu in %.1f...", left2 ), "DermaLarge", w / 2, h * 0.5, Color( 255, 220, 160 ), TEXT_ALIGN_CENTER )
 		else
 			draw.SimpleText( "Choose a spawn point and DEPLOY in the [F4] menu", "DermaDefault", w / 2, h * 0.5, Color( 255, 220, 160 ), TEXT_ALIGN_CENTER )
 		end
 	end
 
-	-- Stim tooltip --------------------------------------------------------------
-	-- ONE extract owns every stim read (live report: the old draw lived in
-	-- the SWEP, which only runs while the stim is HELD, so swapping to a gun
-	-- or climbing into a vehicle wiped the only indicator of an active
-	-- boost). The server con_stim NWBool spans the whole active window:
-	--   * stim running            -> "STIM ACTIVE - x.xs" + duration bar
-	--   * stim merely held, idle  -> ready / recharging read at the same spot
+	-- Stimulant tooltip ---------------------------------------------------------
+	-- One function reads every stimulant value. The old draw lived in the SWEP
+	-- and ran only while the player held the stimulant. A weapon swap or a
+	-- vehicle entry therefore removed the only indicator of an active boost.
+	-- The server `con_stim` network variable spans the full active window:
+	--   * stimulant active       -> "STIMULANT ACTIVE - x.xs" and a duration bar
+	--   * stimulant held, idle   -> ready or recharging text at the same spot
 	if lp:Alive() then
 		local active = lp:GetNWBool( "con_stim", false )
 		local wep = lp:GetActiveWeapon()
@@ -519,14 +528,14 @@ hook.Add( "HUDPaint", "contention_hud", function()
 			if active then
 				local left = math.max( lp:GetNWFloat( "con_stimends", 0 ) - CurTime(), 0 )
 				local frac = math.Clamp( left / math.max( CON.GetConfig( "StimDuration", 8 ), 0.01 ), 0, 1 )
-				draw.SimpleText( "STIM ACTIVE - " .. string.format( "%.1fs", left ), "DermaDefaultBold", w / 2, h - 170, col, TEXT_ALIGN_CENTER )
+				draw.SimpleText( "STIMULANT ACTIVE - " .. string.format( "%.1fs", left ), "DermaDefaultBold", w / 2, h - 170, col, TEXT_ALIGN_CENTER )
 				surface.SetDrawColor( 20, 20, 20, 180 )
 				surface.DrawRect( w / 2 - 120, h - 154, 240, 8 )
 				surface.SetDrawColor( 90, 200, 255, 230 )
 				surface.DrawRect( w / 2 - 118, h - 152, 236 * frac, 4 )
 			else
 				local left = math.max( lp:GetNWFloat( "con_stimready", 0 ) - CurTime(), 0 )
-				draw.SimpleText( left > 0 and ( "Stim: recharging - " .. string.format( "%.1fs", left ) ) or "Stim: ready",
+				draw.SimpleText( left > 0 and ( "Stimulant: recharging - " .. string.format( "%.1fs", left ) ) or "Stimulant: ready",
 					"DermaDefaultBold", w / 2, h - 170, col, TEXT_ALIGN_CENTER )
 			end
 		end
@@ -534,10 +543,10 @@ hook.Add( "HUDPaint", "contention_hud", function()
 
 	drawCenterNotices()
 
-	-- ammo / vehicle status
+	-- Ammunition and vehicle status
 	if lp:InVehicle() then
 		local seat = lp:GetVehicle()
-		local body = seat:GetNWEntity( "con_vehicle" )
+		local body = IsValid( vehicleBody ) and vehicleBody or seat:GetNWEntity( "con_vehicle" )
 		if not IsValid( body ) then body = seat end
 		local hp = body:GetNWFloat( "con_vhp", 0 )
 		local maxhp = body:GetNWFloat( "con_vhpmax", 1 )
@@ -583,10 +592,11 @@ hook.Add( "HUDPaint", "contention_hud", function()
 			local clip = wep:Clip1()
 			local at = wep:GetPrimaryAmmoType()
 			local reserve = ( at and at >= 0 ) and lp:GetAmmoCount( at ) or nil
-			-- named pool: mag-fed weapons plus engine classes (their ammo
-			-- table is real). Clip-only kits (vanilla medkit: empty ammo
-			-- name) draw the bare clip so they never a read a pool they
-			-- don't use, and no reload hint (the kit regenerates itself)
+			-- Named pool: magazine-fed weapons and engine classes (their
+			-- ammunition table is real). Clip-only kits (the vanilla medical
+			-- kit has an empty ammunition name) draw the bare clip, so they
+			-- never read a pool that they do not use. They also show no
+			-- reload hint because the kit regenerates itself.
 			local named = wep.Primary == nil or ( wep.Primary.Ammo ~= nil and wep.Primary.Ammo ~= "" )
 			if clip >= 0 then
 				if named and reserve then
@@ -595,16 +605,17 @@ hook.Add( "HUDPaint", "contention_hud", function()
 					-- reload help (mag-fed weapons only)
 					local clipMax = math.max( wep:GetMaxClip1(), 1 )
 					if clip <= math.ceil( clipMax * 0.25 ) and reserve > 0 then
-						draw.SimpleText( "LOW AMMO — press R", "DermaDefaultBold", w / 2, h - 140, Color( 255, 180, 60 ), TEXT_ALIGN_CENTER )
+						draw.SimpleText( "LOW AMMUNITION — press R", "DermaDefaultBold", w / 2, h - 140, Color( 255, 180, 60 ), TEXT_ALIGN_CENTER )
 					end
 				else
 					draw.SimpleText( tostring( clip ), "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
 				end
 			elseif wep:GetClass() == "weapon_frag" and reserve then
-				-- no-mag engine sidearm: the reserve IS the count (only
-				-- the frag opts in - ammo-less utility SWEPs report a
-				-- junk ammo type id, so a bare count there would show
-				-- another weapon's reserve, per the build-55 diag)
+				-- Engine sidearm without a magazine: the reserve is the
+				-- count. Only the grenade opts in. Utility SWEPs without
+				-- ammunition report an invalid ammunition type, so a bare
+				-- count there would show the reserve of another weapon
+				-- (build 55 diagnostic).
 				draw.SimpleText( tostring( reserve ), "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
 			end
 		end

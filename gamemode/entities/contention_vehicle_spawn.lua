@@ -1,4 +1,5 @@
--- Vehicle respawn point. Spawns and manages one of: jeep (Tau), APC, heli.
+-- Vehicle respawn point. It spawns and manages one of three vehicles: the
+-- jeep with the Tau Cannon, the APC, or the helicopter.
 
 AddCSLuaFile()
 
@@ -38,12 +39,13 @@ function ENT:Think()
 
 	local cooldown = self:GetNWFloat( "con_cooldown", 0 )
 	if not live and CurTime() >= cooldown then
-		-- ground guard: solid ground drop AND inside the playfield (same
-		-- gate placements must pass). The old 512u any-solid guard passed
-		-- inside the sealed void basins because basin FLOOR is solid - a
-		-- void marker dumped a vehicle in, which died at z -11128 one line
-		-- after spawn (live report). Refuse (loudly, once) until the marker
-		-- is moved or deleted.
+		-- Ground check: there must be solid ground below, and the position
+		-- must be inside the playfield (the same check that placements must
+		-- pass). The old 512-unit any-solid check passed inside the sealed
+		-- void basins because the basin floor is solid. A void marker placed
+		-- a vehicle there, and the vehicle died at z -11128 one line after
+		-- spawn (live report). Refuse the spawn with one warning until the
+		-- marker is moved or deleted.
 		local ok, why = CON.Vehicles.CanSpawnAt( self:GetPos() )
 		if not ok then
 			if not self.warnedSpawn then

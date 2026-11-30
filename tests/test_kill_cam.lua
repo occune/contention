@@ -102,6 +102,11 @@ CON.EditorClient = { open = true }
 assert( calc( ply, nil, nil, 90 ) == nil )
 CON.EditorClient = nil
 
+-- The deploy menu ends the kill camera.
+CON.Deploy = { open = true }
+assert( calc( ply, nil, nil, 90 ) == nil )
+CON.Deploy = nil
+
 -- A wall between the killer and the camera pulls the camera forward.
 traceHit = true
 view = assert( calc( ply, nil, nil, 90 ) )

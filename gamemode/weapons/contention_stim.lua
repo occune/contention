@@ -1,8 +1,9 @@
 AddCSLuaFile()
 
--- Assault stim: temporary run speed & reload speed boost with cooldown.
+-- Assault stimulant: a temporary run speed and reload speed boost with a
+-- cooldown.
 
-SWEP.PrintName = "Stim"
+SWEP.PrintName = "Stimulant"
 SWEP.Author = "contention"
 SWEP.Base = "weapon_base"
 SWEP.Category = "Contention Tools"
@@ -10,7 +11,8 @@ SWEP.Spawnable = false
 SWEP.Slot = 2
 SWEP.SlotPos = 2
 SWEP.HoldType = "pistol"
-SWEP.ViewModel = "models/weapons/v_toolgun.mdl"
+SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
 -- Minimal shared tables: the engine's weapon_base consults them on BOTH
@@ -47,7 +49,7 @@ function SWEP:PrimaryAttack()
 	local cooldown = CFG( "StimCooldown", 22 )
 	if CurTime() < ( ply.stimReadyAt or 0 ) then
 		local left = math.ceil( ( ply.stimReadyAt or 0 ) - CurTime() )
-		CON.Chat( ply, "Stim recharging (" .. left .. "s)." )
+		CON.Chat( ply, "Stimulant recharging (" .. left .. "s)." )
 		return
 	end
 
@@ -65,10 +67,10 @@ function SWEP:PrimaryAttack()
 
 	timer.Simple( CFG( "StimDuration", 8 ), function()
 		if not IsValid( ply ) then return end
-		-- ALWAYS clear the networked flag, dead or alive: the old early-return
-		-- left con_stim true forever after dying mid-boost, which read to the
-		-- HUD as a permanent stim. Dead players skip only the speed restore
-		-- (respawn re-applies the class speeds anyway).
+		-- Always clear the network flag, dead or alive. The old early return
+		-- left `con_stim` true after a death during the boost, and the HUD
+		-- then showed a permanent stimulant. Dead players skip only the speed
+		-- restore (the respawn applies the class speeds again).
 		ply:SetNWBool( "con_stim", false )
 		if not ply:Alive() then return end
 		if ply.conClass then
@@ -78,7 +80,7 @@ function SWEP:PrimaryAttack()
 		end
 	end )
 
-	CON.Chat( ply, "Stim active! Speed and reload boosted." )
+	CON.Chat( ply, "Stimulant active. Speed and reload boosted." )
 end
 
 function SWEP:SecondaryAttack()
@@ -89,14 +91,15 @@ function SWEP:SecondaryAttack()
 	local ply = self:GetOwner()
 	if not IsValid( ply ) then return end
 	local left = math.max( 0, math.ceil( ( ply.stimReadyAt or 0 ) - CurTime() ) )
-	CON.Chat( ply, left > 0 and ( "Stim recharging (" .. left .. "s)." ) or "Stim ready." )
+	CON.Chat( ply, left > 0 and ( "Stimulant recharging (" .. left .. "s)." ) or "Stimulant ready." )
 end
 
 if CLIENT then
 
--- The tooltip draws cl_hud.lua (both realms read the con_stim NWBool /
--- con_stimends float there), so NOTHING shows while the stim is merely
--- selected - a SWEP-side draw only works while held, which read as
--- "tooltip missing" the moment its user swapped to a gun (live report).
+-- The tooltip draws in `cl_hud.lua` (both realms read the `con_stim`
+-- network variable and the `con_stimends` float there). Nothing shows while
+-- the stimulant is only selected. A SWEP-side draw works only while the
+-- player holds the weapon, so the tooltip appeared missing as soon as the
+-- player swapped to a gun (live report).
 
 end -- CLIENT

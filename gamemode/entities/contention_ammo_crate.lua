@@ -1,9 +1,10 @@
--- Support ammo pack: placeable crate that resupplies friendly players, limited uses.
+-- Support ammunition pack: a placeable crate that resupplies friendly players.
+-- The crate has a limited number of uses.
 
 AddCSLuaFile()
 
 ENT.Type = "anim"
-ENT.PrintName = "Ammo Pack"
+ENT.PrintName = "Ammunition Pack"
 ENT.Spawnable = false
 
 if SERVER then

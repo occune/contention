@@ -7,7 +7,8 @@ SWEP.PrintName = "Contention Sniper"
 SWEP.Slot = 0
 SWEP.SlotPos = 1
 SWEP.HoldType = "ar2"
-SWEP.ViewModel = "models/weapons/v_357.mdl"
+SWEP.ViewModel = "models/weapons/c_357.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_357.mdl"
 
 SWEP.Primary = {

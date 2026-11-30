@@ -12,7 +12,8 @@ SWEP.ContentionGun = true
 SWEP.DrawCrosshair = true
 
 SWEP.HoldType = "smg"
-SWEP.ViewModel = "models/weapons/v_smg1.mdl"
+SWEP.ViewModel = "models/weapons/c_smg1.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_smg1.mdl"
 
 SWEP.Primary = {
@@ -73,7 +74,8 @@ function SWEP:SpreadVec()
 	end
 	if not ply:OnGround() then mult = mult + 0.9 end
 
-	-- stim reload/fire boost spreading less through perfect control
+	-- Stimulant reload and fire boost: the spread is lower while the player
+	-- has perfect control.
 	if ply:GetNWBool( "con_stim", false ) then mult = mult * 0.8 end
 
 	local rad = math.rad( base * mult ) / 2

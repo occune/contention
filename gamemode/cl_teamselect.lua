@@ -1,9 +1,7 @@
--- Join menu: the team choice is shown the moment a player spawns in without
--- a combat team. Layout follows the user prototype verbatim: two split
+-- Join menu: teamless human players select a side before their first deploy. Layout follows the user prototype verbatim: two split
 -- character cards (left rebel, right combine soldier, "standing and holding
 -- a gun"), a thick black center divider, and a full-width footer band with
--- "PLAY AS RESISTANCE / PLAY AS COMBINE". Cards are clickable too - the two
--- footer captions stay the canonical buttons.
+-- "PLAY AS RESISTANCE / PLAY AS COMBINE". Only the footer buttons select teams.
 -- con_team resolves the pick server-side (fresh-pick branch in sv_gamemode);
 -- this file adds no net channel of its own: the menu closes when the
 -- LocalPlayer's networked team actually changes, which also covers a server
@@ -18,7 +16,6 @@ CON.TeamSelect = {
 
 local COL_BG    = Color( 16, 18, 22, 255 )
 local COL_CARD  = Color( 23, 27, 34, 255 )
-local COL_HOVER = Color( 34, 40, 50, 255 )
 local COL_LINE  = Color( 8, 8, 8, 255 )
 local COL_TXT   = Color( 235, 235, 235, 255 )
 
@@ -30,21 +27,16 @@ local DIV_W = 10
 -- "COMBINE STANDING AND HOLDING A GUN"): stock HL2 assets on every install;
 -- the AR2 doubles as the kit's primary shape on both sides.
 local CARD_MODEL = {
-	[ CON.TEAM_RESISTANCE ] = "models/player/group01/male_07.mdl",
+	[ CON.TEAM_RESISTANCE ] = "models/player/group03/male_02.mdl",
 	[ CON.TEAM_COMBINE ] = "models/player/combine_soldier.mdl",
 }
-local CARD_WEAPON = "models/weapons/w_rif_ar2.mdl"
-
-local function cardHoverPaint( bg, hov )
-	if hov then bg = COL_HOVER end
-	surface.SetDrawColor( bg.r, bg.g, bg.b, bg.a )
-end
+local CARD_WEAPON = "models/weapons/w_irifle.mdl"
 
 local function makeCard( root, teamId, yaw )
 	local mdl = vgui.Create( "DModelPanel", root )
 	mdl:SetPaintBackground( false )
 	mdl:SetModel( CARD_MODEL[ teamId ] )
-	mdl:SetMouseInputEnabled( false ) -- clicks fall through to the root half
+	mdl:SetMouseInputEnabled( false )
 	mdl:SetFOV( 62 )
 
 	local ent = mdl.Entity
@@ -62,28 +54,35 @@ local function makeCard( root, teamId, yaw )
 			e:SetAngles( Angle( 0, yaw, 0 ) )
 		end
 
-		local seq = ent:LookupSequence( "pose_standing_01" )
-		if not seq or seq < 0 then seq = ent:LookupSequence( "pose_standing_02" ) end
+		-- Prefer rifle-holding idle sequences rather than unarmed portrait poses.
+		local seq = ent:LookupSequence( "idle_ar2" )
+		if not seq or seq < 0 then seq = ent:LookupSequence( "idle_smg1" ) end
+		if not seq or seq < 0 then seq = ent:SelectWeightedSequence( ACT_HL2MP_IDLE_AR2 ) end
 		if seq and seq >= 0 then
 			ent:SetSequence( seq )
 			ent:SetCycle( 0 )
 			ent:SetPlaybackRate( 0 )
 		end
 
-		-- rifle rides the real hand bone inside the panel camera. NoDraw keeps
-		-- the ClientsideModel out of the live world (a plain ClientsideModel
-		-- would float where the card entity parks near origin); the manual
-		-- PostDrawModel draw fires only inside the panel's own 3D context.
+		-- Draw the rifle in the panel only. Resolve the animated hand matrix
+		-- each frame rather than parenting to an off-screen client entity.
 		local hand = ent:LookupBone( "ValveBiped.Bip01_R_Hand" )
 		if hand then
 			local wep = ClientsideModel( CARD_WEAPON, RENDERGROUP_OPAQUE )
 			if IsValid( wep ) then
 				wep:SetNoDraw( true )
-				wep:SetPos( ent:GetPos() + Vector( 26, -12, 54 ) )
-				wep:SetAngles( ent:GetAngles() )
-				wep:FollowBone( ent, hand )
-				mdl.PostDrawModel = function( pnl, e )
-					if IsValid( wep ) then wep:DrawModel() end
+				mdl.PostDrawModel = function( _, character )
+					if not IsValid( wep ) then return end
+					local matrix = character:GetBoneMatrix( hand )
+					if not matrix then return end
+					local pos, ang = LocalToWorld( Vector( 3, 1, -2 ), Angle( 0, 0, 180 ),
+						matrix:GetTranslation(), matrix:GetAngles() )
+					wep:SetPos( pos )
+					wep:SetAngles( ang )
+					wep:SetupBones()
+					wep:SetNoDraw( false )
+					wep:DrawModel()
+					wep:SetNoDraw( true )
 				end
 				table.insert( CON.TeamSelect.refs, wep )
 			end
@@ -155,22 +154,6 @@ function CON.TeamSelect.Open()
 	self.open = true
 	self.picked = nil
 
-	root.curs = { x = W / 2, y = H / 2 }
-	root.OnCursorMoved = function( pnl, x, y )
-		pnl.curs = { x = x, y = y }
-	end
-
-	-- the two card halves double as click targets (the prototype captions
-	-- stay the canonical buttons; clicking a character is the usual
-	-- "obvious" gesture for this menu shape)
-	root.OnMousePressed = function( pnl, code )
-		if code ~= MOUSE_LEFT then return end
-		local x, y = pnl:ScreenToLocal( gui.MousePos() )
-		local w, cardH = pnl:GetWide(), pnl.cardH or 0
-		if y > cardH then return end -- footer band: the buttons own it
-		if math.abs( x - w / 2 ) < DIV_W / 2 then return end -- on the divider
-		pickTeam( x < w / 2 and CON.TEAM_RESISTANCE or CON.TEAM_COMBINE )
-	end
 
 	root.OnRemove = function()
 		for _, ref in ipairs( self.refs ) do
@@ -186,6 +169,7 @@ function CON.TeamSelect.Open()
 		local lp = LocalPlayer()
 		if IsValid( lp ) and CON.IsCombatTeam( lp:Team() ) then
 			CON.TeamSelect.Close()
+			if CON.Deploy and not CON.Deploy.open then CON.Deploy.Build() end
 			return
 		end
 		if self.picked and RealTime() - self.pickedAt > 5 then
@@ -228,11 +212,8 @@ function CON.TeamSelect.Open()
 		-- base + card backdrops (the model panels themselves paint nothing)
 		surface.SetDrawColor( COL_BG.r, COL_BG.g, COL_BG.b, COL_BG.a )
 		surface.DrawRect( 0, 0, w, h )
-		local hoverRes = pnl.curs.y <= cardH and pnl.curs.x < mx - DIV_W / 2
-		local hoverCom = pnl.curs.y <= cardH and pnl.curs.x > mx + DIV_W / 2
-		cardHoverPaint( COL_CARD, hoverRes )
+		surface.SetDrawColor( COL_CARD.r, COL_CARD.g, COL_CARD.b, COL_CARD.a )
 		surface.DrawRect( 0, 0, mx - DIV_W / 2, cardH )
-		cardHoverPaint( COL_CARD, hoverCom )
 		surface.DrawRect( mx + DIV_W / 2, 0, mx - DIV_W / 2, cardH )
 
 		-- thick divider column + separator line + center footer strip
@@ -267,11 +248,15 @@ hook.Add( "Think", "contention_joinmenu_alive", function()
 	if not IsValid( lp ) then return end
 
 	if CON.IsCombatTeam( lp:Team() ) then
-		if CON.TeamSelect.open then CON.TeamSelect.Close() end
+		if CON.TeamSelect.open then
+			CON.TeamSelect.Close()
+			if CON.Deploy and not CON.Deploy.open then CON.Deploy.Build() end
+		end
 		return
 	end
 
-	-- a live Zeus flycam needs the cursor for placement, not a modal menu
+	-- A live map editor free camera needs the cursor for placement, not a
+	-- modal menu.
 	if CON.EditorClient and CON.EditorClient.open then return end
 
 	CON.TeamSelect.Open()

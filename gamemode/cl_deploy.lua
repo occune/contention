@@ -11,6 +11,7 @@ CON.Deploy = {
 function CON.Deploy.Build()
 	local self = CON.Deploy
 	if IsValid( self.frame ) then self.frame:Remove() end
+	self.selectedClass = nil
 
 	local frameWidth = math.min( ScrW() - 40, 500 )
 	local frameHeight = math.min( ScrH() - 40, 640 )
@@ -20,6 +21,7 @@ function CON.Deploy.Build()
 	frame:SetTitle( "Deploy — choose class and spawn" )
 	frame:SetDeleteOnClose( true )
 	frame.OnClose = function() self.open = false end
+	frame.OnRemove = function() self.open = false end
 	-- Without MakePopup the frame never receives mouse or keyboard input.
 	frame:MakePopup()
 	-- PlayerButtonDown does not fire while this panel holds the keyboard, so
@@ -258,9 +260,10 @@ function CON.Deploy.Build()
 	local list = vgui.Create( "DListLayout", scroll )
 	list:Dock( TOP )
 
-	-- SERVER-DRIVEN list: the availability rules live on the server, so
-	-- markers placed in Zeus a second ago appear immediately; the old
-	-- clientside rules copy kept drifting out of sync (live report).
+	-- Server-driven list: the availability rules live on the server, so a
+	-- marker placed in the map editor a second ago appears immediately. The
+	-- old client-side copy of the rules kept falling out of sync (live
+	-- report).
 	self.spawnList = list
 	local function refresh()
 		list:Clear()
@@ -286,22 +289,31 @@ function CON.Deploy.Build()
 	deploy:SetText( "DEPLOY" )
 	deploy:SetTextColor( Color( 40, 40, 40 ) )
 	deploy.DoClick = function()
+		if self.deployPending then return end
 		if self.selectedClass then
 			net.Start( "con_class" )
 			net.WriteString( self.selectedClass )
 			net.SendToServer()
+			self.selectedClass = nil
 		end
+		self.deployPending = true
+		deploy:SetEnabled( false )
+		deploy:SetText( "DEPLOYING..." )
 		net.Start( "con_deploy" )
 		net.SendToServer()
-		if IsValid( LocalPlayer() ) and LocalPlayer():Alive() then
-			-- alive-DEPLOY is a redeploy request: the server kills you
-			-- (normal death ticket) and the respawn clock restarts at your
-			-- chosen point. This branch used to only queue a chat line and
-			-- LEAVE THE MENU OPEN, which read as "nothing happened".
-			chat.AddText( Color( 140, 200, 255 ), "[Contention] ", color_white, "Redeploying at " .. ( self.selectedSpawnLabel or "the next respawn point" ) .. "." )
-		end
-		frame:Remove()
+		-- If the connection drops or a reply is lost, allow another attempt.
+		timer.Simple( 5, function()
+			if not IsValid( frame ) or not self.deployPending then return end
+			self.deployPending = false
+			deploy:SetEnabled( true )
+			deploy:SetText( "DEPLOY" )
+		end )
 	end
+	frame.OnRemove = function()
+		self.open = false
+		self.deployPending = false
+	end
+	self.deployButton = deploy
 
 	-- Keep the Battle Point total and the elite affordability current while
 	-- the menu stays open. The buttons do not rebuild, so the selected row
@@ -354,6 +366,7 @@ CON.DeployListBuild = function( entries )
 	self.spawnList:Clear()
 
 	local count = 0
+	self.spawnButtons = {}
 	for _, e in ipairs( entries ) do
 		if e.idx and e.idx > 0 and e.label then
 			count = count + 1
@@ -362,6 +375,7 @@ CON.DeployListBuild = function( entries )
 			row:DockMargin( 0, 2, 0, 2 )
 			row:SetTall( 26 )
 			row:SetText( e.label )
+			row.spawnIdx = e.idx
 			-- selection feedback survives the 2s auto-refresh rebuilds: the
 			-- chosen row stays green (matched by index, the same wire form
 			-- the server uses). Without this the highlight blinked off the
@@ -370,10 +384,16 @@ CON.DeployListBuild = function( entries )
 			row.DoClick = function()
 				self.selectedIdx = e.idx
 				self.selectedSpawnLabel = e.label
+				for _, other in ipairs( self.spawnButtons or {} ) do
+					if IsValid( other ) then
+						other:SetTextColor( other.spawnIdx == e.idx and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+					end
+				end
 				net.Start( "con_spawn_sel" )
 				net.WriteUInt( e.idx, 13 )
 				net.SendToServer()
 			end
+			table.insert( self.spawnButtons, row )
 		end
 	end
 
@@ -398,6 +418,44 @@ net.Receive( "con_spawnlist", function()
 	CON.DeployListBuild( entries )
 end )
 
+-- Only close after the server confirms that deployment was accepted.
+net.Receive( "con_deploy_result", function()
+	local accepted = net.ReadBool()
+	local message = net.ReadString()
+	local self = CON.Deploy
+	if not self.deployPending then return end
+	self.deployPending = false
+	if accepted then
+		if IsValid( self.frame ) then self.frame:Remove() end
+		self.open = false
+		return
+	end
+	if IsValid( self.deployButton ) then
+		self.deployButton:SetEnabled( true )
+		self.deployButton:SetText( "DEPLOY" )
+	end
+	if message ~= "" then
+		chat.AddText( Color( 255, 190, 90 ), "[Contention] ", color_white, message )
+	end
+end )
+
+-- Open once per death after the kill-cam interval, without reopening when
+-- the player closes the panel. Team selection opens this menu separately.
+local lastDeathOpened = nil
+hook.Add( "Think", "contention_death_deploy_menu", function()
+	local ply = LocalPlayer()
+	if not IsValid( ply ) then return end
+	if ply:Alive() then lastDeathOpened = nil; return end
+	if not CON.IsCombatTeam( ply:Team() ) then return end
+	local diedAt = ply:GetNWFloat( "con_diedat", 0 )
+	if diedAt <= 0 or diedAt == lastDeathOpened then return end
+	if CurTime() - diedAt < CON.GetConfig( "RespawnMenuDelay", 10 ) then return end
+	if CON.TeamSelect and CON.TeamSelect.open then return end
+	if CON.EditorClient and CON.EditorClient.open then return end
+	lastDeathOpened = diedAt
+	if not CON.Deploy.open then CON.Deploy.Build() end
+end )
+
 function CON.Deploy.Toggle()
 	if CON.Deploy.open then
 		if IsValid( CON.Deploy.frame ) then CON.Deploy.frame:Remove() end
@@ -410,26 +468,27 @@ end
 local lastToggleAt = 0
 
 -- A single F4 press can arrive through both the spare2 bind and the raw input
--- hook; debounce so the menu can't open and instantly close itself.
+-- hook; the delay stops the menu from opening and immediately closing.
 local function ToggleDeploy()
 	local now = RealTime()
 	if not IsValid( LocalPlayer() ) then return end
 	if now - lastToggleAt < 0.15 then return end
 	lastToggleAt = now
 
-	-- A live Zeus edit session parks the body in a frozen flycam; the F4
-	-- menu would open over the flycam and DEPLOY would be refused server-side
-	-- anyway ("Finish the Zeus edit before deploying"). Blocking the toggle
-	-- here covers both entry paths - the F4 bind and the con_deploy console
-	-- command - at one chokepoint.
+	-- A live map editor session parks the body in a frozen free camera. The
+	-- F4 menu would open over the free camera, and the server would refuse
+	-- DEPLOY in any case ("Finish the map edit before deploying"). This check
+	-- blocks the toggle for both entry paths (the F4 bind and the con_deploy
+	-- console command) at one point.
 	if CON.EditorClient and CON.EditorClient.open then
-		chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Close the Zeus editor first (con_edit)." )
+		chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Close the map editor first (con_edit)." )
 		return
 	end
 
-	-- The join menu (cl_teamselect) is the gate while no side exists: the
-	-- deploy frame would stack over it and let rows get picked that con_team
-	-- then has to police server-side. Blocked at the same chokepoint.
+	-- The join menu (`cl_teamselect.lua`) is the condition while no side
+	-- exists. The deploy frame would stack over it and let the player select
+	-- rows that the server must then reject with `con_team`. The same check
+	-- blocks this path.
 	if CON.TeamSelect and CON.TeamSelect.open then
 		chat.AddText( Color( 255, 140, 90 ), "[Contention] ", color_white, "Pick a team first." )
 		return
@@ -440,13 +499,13 @@ end
 
 -- Raw key handler: works even when F4 has been rebound away from spare2.
 -- Only fires while no keyboard-enabled panel (like this menu) holds input.
-function GM:PlayerButtonDown( ply, btn )
+hook.Add( "PlayerButtonDown", "contention_deploy_key", function( ply, btn )
 	if ply ~= LocalPlayer() then return end
 	if btn ~= KEY_F4 then return end
 	if not IsFirstTimePredicted() then return end
 
 	ToggleDeploy()
-end
+end )
 
 -- The standard spare2 bind is F4.
 function GM:ShowSpare2()

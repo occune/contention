@@ -21,6 +21,9 @@ function CON.KillCam.GetView( ply, fov )
 	if not IsValid( ply ) or ply:Alive() then return nil end
 	if ply:GetNWBool( "con_editing", false ) then return nil end
 	if CON.EditorClient and CON.EditorClient.open then return nil end
+	if CON.Deploy and CON.Deploy.open then return nil end
+	local diedAt = ply.GetNWFloat and ply:GetNWFloat( "con_diedat", 0 ) or 0
+	if diedAt > 0 and CurTime() - diedAt >= CON.GetConfig( "RespawnMenuDelay", 10 ) then return nil end
 
 	local killer = validKiller( ply )
 	if not killer then return nil end
@@ -31,10 +34,22 @@ function CON.KillCam.GetView( ply, fov )
 	local right = angles:Right()
 	local desired = eye + forward * -190 + right * 55 + Vector( 0, 0, 60 )
 
+	local filter = { killer }
+	if killer.InVehicle and killer:InVehicle() and killer.GetVehicle then
+		local seat = killer:GetVehicle()
+		if IsValid( seat ) then
+			filter[ #filter + 1 ] = seat
+			local hull = seat.GetNWEntity and ( seat:GetNWEntity( "con_vehicle" ) or seat:GetNWEntity( "CombineVehicleParent" ) ) or nil
+			if IsValid( hull ) then
+				filter[ #filter + 1 ] = hull
+				if IsValid( hull.engine ) then filter[ #filter + 1 ] = hull.engine end
+			end
+		end
+	end
 	local trace = util.TraceLine( {
 		start = eye,
 		endpos = desired,
-		filter = killer,
+		filter = filter,
 		mask = MASK_SOLID,
 	} )
 	local origin = desired

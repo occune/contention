@@ -1,4 +1,4 @@
--- Heli seat camera and shared aim uplink, executed with GMod-style mocks.
+-- Helicopter seat camera and shared aim uplink, executed with GMod-style mocks.
 SERVER=false; CLIENT=true; CON={}; function IsValid(e) return type(e)=='table' and not e.invalid end
 function math.Clamp(x,a,b) return math.max(a,math.min(b,x)) end
 function math.NormalizeAngle(x) return (x+180)%360-180 end

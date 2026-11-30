@@ -33,7 +33,7 @@ CON={TEAM_RESISTANCE=2,KitInit=function() end,KitDeploy=function() return true e
  AntlionSupport={Summon=function(owner,pos) summoned={owner,pos}; return success and {true} or nil end}}
 SWEP={}; dofile('gamemode/weapons/contention_antlion_pheromone.lua')
 function SWEP:GetOwner() return ply end; function SWEP:SetNextPrimaryFire() end; function SWEP:SendWeaponAnim() end
-assert(SWEP.ViewModel=='models/weapons/v_bugbait.mdl' and SWEP.WorldModel=='models/weapons/w_bugbait.mdl')
+assert(SWEP.ViewModel=='models/weapons/c_bugbait.mdl' and SWEP.WorldModel=='models/weapons/w_bugbait.mdl')
 SWEP:PrimaryAttack(); assert(bait and bait.model=='models/weapons/w_bugbait.mdl' and bait.owner==ply and bait.physics.velocity.x==905)
 assert(not summoned and not stripped, 'throw does not summon before impact')
 local first=bait; first.collide(first,{HitEntity=ply,HitPos=Vector(1,2,3)}); runTimers(0); assert(not summoned, 'owner collision ignored')

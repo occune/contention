@@ -1,8 +1,8 @@
 AddCSLuaFile()
 
--- Support: ammo pack gadget (drops an ammo crate). Consumed on use.
+-- Support: ammunition pack gadget (drops an ammunition crate). Consumed on use.
 
-SWEP.PrintName = "Ammo Pack"
+SWEP.PrintName = "Ammunition Pack"
 SWEP.Author = "contention"
 SWEP.Base = "weapon_base"
 SWEP.Category = "Contention Tools"
@@ -10,7 +10,8 @@ SWEP.Spawnable = false
 SWEP.Slot = 2
 SWEP.SlotPos = 2
 SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/v_slam.mdl"
+SWEP.ViewModel = "models/weapons/c_slam.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/items/ammocrate_smg1.mdl"
 
 function SWEP:Initialize()
@@ -45,7 +46,7 @@ function SWEP:PrimaryAttack()
 
 	ply:EmitSound( "Weapon_PhysCannon.Pickup", 80 )
 	ply:StripWeapon( "contention_ammo_kit" )
-	CON.Chat( ply, "Ammo pack deployed. Supplies are limited." )
+	CON.Chat( ply, "Ammunition pack deployed. Supplies are limited." )
 end
 
 end -- SERVER

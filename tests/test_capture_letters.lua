@@ -27,7 +27,7 @@ local _,letter=snap()
 assert(letter==nil or letter=="?","unnamed points degrade to a placeholder, not a stray letter")
 
 -- Client prose designation (cl_hud.lua zone header): full NATO word.
-local designation=functionFrom('gamemode/cl_hud.lua','local function captureDesignation( cp )','-- The capture zone the local player currently stands in','return captureDesignation( cp )')
+local designation=functionFrom('gamemode/cl_hud.lua','local function captureDesignation( cp )','-- The capture zone where the local player currently stands','return captureDesignation( cp )')
 cp.nw.con_name="Point Bravo"
 assert(designation()=="BRAVO","prose header carries the full NATO word")
 cp.nw.con_name="Point Echo"

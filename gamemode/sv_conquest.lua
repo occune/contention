@@ -74,6 +74,10 @@ local function processCapture( cp, presence )
 			if progress > 0 then
 				progress = CON.Clamp01( progress - rate * 0.2 )
 				cp:SetNWFloat( "con_progress", progress )
+				if progress == 0 then
+					cp.progressTeam = 0
+					cp:SetNWInt( "con_capturing", 0 )
+				end
 			end
 			return
 		end
@@ -91,6 +95,8 @@ local function processCapture( cp, presence )
 			cp:SetNWInt( "con_owner", capturingTeam )
 			progress = 0
 			cp:SetNWFloat( "con_progress", 0 )
+			cp.progressTeam = 0
+			cp:SetNWInt( "con_capturing", 0 )
 			CON.ChatAll( CON.TeamName( capturingTeam ) .. " captured " .. cp:GetNWString( "con_name", "a point" ) .. "!" )
 			hook.Run( "ContentionObjectiveCaptured", cp, capturingTeam )
 			local fx = EffectData()
@@ -123,22 +129,24 @@ timer.Create( "contention_capture", 0.2, 0, function()
 end )
 
 -- Capture HUD snapshot -------------------------------------------------------
--- Quirk 13, take three. 06310f7 pinned the points into every player's PVS
--- through Entity:AddOriginToPVS and this build does NOT ship that method
--- (verbatim: sv_conquest.lua:123: attempt to call method 'AddOriginToPVS'
--- (a nil value), one per frame through the SetupPlayerVisibility pass).
--- So the strip and diamonds run off a server-owned snapshot instead:
--- capture point markers are invisible solid-none "point" entities whose
--- client presence is PVS-driven, which is what silently zeroed the
--- mid-round HUD enumeration ("Capture point UI is completely absent...").
--- Snapshot carries what the HUD needs (position, flag letter, owner,
--- contested, capturing team, quantized progress) plus a 2s heartbeat for
--- cold joiners. The burn bar and tick sound still read the entity LIVE -
--- they only matter while INSIDE a zone, where the marker is necessarily
--- networked - while the remote indicators (strip fill, diamond mini-bar)
--- ride this snapshot. Zone spheres in
--- cl_flags remain entity-based (pre-existing PVS behavior for WORLD
--- visuals, unchanged by this).
+-- Known issue 13, third attempt. Commit 06310f7 added the capture points to
+-- each player PVS through `Entity:AddOriginToPVS`. This build does not
+-- provide that method. The error was: "sv_conquest.lua:123: attempt to call
+-- method 'AddOriginToPVS' (a nil value)", once per frame through the
+-- `SetupPlayerVisibility` pass. The strip and the diamonds therefore use a
+-- server-owned snapshot. Capture point markers are invisible entities with
+-- no solid, and their client presence follows the PVS. That behavior
+-- silently emptied the HUD list in the middle of a round ("Capture point UI
+-- is completely absent...").
+--
+-- The snapshot carries the data that the HUD needs: position, capture point
+-- letter, owner, contested state, capturing team, and quantized progress.
+-- It also sends a 2-second heartbeat for players who join late. The burn
+-- bar and the tick sound still read the live entity. They matter only
+-- inside a zone, where the marker is necessarily networked. The remote
+-- indicators (strip fill and diamond mini-bar) use this snapshot. The zone
+-- spheres in `cl_flags.lua` stay entity-based (the existing PVS behavior for
+-- world visuals; this change does not touch it).
 util.AddNetworkString( "con_caphud" )
 
 local capSnap = { cfg = "", last = 0 }
@@ -149,11 +157,11 @@ timer.Create( "contention_caphud_sync", 0.5, 0, function()
 	for _, cp in ipairs( CON.GetCapturePoints() ) do
 		if IsValid( cp ) then
 			local name = string.upper( cp:GetNWString( "con_name", "Point ?" ) )
-			-- The strip/diamond letter is the NATO designation's INITIAL (the
-			-- final word's first character): the previous last-character rule
-			-- spelled duplicates across NATO words - Alpha/Bravo/Charlie/
-			-- Delta/Echo rendered A O E A O (live report). Phonetic initials
-			-- are unique, so the tiles read A B C D E.
+			-- The strip and diamond letter is the first character of the
+			-- NATO word. The previous rule used the last character. That rule
+			-- produced duplicates across NATO words: Alpha, Bravo, Charlie,
+			-- Delta, and Echo rendered A O E A O (live report). Phonetic
+			-- initials are unique, so the tiles read A B C D E.
 			local ch = string.match( name, "([%a%d])[%a%d]*%s*$" )
 			local pos = cp:GetPos()
 			table.insert( rows, {
@@ -178,9 +186,11 @@ timer.Create( "contention_caphud_sync", 0.5, 0, function()
 	if cfg ~= capSnap.cfg or now - capSnap.last > 2 then
 		capSnap.cfg = cfg
 		capSnap.last = now
+		local count = math.min( #rows, 255 )
 		net.Start( "con_caphud" )
-		net.WriteUInt( #rows, 8 )
-		for _, r in ipairs( rows ) do
+		net.WriteUInt( count, 8 )
+		for i = 1, count do
+			local r = rows[ i ]
 			net.WriteVector( Vector( r.x, r.y, r.z ) )
 			net.WriteUInt( r.owner, 5 )
 			net.WriteUInt( r.byte, 8 )

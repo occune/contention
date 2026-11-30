@@ -1,4 +1,4 @@
--- Server score, real stock-medkit wrapper, and actual death integration.
+-- Server score, real stock medical kit wrapper, and actual death integration.
 local hooks={}; hook={}
 function hook.Add(event,name,fn) hooks[event]=hooks[event] or {}; hooks[event][name]=fn end
 function hook.Run(event,...) for _,fn in pairs(hooks[event] or {}) do fn(...) end end

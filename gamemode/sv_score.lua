@@ -47,7 +47,7 @@ function CON.ScoreBeaconSpawn( ply, beacon )
 	CON.AwardScore( placer, "beacon", CON.ScoreRewards.beaconSpawn )
 end
 
--- The stock sandbox medkit used by the assault loadout calls HealSuccess only
+-- The stock sandbox medical kit used by the assault loadout calls HealSuccess only
 -- after applying the actual HP change. Wrap it once on the server, without
 -- replacing its healing, effects, cooldowns or client-predicted behavior.
 local medkit = weapons.GetStored( "weapon_medkit" )

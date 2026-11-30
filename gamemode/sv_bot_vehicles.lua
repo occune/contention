@@ -130,12 +130,12 @@ end
 
 -- A bot that rides or approaches a vehicle holds a seat reservation. The
 -- reservation stops two bots from selecting the same last free seat.
+-- Count only approaching bots: seated bots are already excluded from
+-- freeSeatCount, so counting them here double-counts occupancy.
 local function reservedSeatCount( vehicle )
 	local count = 0
 	for _, state in pairs( CON.Bots.bots ) do
-		if state.vehicle and state.vehicle.body == vehicle then
-			count = count + 1
-		elseif state.vehicleApproach == vehicle then
+		if state.vehicleApproach == vehicle then
 			count = count + 1
 		end
 	end
@@ -258,7 +258,18 @@ local function shouldExit( bot, state )
 			and bot:GetPos():Distance( vehicleState.lastPosition ) or math.huge
 		vehicleState.lastPosition = bot:GetPos()
 		local driving = vehicleState.role == "driver" or vehicleState.role == "pilot"
-		if driving and moved < STUCK_SPEED then
+		local hasDriver = driving
+		if not driving then
+			local kind = vehicleKind( vehicleState.body )
+			if kind == VEHICLE_KIND.apc then
+				hasDriver = IsValid( vehicleState.body.engine ) and IsValid( vehicleState.body.engine:GetDriver() )
+			elseif kind == VEHICLE_KIND.helicopter then
+				local pilotPod = vehicleState.body.Pods and vehicleState.body.Pods[ 1 ]
+				hasDriver = IsValid( pilotPod ) and IsValid( pilotPod:GetDriver() )
+			end
+		end
+		-- Also bail stranded gunners/passengers when nobody is driving.
+		if ( driving or not hasDriver ) and moved < STUCK_SPEED then
 			vehicleState.stuckSince = vehicleState.stuckSince or now
 		else
 			vehicleState.stuckSince = nil
@@ -336,7 +347,7 @@ function BotVehicles.DriveApproach( bot, cmd, state )
 	local targetPosition = vehicle:GetPos()
 	local flat = Vector( targetPosition.x - position.x, targetPosition.y - position.y, 0 )
 
-	if flat:Length() <= BOARD_RADIUS then
+	if flat:Length() <= BOARD_RADIUS and math.abs( targetPosition.z - position.z ) <= BOARD_RADIUS then
 		local seat, role = firstFreeSeat( vehicle )
 		if seat then
 			bot:EnterVehicle( seat )
@@ -368,16 +379,19 @@ function BotVehicles.DriveApproach( bot, cmd, state )
 	cmd:SetSideMove( 0 )
 	cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_FORWARD, IN_SPEED ) )
 
-	local normal = flat:GetNormalized()
-	local trace = util.TraceLine( {
-		start = position + Vector( 0, 0, 44 ),
-		endpos = position + Vector( 0, 0, 44 ) + normal * 80,
-		filter = bot,
-		mask = MASK_SOLID_BRUSHONLY,
-	} )
-	if trace.Hit and bot:OnGround() and CurTime() > ( state.vehicleHopAt or 0 ) then
-		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
-		state.vehicleHopAt = CurTime() + 1
+	if bot:OnGround() and CurTime() >= ( state.vehicleTraceAt or 0 ) then
+		state.vehicleTraceAt = CurTime() + 0.1
+		local normal = flat:GetNormalized()
+		local trace = util.TraceLine( {
+			start = position + Vector( 0, 0, 44 ),
+			endpos = position + Vector( 0, 0, 44 ) + normal * 80,
+			filter = bot,
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+		if trace.Hit and CurTime() > ( state.vehicleHopAt or 0 ) then
+			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+			state.vehicleHopAt = CurTime() + 1
+		end
 	end
 	return true
 end
@@ -398,10 +412,15 @@ function BotVehicles.Drive( bot, cmd, state )
 	local target = state.target
 	local goal = state.goalEnt
 
+	if target and ( not IsValid( target ) or ( target.Alive and not target:Alive() ) ) then
+		state.target = nil
+		target = nil
+	end
+
 	local function aimPoint()
 		if IsValid( target ) then
-			if target:IsPlayer() then return target:GetPos() end
-			return target:WorldSpaceCenter()
+			if target.WorldSpaceCenter then return target:WorldSpaceCenter() end
+			return target:GetPos()
 		end
 		if IsValid( goal ) then return goal:GetPos() end
 		return nil
@@ -441,14 +460,33 @@ function BotVehicles.Drive( bot, cmd, state )
 			cmd:SetSideMove( 0 )
 		else
 			local speed = bot:GetRunSpeed() or 300
+			local steerButtons = bit.bor( cmd:GetButtons(), IN_FORWARD, IN_SPEED )
+			local sideMove = 0
+			if role == "driver" and IN_MOVELEFT and IN_MOVERIGHT then
+				local hull = IsValid( vehicleState.body.engine ) and vehicleState.body.engine or vehicleState.body
+				if IsValid( hull ) and hull.GetAngles then
+					-- The HL2 jeep and Combine APC mesh noses point along +Y
+					-- (+90 yaw).
+					local hullYaw = math.NormalizeAngle( hull:GetAngles().y + 90 )
+					local targetYaw = ( drivePosition - eyePosition ):Angle().yaw
+					local yawErr = math.AngleDifference( targetYaw, hullYaw )
+					if yawErr > 12 then
+						steerButtons = bit.bor( steerButtons, IN_MOVELEFT )
+						sideMove = -speed
+					elseif yawErr < -12 then
+						steerButtons = bit.bor( steerButtons, IN_MOVERIGHT )
+						sideMove = speed
+					end
+				end
+			end
 			cmd:SetForwardMove( speed )
-			cmd:SetSideMove( 0 )
-			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_FORWARD, IN_SPEED ) )
+			cmd:SetSideMove( sideMove )
+			cmd:SetButtons( steerButtons )
 		end
 
 		if role == "pilot" and IsValid( goal ) then
 			local height = goal:GetPos().z - bot:GetPos().z
-			if height > 150 then
+			if vehicleState.body.conGrounded or height > 150 then
 				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
 			elseif height < -250 then
 				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_DUCK ) )
@@ -467,9 +505,18 @@ function BotVehicles.Drive( bot, cmd, state )
 		return
 	end
 
+	if role ~= "gunner" then
+		cmd:SetViewAngles( aim )
+		bot:SetEyeAngles( aim )
+		return
+	end
+
 	if IsValid( target ) and aimPosition then
 		local desired = ( aimPosition - eyePosition ):Angle()
 		aim = LerpAngle( 0.5, aim, desired )
+		if CON.ClampHeliGunnerAim and vehicleKind( vehicleState.body ) == VEHICLE_KIND.helicopter then
+			aim = CON.ClampHeliGunnerAim( vehicleState.body, aim )
+		end
 		state.aimAng = aim
 		cmd:SetViewAngles( aim )
 		bot:SetEyeAngles( aim )
@@ -488,7 +535,19 @@ function BotVehicles.Drive( bot, cmd, state )
 		end
 		local yawDifference = math.abs( math.AngleDifference( aim.yaw, desired.yaw ) )
 		local pitchDifference = math.abs( math.AngleDifference( aim.pitch, desired.pitch ) )
-		if yawDifference < 8 and pitchDifference < 8
+		local clearLos = true
+		if MASK_SHOT and util and util.TraceLine then
+			local filter = { bot, vehicleState.seat, vehicleState.body }
+			if IsValid( vehicleState.body.engine ) then filter[ #filter + 1 ] = vehicleState.body.engine end
+			local tr = util.TraceLine( {
+				start = eyePosition,
+				endpos = aimPosition,
+				filter = filter,
+				mask = MASK_SHOT,
+			} )
+			clearLos = not tr.Hit or tr.Entity == target or ( IsValid( target.engine ) and tr.Entity == target.engine )
+		end
+		if clearLos and yawDifference < 8 and pitchDifference < 8
 			and eyePosition:Distance( aimPosition ) < 2600 then
 			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_ATTACK ) )
 		end

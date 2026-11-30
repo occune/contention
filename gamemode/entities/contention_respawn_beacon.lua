@@ -1,6 +1,7 @@
 -- Sniper respawn beacon: temporary friendly spawn point, destructible.
--- Players and vehicles pass through it (quirk #12) - it is a spawn
--- marker, not a bump hazard; it stays trace-hit so it can be shot down.
+-- Players and vehicles pass through it (known issue 12). It is a spawn
+-- marker, not a collision hazard. It stays trace-hit, so players can shoot
+-- it down.
 
 AddCSLuaFile()
 
@@ -25,10 +26,10 @@ function ENT:Initialize()
 	self:PhysicsInitBox( Vector( -16, -16, -2 ), Vector( 16, 16, 40 ) )
 	self:SetCollisionBounds( Vector( -16, -16, -2 ), Vector( 16, 16, 40 ) )
 
-	-- pass-through (quirk #12): this cube used to block players and
-	-- vehicles physically. COLLISION_GROUP_WEAPON keeps it solid to the
-	-- world and hittable by weapon traces (stays destructible), while
-	-- players and vehicles no longer collide with it at all.
+	-- Pass-through (known issue 12): this cube used to block players and
+	-- vehicles. COLLISION_GROUP_WEAPON keeps it solid to the world and
+	-- hittable by weapon traces (it stays destructible), while players and
+	-- vehicles no longer collide with it.
 	self:SetCollisionGroup( COLLISION_GROUP_WEAPON )
 end
 

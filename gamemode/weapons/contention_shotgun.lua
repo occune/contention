@@ -7,9 +7,8 @@ SWEP.PrintName = "Contention Shotgun"
 SWEP.Slot = 0
 SWEP.SlotPos = 1
 SWEP.HoldType = "shotgun"
--- GMod's own weapon_shotgun assets: the right-handed SPAS-12 the game
--- already ships; the old M3-name path drew without hands
-SWEP.ViewModel = "models/weapons/v_shotgun.mdl"
+-- The c_ model is designed for GMod's separate player hands.
+SWEP.ViewModel = "models/weapons/c_shotgun.mdl"
 SWEP.WorldModel = "models/weapons/w_shotgun.mdl"
 SWEP.UseHands = true
 SWEP.ViewModelFlip = false
@@ -67,7 +66,7 @@ local FINISH_TOKENS = { ACT_SHOTGUN_RELOAD_FINISH, ACT_SHOTGUN_PUMP, "reload_end
 
 -- Numbers = activities (SendWeaponAnim resolves them on the viewmodel),
 -- strings = sequence names (SendViewModelMatchingSequence with the id
--- resolved fresh at send time; server-side so prediction can't stomp it).
+-- resolved fresh at send time; server-side, so prediction cannot overwrite it).
 local function SendStage( self, ply, token )
 	if type( token ) == "number" then
 		self:SendWeaponAnim( token )
@@ -129,11 +128,12 @@ function SWEP:PrimaryAttack()
 
 	local before = self:Clip1()
 	self.BaseClass.PrimaryAttack( self )
-	-- the base also auto-reloads on a dry click; only a ROUND actually
-	-- spent out of the tube earns a pump
+	-- The base also reloads automatically on a dry click. Only a shell that
+	-- is actually spent from the tube earns a pump.
 	if before - self:Clip1() <= 0 then return end
-	-- fire gate must cover the pump: the old flat Delay let the next shot
-	-- land mid-pump and cut the animation ("shoot before the pump ends")
+	-- The fire delay must cover the pump. The old flat Delay let the next
+	-- shot start during the pump and cut the animation ("shoot before the
+	-- pump ends").
 	local pumpHold = VMSeqDuration( self:GetOwner(), ACT_SHOTGUN_PUMP, self.PumpHoldFallback )
 	self:SetNextPrimaryFire( math.max( self:GetNextPrimaryFire(), CurTime() + self.PumpDelay + pumpHold + 0.05 ) )
 	timer.Simple( self.PumpDelay, function()
@@ -171,12 +171,12 @@ function SWEP:InterruptReload()
 	end )
 end
 
--- The engine never calls PrimaryAttack while the reload gate
--- (GetNextPrimaryFire) is outstanding, and that gate covers the whole
--- reload - so a mid-reload click never reaches PrimaryAttack at all
--- (build 66: "does not allow to shoot while reloading"). The interrupt
--- is polled here instead: LMB with at least one shell in the tube
--- snaps the reload; an empty tube keeps feeding.
+-- The engine never calls `PrimaryAttack` while the reload condition
+-- (`GetNextPrimaryFire`) is outstanding, and that condition covers the
+-- full reload. A click during the reload therefore never reaches
+-- `PrimaryAttack` (build 66: "does not allow to shoot while reloading").
+-- This code polls the interrupt instead: a left mouse click with at least
+-- one shell in the tube ends the reload, and an empty tube keeps feeding.
 function SWEP:Think()
 	if not SERVER then return end
 	if self.reloading and self:Clip1() > 0 then
@@ -217,8 +217,8 @@ function SWEP:Reload()
 	-- and fills the clip by ONE as its anim starts filling (the engine's
 	-- FillClip ticks before every insert anim too), FINISH snaps the tube
 	-- shut once the tube is full or the reserve runs dry. Durations are
-	-- measured from the viewmodel and clamped so a bogus model read can
-	-- never stretch the reload; stim compresses every stage.
+	-- measured from the viewmodel and clamped so an invalid model read can
+	-- never stretch the reload. The stimulant shortens every stage.
 	local startToken, startDur = PickStage( self, ply, START_TOKENS )
 	local shellToken, shellDur = PickStage( self, ply, SHELL_TOKENS )
 	local finishToken, finishDur = PickStage( self, ply, FINISH_TOKENS )
@@ -252,7 +252,7 @@ function SWEP:Reload()
 		"finish=", string.format( "%.2f", finishDur ),
 		shared and "mode=continuous" or "mode=pershell" )
 
-	-- reload length follows the mode, and so does the fire gate
+	-- The reload length follows the mode, and so does the fire delay.
 	local total = startDur + ( shared and shellDur or missing * step ) + finishDur
 	self:SetNextPrimaryFire( CurTime() + total )
 

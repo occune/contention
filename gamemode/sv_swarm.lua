@@ -1,22 +1,23 @@
--- Headcrab shell swarm ------------------------------------------------------
--- Quirk 1, receipt-driven design (user policy pick): the called canister
--- drops on the marked spot and spills REAL headcrab NPCs. Hybrid
--- hostility: the swarm hunts the enemy side for a loyalty window, then
--- goes FERAL on everyone. The DELIVERY is nothing of ours - the user
--- opted us into Valve's own env_headcrabcanister (source receipt:
--- hl2/env_headcrabcanister.cpp, public SDK), which owns flight, impact
--- damage, opening and the crab release cadence. Ours is only the team
--- sign-on: engine-born crabs "do not really exist until they're
--- released" and arrive ownerless (the trap the wiki documents for
--- ai_relationship users), so a per-frame scan window signs each crab
--- onto the caller's team the frame it is born. Resistance
--- zombification is a SEPARATE later slice (the user's call), not here.
+-- Headcrab swarm ---------------------------------------------------------------
+-- Known issue 1. The design follows the user's policy choice. The called
+-- canister drops on the marked position and releases real headcrab NPCs.
+-- Hostility is hybrid: the headcrab swarm hunts the enemy side for a loyalty
+-- window, then attacks everyone. The delivery uses Valve's own
+-- `env_headcrabcanister` (source: `hl2/env_headcrabcanister.cpp`, public SDK).
+-- That entity owns flight, impact damage, opening, and the crab release rate.
+-- The project only sets the team. Engine-born crabs "do not really exist until
+-- they're released" and arrive with no owner (the trap that the wiki documents
+-- for `ai_relationship` users). A per-frame scan window therefore assigns each
+-- crab to the caller's team on the frame that it is born. Resistance
+-- zombification is a separate later task (the user's decision), not in this
+-- module.
 local SWARM_HEADCRABS = 5	-- canister payload: feeds the HeadcrabCount KV
--- the HEADCRAB VARIANT ROLL (the user's ask at 122): each deployment
--- rolls its own HeadcrabType KV - the engine canon is ONE type per
--- canister (s_pHeadcrabClass[m_nHeadcrabType] is a whole-shell choice),
--- so per-crab mixing is impossible; the roll is per pod, announced on
--- the fired line. Weights may be receipt-tuned later (poison hits hard)
+-- HEADCRAB VARIANT ROLL (the user's request at build 122). Each deployment
+-- rolls its own `HeadcrabType` keyvalue. The engine uses one type for each
+-- canister (`s_pHeadcrabClass[m_nHeadcrabType]` is a whole-shell choice), so
+-- per-crab mixing is not possible. The roll is per pod and is announced on the
+-- fired line. The weights may change later from measurements (poison causes
+-- high damage).
 local SWARM_CRAB_NAMES = { "normal", "fast", "poison" }	-- receipt wording per type
 local SWARM_CRAB_TYPES = { 0, 1, 2 }	-- HeadcrabType KV set: 0 normal / 1 fast / 2 poison
 local SWARM_LOYALTY = 45	-- seconds chained to the caller's side
@@ -35,10 +36,9 @@ function CON.Swarm.Cleanup()
 	for _, entry in ipairs( CON.Swarm.active ) do
 		if IsValid( entry.ent ) then entry.ent:Remove() end
 	end
-	-- Landed canisters are static vphysics scenery that never expires on
-	-- their own - the class sweep polices OUR shells only (con_owner != 0,
-	-- the turret-bookkeeping rule): an admin's or map's canisters live
-	-- on untouched
+	-- Landed canisters are static vphysics scenery that never expires on its
+	-- own. The class cleanup removes project shells only (`con_owner != 0`,
+	-- the turret bookkeeping rule). An admin or map canister stays untouched.
 	for _, c in ipairs( ents.FindByClass( "env_headcrabcanister" ) ) do
 		if c.GetNWInt and c:GetNWInt( "con_owner", 0 ) ~= 0 then
 			c:Remove()
@@ -57,9 +57,9 @@ function CON.Swarm.CountAlive()
 	return #CON.Swarm.active
 end
 
--- the relations sweep (loyal AND feral states), called at spawn / flip as
--- well as by the refresher timer - a flip must not wait 4s to become real,
--- and neither may the first impression
+-- The relation scan (loyal and hostile states) runs at spawn and at each
+-- change, and also from the refresher timer. A change must not wait 4
+-- seconds to become active, and the first relation must not wait either.
 local function SwarmRelations( ent, teamId, feral )
 	for _, ply in ipairs( player.GetAll() ) do
 		if CON.IsCombatTeam( ply:Team() ) then
@@ -68,7 +68,7 @@ local function SwarmRelations( ent, teamId, feral )
 		end
 	end
 	if feral then
-		-- the feral tail eats everything biological or wheeled
+		-- In the hostile state, the headcrab swarm also attacks each vehicle.
 		for _, other in ipairs( ents.FindByClass( "contention_veh_*" ) ) do
 			if other ~= ent then
 				ent:AddEntityRelationship( other, D_HT, 90 )
@@ -81,41 +81,43 @@ local function SwarmRelations( ent, teamId, feral )
 	end
 end
 
--- the pinned-crawl REPLACEMENT. Source anatomy (npc_headcrab.cpp): the
--- canister-born crab is parented mid-crawl at the hull's headcrab
--- attachment inside "CrawlFromCanister", which adds FL_FLY and routes the
--- crab into its canister schedule - and both BeginClimbFromCanister and
--- JumpFromCanister read GetMoveParent() unguarded, so ANY unparenting
--- during the crawl hands the crab's own AI a NULL parent pointer. That is
--- build 120's exact fingerprint: one pinned-crawl line (23.84s) then a
--- native crash outside every Lua frame - the engine crab's next think.
--- The crawl also never completes on this install (build 117: five crabs
--- born and tagged, zero ever left the hull). This SDK version keeps no
--- handles to born crabs on the canister, so the one intact route is to
--- REFUND the birth: remove the pinned crab and raise a fresh native crab
--- of the same class - every crab behavior after that is the engine's,
--- as usual, and the spawn path is the crash-free one from build 116.
+-- The pinned-crawl replacement. Source anatomy (`npc_headcrab.cpp`): the
+-- canister-born crab is parented during the crawl at the hull headcrab
+-- attachment inside `CrawlFromCanister`. That function adds `FL_FLY` and
+-- sends the crab into its canister schedule. Both `BeginClimbFromCanister`
+-- and `JumpFromCanister` read `GetMoveParent()` without a guard. Any
+-- unparenting during the crawl therefore gives the crab AI a null parent
+-- pointer. That is the exact build 120 defect. One pinned-crawl line
+-- lasted 23.84 seconds. Then a native crash occurred outside every Lua
+-- frame, in the next engine crab think. The crawl also never completes on this installation
+-- (build 117: five crabs were born and tagged, and none left the hull). This
+-- SDK version keeps no handle to born crabs on the canister. The one safe
+-- route is therefore to replace the birth: remove the pinned crab and create
+-- a fresh native crab of the same class. Every crab behavior after that
+-- belongs to the engine, and the spawn path is the crash-free path from
+-- build 116.
 --
--- THE WALK-OUT (the user's ask at 121: make the refund LOOK like the
--- canon crawl): the replacement crab is parented at the hull's own
--- headcrab attachment (the engine birth's exact perch) and plays the
--- model's ACTUAL canister-crawl sequence - the animation itself is NOT
--- the crasher, the canister SCHEDULE was; our crab never runs that
--- schedule, so parking its AI (NPC_STATE_SCRIPT) and replaying the walk
--- never touches the guarded derefs. One-time probe reads the model's
--- sequences and prints them (no name survives the build without a
--- receipt); the lifecycle Think drives the cycle from Lua because 117
--- proved engine frame-advance stalls mid-crawl on this install, and
--- releases the crab to the ground ring on cycle completion - or by the
--- stall guard, which lands every outcome in the OLD refund behavior.
+-- THE WALK-OUT (the user's request at build 121: make the replacement look
+-- like the canonical crawl). The replacement crab is parented at the hull
+-- headcrab attachment (the engine birth perch) and plays the actual
+-- canister-crawl sequence of the model. The animation is not the cause of
+-- the crash; the canister schedule was. The replacement crab never runs that
+-- schedule. The code therefore parks its AI (`NPC_STATE_SCRIPT`) and replays
+-- the walk without the guarded dereferences. A one-time probe reads the
+-- model sequences and prints them (no name survives the build without a
+-- record). The lifecycle `Think` drives the cycle from Lua because build 117
+-- proved that engine frame advancement stalls during the crawl on this
+-- installation. It releases the crab to the ground ring when the cycle
+-- completes, or when the stall guard fires. Every outcome then returns to
+-- the old replacement behavior.
 local SHELL_CRAWL_SLACK = 2.0	-- stall guard: sequence window + this many seconds
 local SHELL_CRAWL_ATT = "headcrab"	-- the hull's crab attachment (the source's own)
 local SHELL_CRAWL = {}	-- probe results keyed by the crab's model (variants differ)
 
--- reads a crab model's sequence list once and prints it whole: the
--- canister walk-outs are activity-bound sequences named around
--- "Canister*" on the stock models; if the shape or names disagree,
--- THIS line is the receipt and the refunds just play without the walk
+-- Reads a crab model sequence list once and prints it in full. The canister
+-- walk-outs are activity-bound sequences named around "Canister*" on the
+-- stock models. If the shape or names disagree, this line is the record, and
+-- the replacements play without the walk.
 local function ProbeCrawlSequences( crab, model )
 	local list = crab.GetSequenceList and crab:GetSequenceList() or nil
 	local found, seen, sample = {}, 0, {}
@@ -141,9 +143,9 @@ local function ProbeCrawlSequences( crab, model )
 	return found
 end
 
--- a refund crab's walk-out: released to the ground ring the moment the
--- crawl sequence's cycle completes - or by the stall guard when it never
--- advances - so a crab can never wedge inside the hull forever
+-- A refund crab's walk-out is released to the ground ring when the crawl
+-- sequence completes. The stall guard also releases it when the cycle never
+-- advances. A crab can therefore never stay inside the hull forever.
 local function SwarmCrawlRelease( entry, now, dt )
 	local crab = entry.ent
 	if not IsValid( crab ) then return end
@@ -151,12 +153,14 @@ local function SwarmCrawlRelease( entry, now, dt )
 	-- drive the cycle ourselves: without a schedule the engine may never
 	-- advance the pose (the 117 stall), so the walk is OUR clock
 	local cycle = crab.GetCycle and crab:GetCycle() or 0
-	if crab.SetCycle and entry.crawl.dur then
-		crab:SetCycle( math.min( 1, cycle + dt / entry.crawl.dur ) )
+	local nextCycle = cycle
+	if crab.SetCycle and entry.crawl.dur and entry.crawl.dur > 0 then
+		nextCycle = math.min( 1, cycle + dt / entry.crawl.dur )
+		crab:SetCycle( nextCycle )
 	end
-	if cycle < 0.95 and now < entry.crawl.deadline then return end
+	if nextCycle < 0.95 and now < entry.crawl.deadline then return end
 
-	local stalled = cycle < 0.95
+	local stalled = nextCycle < 0.95
 	crab:SetNPCState( NPC_STATE_IDLE )
 	crab:SetParent( nil )
 	crab:SetPos( entry.crawl.ground + Vector( 0, 0, 8 ) )
@@ -191,18 +195,20 @@ local function ReplacePinnedCrab( engineCrab, entry )
 		return nil
 	end
 
-	-- the safe default FIRST: born at the ring, fully spawned. The probe
-	-- must run on a SPAWNED crab - a fresh create has no model, GetModel()
-	-- returns nil and GMod's tostring throws on nil ("value expected",
-	-- the 122 console receipt) - and the re-parent to the hatch below
-	-- happens on this same server frame, so no position pop is seen
+	-- Use the safe default first: born at the ring, fully spawned. The probe
+	-- must run on a spawned crab. A new create has no model, `GetModel()`
+	-- returns nil, and GMod's `tostring` throws on nil ("value expected", the
+	-- build 122 console record). The re-parent to the hatch below occurs on
+	-- this same server frame, so no position pop is visible.
 	crab:SetPos( ground.HitPos + Vector( 0, 0, 8 ) )
 	crab:Spawn()
 	crab:Activate()
 
-	-- the walk-out: re-parent to the hatch, park the AI, play the real
-	-- canister crawl; the probe is keyed by MODEL because the variant roll
-	-- sends normal/fast/poison crabs (different models) through here
+	-- The walk-out: re-parent to the hatch, park the AI, and play the real
+	-- canister crawl. The probe is keyed by model because the variant roll
+	-- sends normal, fast, and poison crabs (different models) through this
+	-- code.
+	local crawlData = nil
 	if IsValid( hull ) then
 		local attId = hull.LookupAttachment
 			and hull:LookupAttachment( SHELL_CRAWL_ATT ) or 0
@@ -218,13 +224,13 @@ local function ReplacePinnedCrab( engineCrab, entry )
 					and crab:LookupSequence( seq ) or 0
 				if seqId and seqId > 0 then
 					crab:SetParent( hull, attId )
-					crab:SetLocalOrigin( vector_origin )
+					crab:SetLocalPos( vector_origin )
 					crab:SetLocalAngles( angle_zero )
 					crab:SetNPCState( NPC_STATE_SCRIPT )
 					crab:ResetSequence( seqId )
 					local dur = crab.SequenceDuration
 						and crab:SequenceDuration( seqId ) or 2.0
-					entry.crawl = { ground = ground.HitPos, yaw = yaw, dur = dur,
+					crawlData = { ground = ground.HitPos, yaw = yaw, dur = dur,
 						deadline = CurTime() + dur + SHELL_CRAWL_SLACK }
 					print( "[Contention] canister crab crawl-out playing ("
 						.. class .. "; sequence " .. seq .. ")." )
@@ -235,15 +241,15 @@ local function ReplacePinnedCrab( engineCrab, entry )
 
 	engineCrab:Remove()
 	print( "[Contention] canister crab replaced at the hull (" .. class
-		.. ") - pinned-crawl receipt." )
-	return crab
+		.. ") - pinned-crawl record." )
+	return crab, crawlData
 end
 
--- the SIGN-ON collector: per-frame while windows exist. The source's
--- "do not really exist until they're released" is the exact wall our
--- relations sweep could never climb - so each soil-surface crab is signed
--- onto the caller's team the frame it is born, and the window closes on
--- the payload quota (or quietly expires on a half-fulfilled receipt)
+-- The team assignment collector runs per frame while windows exist. The
+-- source statement "do not really exist until they're released" is the exact
+-- barrier that the relation scan could never pass. Each soil-surface crab is
+-- assigned to the caller team on the frame that it is born. The window
+-- closes at the payload quota, or expires quietly on a half-filled request.
 hook.Add( "Think", "contention_swarm_signon", function()
 	for i = #CON.Swarm.scans, 1, -1 do
 		local entry = CON.Swarm.scans[ i ]
@@ -262,23 +268,26 @@ hook.Add( "Think", "contention_swarm_signon", function()
 				local class = ent:GetClass() or ""
 				if ent:IsNPC() and class:find( "npc_headcrab", 1, true )
 					and ent.GetNWInt and ent:GetNWInt( "con_owner", 0 ) == 0 then
-					-- engine births parent mid-crawl at the hull's headcrab
-					-- attachment; on this install the crawl-out is a dead
-					-- leg (117: five tagged, none ever left the hull) and
-					-- unparenting during it crashes the game natively
-					-- (120: BeginClimbFromCanister/JumpFromCanister deref
-					-- GetMoveParent()). The birth is refunded instead -
-					-- see the replacement note above ReplacePinnedCrab.
+					-- Engine births parent the crab mid-crawl at the hull
+					-- headcrab attachment. On this installation, the
+					-- crawl-out is a dead end (117: five crabs were tagged,
+					-- and none left the hull). Unparenting during the crawl
+					-- crashes the game natively (120:
+					-- `BeginClimbFromCanister` and `JumpFromCanister`
+					-- dereference `GetMoveParent()`). The birth is refunded
+					-- instead. See the replacement note above
+					-- `ReplacePinnedCrab`.
 					local parent = ent.GetParent and ent:GetParent() or nil
-					local tagged = ent
+					local tagged, crawlData = ent, nil
 					if IsValid( parent ) then
-						tagged = ReplacePinnedCrab( ent, entry )
+						tagged, crawlData = ReplacePinnedCrab( ent, entry )
 					end
 					if tagged ~= nil then
 						tagged:SetNWInt( "con_owner", entry.team )
 						tagged:SetNWEntity( "con_caller", entry.caller )
 						CON.Swarm.active[ #CON.Swarm.active + 1 ] = { ent = tagged,
-							expires = CurTime() + SWARM_LOYALTY, feral = false, team = entry.team }
+							expires = CurTime() + SWARM_LOYALTY, feral = false, team = entry.team,
+							crawl = crawlData }
 						SwarmRelations( tagged, entry.team, false )
 						entry.got = entry.got + 1
 					end
@@ -288,10 +297,11 @@ hook.Add( "Think", "contention_swarm_signon", function()
 	end
 end )
 
--- the call: the entity does THE REST (flight, detonation, opening, the
--- slow crab release cadence); per the source's ComputeWorldEntryPoint the
--- ENTRY POINT derives from the entity's own angles - pitch straight up
--- means the canister enters the world right above the mark
+-- The call only spawns the shell. The entity does the rest: flight,
+-- detonation, opening, and the slow crab release cadence. Per the source's
+-- `ComputeWorldEntryPoint`, the entry point derives from the entity angles.
+-- Pitch straight up means the canister enters the world right above the
+-- mark.
 function CON.Swarm.SpawnShell( caller, targetPos )
 	if CON.Swarm.CountAlive() + SWARM_HEADCRABS > SWARM_MAX_ALIVE then
 		CON.Chat( caller, "Shell swarm saturated - wait for the crabs to die off." )
@@ -300,10 +310,10 @@ function CON.Swarm.SpawnShell( caller, targetPos )
 
 	local shell = ents.Create( "env_headcrabcanister" )
 	if not IsValid( shell ) then
-		-- the opt-in's route gate: absent on this install means the
-		-- feature STANDS DOWN - no scripted fallback survives (that
-		-- bespoke path is what this build deleted), and the paste of this
-		-- line is the route-decision receipt
+		-- The opt-in route check: if the entity is absent on this
+		-- installation, the feature does not operate. No scripted fallback
+		-- survives (this build deleted that custom path). This line is the
+		-- record of the route decision.
 		print( "[Contention] headcrab shell: env_headcrabcanister ABSENT on this install - standing down (no scripted fallback)." )
 		CON.Chat( caller, "This install has no Combine shell entity - shell stood down." )
 		return nil
@@ -311,18 +321,18 @@ function CON.Swarm.SpawnShell( caller, targetPos )
 
 	local team = IsValid( caller ) and caller:Team() or CON.TEAM_COMBINE
 
-	-- THE FLIGHT COLUMN (two boots of receipts against the named route:
-	-- 117/119's engine warning "could not find an entity matching
-	-- LaunchPositionName" repeats even when GMod's Lua-side name check
-	-- passes - the Lua name registry and the engine's FindEntityByName
-	-- do not agree, so the named launch point is retired entirely).
-	-- The KV flight is the source's OTHER route: with FlightSpeed /
-	-- FlightTime KVs the shared class computes
+	-- The flight column. Two test runs recorded the failure of the named
+	-- route. Builds 117 and 119 repeated the engine warning "could not find
+	-- an entity matching LaunchPositionName", even when the GMod Lua-side
+	-- name check passed. The Lua name registry and the engine
+	-- `FindEntityByName` do not agree, so the named launch point is retired
+	-- entirely. The KV flight is the other route in the source. With the
+	-- `FlightSpeed` and `FlightTime` KVs, the shared class computes
 	--   start = impact + delta * FT * FS   (1440u along -forward),
-	-- GetPositionAtTime moves it straight DOWN at FlightSpeed for
-	-- FlightTime, and Detonate/SetLanded both stamp
-	-- m_vecImpactPosition - the hull lands on the mark verbatim, then
-	-- opens and rains crabs on the engine's own cadence.
+	-- `GetPositionAtTime` moves it straight down at `FlightSpeed` for
+	-- `FlightTime`, and `Detonate` and `SetLanded` both stamp
+	-- `m_vecImpactPosition`. The hull lands on the mark verbatim, then opens
+	-- and releases crabs at the engine cadence.
 	shell:SetPos( targetPos )
 	-- Source pitch is inverted: -90's forward is straight UP, so
 	-- -forward (the flight direction and the start offset axis) is
@@ -343,15 +353,16 @@ function CON.Swarm.SpawnShell( caller, targetPos )
 	shell:SetKeyValue( "DamageRadius", tostring( SHELL_IMPACT_RADIUS ) )
 	shell:Spawn()
 
-	-- our only bookkeeping on the engine entity: the team pointer for
-	-- ownership bookkeeping and the cleanup class sweep's scoping
+	-- The only bookkeeping on the engine entity: the team pointer for
+	-- ownership and the scope of the cleanup class scan.
 	shell:SetNWInt( "con_owner", team )
 	shell:SetNWEntity( "con_caller", caller )
 	shell:Fire( "FireCanister" )
 
-	-- the sign-on window: engine crabs surface 1-2s apart (the source's
-	-- SpawnHeadcrabThink cadence), so the per-frame collector tags each
-	-- the frame it exists; impact + opening + full payload fit inside it
+	-- The sign-on window. Engine crabs surface 1-2 seconds apart at the
+	-- source `SpawnHeadcrabThink` cadence. The per-frame collector tags each
+	-- crab on the frame that it exists. Impact, opening, and the full
+	-- payload fit inside the window.
 	CON.Swarm.scans[ #CON.Swarm.scans + 1 ] = { at = Vector( targetPos ),
 		got = 0, deadline = CurTime() + SHELL_SCAN_WINDOW, team = team,
 		caller = caller }
@@ -366,11 +377,12 @@ function CON.Swarm.SpawnShell( caller, targetPos )
 	return shell
 end
 
--- lifecycle: the loyalty window ends in a feral flip, the feral tail in a
--- dispersal; flips apply relations IMMEDIATELY (the 4s timer exists only
--- to keep them fresh under team churn). The walk-out tick also lives here:
--- each currently-crawling crab gets its cycle advanced and is released to
--- the ground ring when it completes (or the stall guard fires)
+-- Lifecycle: the loyalty window ends with a change to the hostile state,
+-- and the hostile state ends with dispersal. A change applies relations
+-- immediately (the 4-second timer only keeps them current under team
+-- changes). The walk-out tick also lives here. Each crab that is crawling
+-- advances its cycle and is released to the ground ring when the cycle
+-- completes (or when the stall guard fires).
 hook.Add( "Think", "contention_swarm_lifecycle", function()
 	local now = CurTime()
 	local dt = FrameTime()

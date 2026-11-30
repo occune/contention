@@ -59,7 +59,7 @@ The mode does not create bots at round start. You must create them.
 - The mode enables speed-scaled fall damage at map startup (`mp_falldamage 1`). An admin can change it after startup.
 - When a team holds more capture points than the other team, the other team loses tickets.
 - A team loses when its tickets reach 0. The team with the most tickets wins when the timer ends. If the teams have equal tickets, the round ends in a draw.
-- **Respawn:** A dead player selects a spawn point in the F4 menu. The options are a friendly capture point, a base spawn, or an open ground spawn. Press DEPLOY. The player respawns there after the delay.
+- **Joining and respawn:** Choose a team, then select a class and spawn point in the deploy menu. Press DEPLOY to enter the match. After death, the deploy menu opens after 10 seconds. Players do not respawn until they press DEPLOY.
 - **Redeploy:** While alive, DEPLOY is a redeploy request. It costs one death (one ticket). The player respawns at the selected point after the respawn delay. The editor session must end first.
 
 ### Combat Feedback
@@ -69,7 +69,7 @@ The mode does not create bots at round start. You must create them.
 - The sound uses an existing game asset. The mode does not include audio from another game.
 - Set `con_hitmarker 0` in the client console to hide the marker. Set `con_hitmarker_sound 0` to mute the sound. Set either value to `1` to enable it.
 - Friendly damage, blocked damage, and self-damage do not generate hit markers.
-- When an enemy player kills you, the kill cam shows that player while you are dead. The camera stops if the killer dies. Set `con_killcam 0` in the client console to disable it.
+- When an enemy player kills you, the kill cam shows that player during the 10-second wait. The camera stops if the killer dies or the deploy menu opens. Set `con_killcam 0` in the client console to disable it.
 
 ### Contextual Voices
 

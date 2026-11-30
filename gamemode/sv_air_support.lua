@@ -63,8 +63,9 @@ timer.Create( "contention_airsupport_relations", 4, 0, function()
                 local ent = entry.ent
                 if IsValid( ent ) and ent.IsNPC and ent:IsNPC() then
                         CON.RelateNPCToPlayers( ent, entry.team )
-                        -- neutral vehicles are not prey for air support: the old binary
-                        -- read marked owner 0 as D_HT; the sweep's D_NT carries the fix
+                        -- Neutral vehicles are not targets for air support.
+                        -- The old binary read marked owner 0 as D_HT. The
+                        -- D_NT argument to the shared rule fixes this.
                         CON.RelateNPCToVehicles( ent, entry.team, D_NT )
                 end
         end

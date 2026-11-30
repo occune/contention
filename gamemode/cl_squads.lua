@@ -46,6 +46,9 @@ function M.Open()
 	frame:SetTitle( "SQUAD MANAGEMENT  /  NATO DESIGNATIONS" )
 	frame:SetDraggable( true )
 	frame:MakePopup()
+	frame.OnKeyCodePressed = function( _, code )
+		if code == KEY_F3 then M.Close() end
+	end
 	frame.Paint = function( self, w, h )
 		surface.SetDrawColor( 17, 22, 28, 248 )
 		surface.DrawRect( 0, 0, w, h )
@@ -97,38 +100,56 @@ end
 
 hook.Add( "PlayerButtonDown", "contention_squad_menu_key", function( ply, button )
 	if ply ~= LocalPlayer() or button ~= KEY_F3 then return end
+	if not IsFirstTimePredicted() then return end
 	M.Open()
 end )
 
+local cachedRoster = {}
+local nextRosterRefresh = 0
+local cachedSquad, cachedTeam = 0, 0
 
 -- Compact live squad roster. It is deliberately separate from the ticket
 -- cluster so the bottom-left objective/health stack remains unobstructed.
 hook.Add( "HUDPaint", "contention_squad_hud", function()
 	local lp = LocalPlayer()
-	if not IsValid( lp ) or not CON.IsCombatTeam( lp:Team() ) then return end
+	if not IsValid( lp ) or lp:GetNWBool( "con_editing", false ) or not CON.IsCombatTeam( lp:Team() ) then return end
 	local squadIndex = lp:GetNWInt( "con_squad", 0 )
 	if squadIndex <= 0 then return end
 
-	local roster = {}
-	for _, member in ipairs( player.GetAll() ) do
-		if IsValid( member ) and member:Team() == lp:Team()
-			and member:GetNWInt( "con_squad", 0 ) == squadIndex then
-			roster[ #roster + 1 ] = member
+	local now = CurTime()
+	if now >= nextRosterRefresh or cachedSquad ~= squadIndex or cachedTeam ~= lp:Team() then
+		nextRosterRefresh = now + 0.25
+		cachedSquad, cachedTeam = squadIndex, lp:Team()
+		local fresh = {}
+		for _, member in ipairs( player.GetAll() ) do
+			if IsValid( member ) and member:Team() == lp:Team()
+				and member:GetNWInt( "con_squad", 0 ) == squadIndex then
+				fresh[ #fresh + 1 ] = member
+			end
 		end
+		table.sort( fresh, function( a, b )
+			if a == b then return false end
+			if a == lp then return true end
+			if b == lp then return false end
+			if a:GetNWBool( "con_squad_leader", false ) ~= b:GetNWBool( "con_squad_leader", false ) then
+				return a:GetNWBool( "con_squad_leader", false )
+			end
+			return a:Nick() < b:Nick()
+		end )
+		cachedRoster = fresh
 	end
-	table.sort( roster, function( a, b )
-		if a == b then return false end
-		if a == lp then return true end
-		if b == lp then return false end
-		if a:GetNWBool( "con_squad_leader", false ) ~= b:GetNWBool( "con_squad_leader", false ) then
-			return a:GetNWBool( "con_squad_leader", false )
-		end
-		return a:Nick() < b:Nick()
-	end )
+
+	local roster = {}
+	for _, member in ipairs( cachedRoster ) do
+		if IsValid( member ) then roster[ #roster + 1 ] = member end
+	end
 
 	local w, h = ScrW(), ScrH()
-	local x, y, rowH, panelW = w - 224, h - 210, 24, 210
+	local rowH, panelW = 24, 210
 	local panelH = 28 + #roster * rowH
+	-- Sit above drawVehicleSeats while seated so the two panels never overlap.
+	local bottomY = lp:InVehicle() and ( h - 235 ) or ( h - 90 )
+	local x, y = w - 224, math.max( 60, bottomY - panelH )
 	local tint = colors[ lp:Team() ] or Color( 210, 220, 230 )
 	surface.SetDrawColor( 8, 13, 19, 185 )
 	surface.DrawRect( x, y, panelW, panelH )
@@ -148,8 +169,10 @@ hook.Add( "HUDPaint", "contention_squad_hud", function()
 		local tag = leader and "LEAD  " or ""
 		local suffix = member == lp and "  YOU" or ""
 		local distance = math.floor( lp:GetPos():Distance( member:GetPos() ) / 52.49 + 0.5 )
+		render.SetScissorRect( x + 10, ry, x + panelW - 52, ry + rowH, true )
 		draw.SimpleText( tag .. member:Nick() .. suffix, "DermaDefaultBold",
 			x + 10, ry, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		render.SetScissorRect( 0, 0, 0, 0, false )
 		draw.SimpleText( alive and ( distance .. "m" ) or "OUT",
 			"DermaDefault", x + panelW - 9, ry, alive and Color( 160, 195, 215 ) or Color( 255, 145, 115 ),
 			TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )

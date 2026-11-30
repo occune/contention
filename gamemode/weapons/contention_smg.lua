@@ -6,11 +6,12 @@ SWEP.Base = "contention_base"
 SWEP.PrintName = "Contention SMG"
 -- Bucket 0: the engine pistol owns bucket 1 pos 0 and cannot be
 -- rescripted, so primaries claim 0 to sort BEFORE it. Rows read
--- primary / pistol / gadget / frag (engine buckets 0 / 1 / 2 / 4).
+-- primary / pistol / gadget / grenade (engine buckets 0 / 1 / 2 / 4).
 SWEP.Slot = 0
 SWEP.SlotPos = 1
 SWEP.HoldType = "smg"
-SWEP.ViewModel = "models/weapons/v_smg1.mdl"
+SWEP.ViewModel = "models/weapons/c_smg1.mdl"
+SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_smg1.mdl"
 
 SWEP.Primary = {
