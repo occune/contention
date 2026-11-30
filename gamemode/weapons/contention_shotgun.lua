@@ -209,6 +209,11 @@ function SWEP:Reload()
 	-- sounds; machinery below is server truth.
 	if not SERVER then return end
 
+	if CON.VoiceEvent then CON.VoiceEvent( ply, "reload" ) end
+	-- One gesture covers the feed: the hold-type reload is the whole
+	-- open/insert/shut motion, so replaying it per shell would stutter.
+	if CON.ReloadAnim then CON.ReloadAnim( ply ) end
+
 	self.reloading = true
 	local stim = ply:GetNWBool( "con_stim", false ) and 0.68 or 1
 

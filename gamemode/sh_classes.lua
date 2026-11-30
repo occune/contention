@@ -7,7 +7,6 @@ CON.Classes = {
 		desc = "Front line fighter. SMG, stimulant boost, and a medical kit.",
 		speeds = { walk = 160, run = 290 },
 		health = 100,
-		armor = 25,
 		-- Resistance classes wear the REBEL citizen family (models/player/
 		-- group03, HL2's "Rebel" type; known issue list 21. The old group01
 		-- selection was the plain City 17 citizen look. Assault also
@@ -26,58 +25,67 @@ CON.Classes = {
 	support = {
 		id = "support",
 		name = "Support",
-		desc = "AR2 and support equipment. Choose a turret or faction support gadget.",
+		desc = "AR2, an ammunition pack, and faction support equipment.",
+		-- Optional team gear. Two or more choices add a picker in the deploy
+		-- menu; with one option the picker stays hidden and the item is
+		-- always carried. The base loadout lists every candidate and
+		-- OrderLoadout keeps only the chosen one. The turret kit belongs to
+		-- the Engineer class, not Support.
 		gadgets = {
-			[CON.TEAM_COMBINE] = { "contention_turret_kit", "contention_headcrab_shell" },
-			[CON.TEAM_RESISTANCE] = { "contention_turret_kit", "contention_antlion_pheromone" },
+			[CON.TEAM_COMBINE] = { "contention_gunship_smoke", "contention_headcrab_shell" },
+			[CON.TEAM_RESISTANCE] = { "contention_antlion_pheromone" },
 		},
 		speeds = { walk = 155, run = 275 },
 		health = 100,
-		armor = 50,
 		model = {
 			[CON.TEAM_COMBINE] = "models/player/combine_soldier.mdl",
 			[CON.TEAM_RESISTANCE] = "models/player/group03/male_02.mdl",
 		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_gunship_smoke", "contention_headcrab_shell", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_ar2", "weapon_pistol", "contention_turret_kit", "contention_ammo_kit", "contention_antlion_pheromone", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_ar2", "weapon_pistol", "contention_ammo_kit", "contention_gunship_smoke", "contention_headcrab_shell", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_ar2", "weapon_pistol", "contention_ammo_kit", "contention_antlion_pheromone", "weapon_frag" },
 		},
 	},
 
 	engineer = {
 		id = "engineer",
 		name = "Engineer",
-		desc = "Pick an SMG or a shotgun; the welding tool keeps vehicles alive and rockets answer armor.",
+		desc = "Pick an SMG or a shotgun; the welding tool keeps vehicles alive, rockets answer armor, and the turret kit holds ground.",
 		-- BF4-style single primary: the F4 "PRIMARY" row picks which
 		-- gun the kit carries; the pick replaces the other primaries
 		primaries = { "contention_smg", "contention_shotgun" },
 		speeds = { walk = 165, run = 300 },
 		health = 100,
-		armor = 25,
 		model = {
 			[CON.TEAM_COMBINE] = "models/player/combine_soldier.mdl",
 			[CON.TEAM_RESISTANCE] = "models/player/group03/male_03.mdl",
 		},
+		-- The Combine player model's skin 1 is the shotgunner material set
+		-- (the same skin the sandbox "ShotgunSoldier" NPC uses). The
+		-- Resistance model has no alternate skin.
+		skin = {
+			[CON.TEAM_COMBINE] = 1,
+			[CON.TEAM_RESISTANCE] = 0,
+		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_welder", "contention_rpg", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_welder", "contention_rpg", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_turret_kit", "contention_welder", "contention_rpg", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_turret_kit", "contention_welder", "contention_rpg", "weapon_frag" },
 		},
 	},
 
 	sniper = {
 		id = "sniper",
 		name = "Sniper",
-		desc = "Scoped rifle plus a deployable respawn beacon for your team.",
+		desc = "Scoped rifle or crossbow, plus a deployable respawn beacon for your team.",
 		speeds = { walk = 150, run = 260 },
 		health = 90,
-		armor = 0,
 		model = {
 			[CON.TEAM_COMBINE] = "models/player/combine_soldier_prisonguard.mdl",
 			[CON.TEAM_RESISTANCE] = "models/player/group03/male_06.mdl",
 		},
 		loadout = {
 			[CON.TEAM_COMBINE] = { "contention_sniper", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_sniper", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_crossbow", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
 		},
 	},
 }
@@ -90,13 +98,12 @@ CON.ClassOrder = { "assault", "support", "engineer", "sniper" }
 CON.Classes.elite_soldier = {
 	id = "elite_soldier",
 	name = "Elite Soldier",
-	desc = "Combine elite. Heavy armor and an AR2. One life.",
+	desc = "Combine elite. Extra health and an AR2. One life.",
 	elite = true,
 	team = CON.TEAM_COMBINE,
 	cost = 5,
 	speeds = { walk = 165, run = 300 },
 	health = 125,
-	armor = 100,
 	model = {
 		[CON.TEAM_COMBINE] = "models/player/combine_super_soldier.mdl",
 		[CON.TEAM_RESISTANCE] = "models/player/combine_super_soldier.mdl",
@@ -116,7 +123,6 @@ CON.Classes.barney = {
 	cost = 5,
 	speeds = { walk = 160, run = 290 },
 	health = 110,
-	armor = 75,
 	model = {
 		[CON.TEAM_COMBINE] = "models/player/barney.mdl",
 		[CON.TEAM_RESISTANCE] = "models/player/barney.mdl",
@@ -136,7 +142,6 @@ CON.Classes.alyx = {
 	cost = 7,
 	speeds = { walk = 165, run = 305 },
 	health = 100,
-	armor = 60,
 	model = {
 		[CON.TEAM_COMBINE] = "models/player/alyx.mdl",
 		[CON.TEAM_RESISTANCE] = "models/player/alyx.mdl",
@@ -148,6 +153,20 @@ CON.Classes.alyx = {
 }
 
 CON.EliteOrder = { "elite_soldier", "barney", "alyx" }
+
+local eliteClassesEnabled = CreateConVar and CreateConVar(
+	"con_elite_classes",
+	"0",
+	bit and bit.bor( FCVAR_ARCHIVE or 0, FCVAR_REPLICATED or 0 ) or 0,
+	"Enable Battle Point elite classes",
+	0,
+	1
+) or nil
+
+function CON.AreEliteClassesEnabled()
+	if not eliteClassesEnabled then return true end
+	return eliteClassesEnabled:GetBool()
+end
 
 function CON.GetEliteClass( classId )
 	local eliteClass = CON.Classes[ classId ]
@@ -167,7 +186,7 @@ end
 -- The class that governs this life. An active elite class overrides the
 -- selected standard class until the player dies.
 function CON.GetEffectiveClassId( combatant )
-	if combatant and combatant.conEliteActive and CON.GetEliteClass( combatant.conEliteActive ) then
+	if CON.AreEliteClassesEnabled() and combatant and combatant.conEliteActive and CON.GetEliteClass( combatant.conEliteActive ) then
 		return combatant.conEliteActive
 	end
 	return ( combatant and combatant.conClass ) or "assault"
@@ -222,4 +241,12 @@ end
 function CON.GetClassModel( id, teamId )
 	local c = CON.GetClassOrDefault( id )
 	return c.model[ teamId ] or c.model[ CON.TEAM_COMBINE ]
+end
+
+-- Optional per-team model skin. Classes without a skin table use skin 0, and
+-- this runs on every spawn so a previous class's skin cannot stick.
+function CON.GetClassSkin( id, teamId )
+	local c = CON.GetClassOrDefault( id )
+	if not c.skin then return 0 end
+	return c.skin[ teamId ] or c.skin[ CON.TEAM_COMBINE ] or 0
 end

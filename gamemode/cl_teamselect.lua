@@ -23,14 +23,16 @@ local FOOT_H = 128
 local LINE_H = 8
 local DIV_W = 10
 
--- Character + rifle per prototype ("REBEL STANDING AND HOLDING A GUN" /
--- "COMBINE STANDING AND HOLDING A GUN"): stock HL2 assets on every install;
--- the AR2 doubles as the kit's primary shape on both sides.
+-- Character + rifle/SMG per prototype: stock HL2 assets on every install;
+-- Combine holds the AR2 and Resistance holds the SMG.
 local CARD_MODEL = {
 	[ CON.TEAM_RESISTANCE ] = "models/player/group03/male_02.mdl",
 	[ CON.TEAM_COMBINE ] = "models/player/combine_soldier.mdl",
 }
-local CARD_WEAPON = "models/weapons/w_irifle.mdl"
+local CARD_WEAPON = {
+	[ CON.TEAM_RESISTANCE ] = "models/weapons/w_smg1.mdl",
+	[ CON.TEAM_COMBINE ] = "models/weapons/w_irifle.mdl",
+}
 
 local function makeCard( root, teamId, yaw )
 	local mdl = vgui.Create( "DModelPanel", root )
@@ -54,31 +56,40 @@ local function makeCard( root, teamId, yaw )
 			e:SetAngles( Angle( 0, yaw, 0 ) )
 		end
 
-		-- Prefer rifle-holding idle sequences rather than unarmed portrait poses.
-		local seq = ent:LookupSequence( "idle_ar2" )
+		-- Prefer weapon-holding idle sequences matching each faction's weapon.
+		local seq
+		if teamId == CON.TEAM_RESISTANCE then
+			seq = ent:LookupSequence( "idle_smg1" )
+			if ( not seq or seq < 0 ) and ACT_HL2MP_IDLE_SMG1 then
+				seq = ent:SelectWeightedSequence( ACT_HL2MP_IDLE_SMG1 )
+			end
+		else
+			seq = ent:LookupSequence( "idle_ar2" )
+			if ( not seq or seq < 0 ) and ACT_HL2MP_IDLE_AR2 then
+				seq = ent:SelectWeightedSequence( ACT_HL2MP_IDLE_AR2 )
+			end
+		end
+		if not seq or seq < 0 then seq = ent:LookupSequence( "idle_ar2" ) end
 		if not seq or seq < 0 then seq = ent:LookupSequence( "idle_smg1" ) end
-		if not seq or seq < 0 then seq = ent:SelectWeightedSequence( ACT_HL2MP_IDLE_AR2 ) end
 		if seq and seq >= 0 then
 			ent:SetSequence( seq )
 			ent:SetCycle( 0 )
 			ent:SetPlaybackRate( 0 )
 		end
 
-		-- Draw the rifle in the panel only. Resolve the animated hand matrix
-		-- each frame rather than parenting to an off-screen client entity.
-		local hand = ent:LookupBone( "ValveBiped.Bip01_R_Hand" )
-		if hand then
-			local wep = ClientsideModel( CARD_WEAPON, RENDERGROUP_OPAQUE )
+		-- Bonemerge the worldmodel onto the preview character's hand bone so
+		-- the weapon aligns with its Valve-authored grip, while staying hidden
+		-- outside this panel.
+		local weaponPath = type( CARD_WEAPON ) == "table" and CARD_WEAPON[ teamId ] or CARD_WEAPON
+		if weaponPath then
+			local wep = ClientsideModel( weaponPath, RENDERGROUP_OPAQUE )
 			if IsValid( wep ) then
+				if wep.SetParent then wep:SetParent( ent ) end
+				if wep.AddEffects and EF_BONEMERGE then wep:AddEffects( EF_BONEMERGE ) end
 				wep:SetNoDraw( true )
 				mdl.PostDrawModel = function( _, character )
 					if not IsValid( wep ) then return end
-					local matrix = character:GetBoneMatrix( hand )
-					if not matrix then return end
-					local pos, ang = LocalToWorld( Vector( 3, 1, -2 ), Angle( 0, 0, 180 ),
-						matrix:GetTranslation(), matrix:GetAngles() )
-					wep:SetPos( pos )
-					wep:SetAngles( ang )
+					if wep.InvalidateBoneCache then wep:InvalidateBoneCache() end
 					wep:SetupBones()
 					wep:SetNoDraw( false )
 					wep:DrawModel()

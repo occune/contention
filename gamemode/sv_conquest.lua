@@ -8,6 +8,7 @@ function CON.ResetFlags()
 		cp:SetNWInt( "con_capturing", 0 )
 		cp.progressTeam = 0
 	end
+	if CON.BroadcastSpawnList then CON.BroadcastSpawnList() end
 end
 
 -- Capture loop ---------------------------------------------------------------
@@ -99,6 +100,7 @@ local function processCapture( cp, presence )
 			cp:SetNWInt( "con_capturing", 0 )
 			CON.ChatAll( CON.TeamName( capturingTeam ) .. " captured " .. cp:GetNWString( "con_name", "a point" ) .. "!" )
 			hook.Run( "ContentionObjectiveCaptured", cp, capturingTeam )
+			if CON.BroadcastSpawnList then CON.BroadcastSpawnList() end
 			local fx = EffectData()
 			fx:SetOrigin( pos + Vector( 0, 0, 40 ) )
 			util.Effect( "Explosion", fx )

@@ -12,13 +12,15 @@ ENT.Spawnable = false
 if SERVER then
 
 function ENT:Initialize()
-	self:SetModel( "models/hunter/blocks/cube025x025x025.mdl" )
+	-- The deployed beacon is the same citizen radio the kit carries. The
+	-- old invisible cube plus team-colored beam marker is retired.
+	self:SetModel( "models/props_lab/citizenradio.mdl" )
 	self:SetMoveType( MOVETYPE_NONE )
 	self:SetSolid( SOLID_BBOX )
-	self:SetNoDraw( true )
 	self:DrawShadow( false )
 
 	self:SetNWInt( "con_owner", 0 )
+	self:SetNWInt( "con_squad", 0 )
 
 	self.health = CON.GetConfig( "BeaconHealth", 120 )
 	self.lifeEnds = CurTime() + CON.GetConfig( "BeaconLifetime", 180 )
@@ -34,10 +36,25 @@ function ENT:Initialize()
 end
 
 function ENT:SetupForPlayer( placer )
-	self:SetNWInt( "con_owner", IsValid( placer ) and placer:Team() or 0 )
+	local teamId = IsValid( placer ) and placer:Team() or 0
+	local squadId = ( IsValid( placer ) and placer.GetNWInt ) and placer:GetNWInt( "con_squad", 0 ) or 0
+	self:SetNWInt( "con_owner", teamId )
+	self:SetNWInt( "con_squad", squadId )
 	self:SetNWEntity( "con_placer", placer )
 	if IsValid( placer ) then
-		CON.Chat( placer, "Respawn beacon deployed. Your team can spawn here until it is destroyed." )
+		local audience = squadId > 0 and "Your squad" or "Your team"
+		CON.Chat( placer, "Respawn beacon deployed. " .. audience .. " can spawn here until it is destroyed." )
+	end
+	if CON.BroadcastSpawnList then CON.BroadcastSpawnList() end
+end
+
+function ENT:OnRemove()
+	-- Refresh deploy lists after removal on the next frame so IsValid(self)
+	-- is already false when GetSpawnablesForPlayer scans entities.
+	if CON.BroadcastSpawnList then
+		timer.Simple( 0, function()
+			if CON.BroadcastSpawnList then CON.BroadcastSpawnList() end
+		end )
 	end
 end
 

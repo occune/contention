@@ -278,6 +278,13 @@ function CON.Bots.GoalPoint( ply, state )
 		avoid, avoidUntil = state.avoidGoal, state.avoidUntil or 0
 	end
 
+	local order = CON.Squads and CON.Squads.GetOrder and CON.Squads.GetOrder( ply ) or nil
+	if order and IsValid( order.point ) then
+		if order.point ~= avoid or CurTime() >= avoidUntil then
+			return order.point
+		end
+	end
+
 	for _, cp in ipairs( CON.GetCapturePoints() ) do
 		if IsValid( cp ) then
 			local owner = cp:GetNWInt( "con_owner", 0 )
@@ -601,8 +608,8 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 	return finish( nil )
 end
 
-function CON.Bots.UpdatePath( ply, state )
-	local cp = state.goalEnt
+function CON.Bots.UpdatePath( ply, state, targetOverride )
+	local cp = targetOverride or state.goalEnt
 	if not IsValid( cp ) then
 		state.path = nil
 		state.pathIdent = nil
@@ -617,7 +624,7 @@ function CON.Bots.UpdatePath( ply, state )
 	-- center itself, so the whole squad crowded into one point. Each bot
 	-- keeps one stable slot on a ring inside the zone. An enemy that works
 	-- the point cancels the hold, and everyone moves to the center again.
-	if cp:GetNWInt( "con_owner", 0 ) == ply:Team() and cp:GetNWFloat( "con_progress", 0 ) <= 0 then
+	if not targetOverride and cp:GetNWInt( "con_owner", 0 ) == ply:Team() and cp:GetNWFloat( "con_progress", 0 ) <= 0 then
 		if state.ringGoal ~= cp or not state.ringPos or not state.ringBase
 			or cp:GetPos():Distance( state.ringBase ) > 50 then
 			state.ringGoal = cp
@@ -800,12 +807,124 @@ function CON.Bots.RingSlot( cp, entIndex )
 end
 
 -- Behavior update (heavy, 0.25s cadence) -------------------------------------
+local function weaponHasAmmo( ply, wep )
+	if not IsValid( wep ) then return false end
+	if wep.Clip1 and wep:Clip1() > 0 then return true end
+	if wep.GetPrimaryAmmoType and ply.GetAmmoCount then
+		local ammoType = wep:GetPrimaryAmmoType()
+		if type( ammoType ) == "number" and ammoType >= 0 and ply:GetAmmoCount( ammoType ) > 0 then
+			return true
+		end
+	end
+	return false
+end
+
+local function selectBestCombatWeapon( ply, target )
+	if not ( ply.HasWeapon and ply.GetWeapon and ply.SelectWeapon ) then return end
+	if IsValid( target ) and not target:IsPlayer() and ply:HasWeapon( "contention_rpg" ) then
+		local rpg = ply:GetWeapon( "contention_rpg" )
+		if weaponHasAmmo( ply, rpg ) then
+			if not ( ply.GetActiveWeapon and ply:GetActiveWeapon() == rpg ) then
+				ply:SelectWeapon( "contention_rpg" )
+			end
+			return
+		end
+	end
+
+	local classId = ply.conClass or "assault"
+	local loadout = CON.OrderLoadout
+		and CON.OrderLoadout( classId, ply:Team(), ply.conPrim, ply.conSupportGadget )
+		or ( CON.GetLoadout and CON.GetLoadout( classId, ply:Team() ) )
+	if loadout then
+		for _, w in ipairs( loadout ) do
+			if w ~= "contention_rpg" and ply:HasWeapon( w ) then
+				local wep = ply:GetWeapon( w )
+				-- Contention weapons carry the marker; stock engine weapons
+				-- picked up from the map (for example a weapon_crossbow)
+				-- do not.
+				if wep and ( wep.ContentionGun or w == "weapon_crossbow" ) and weaponHasAmmo( ply, wep ) then
+					if not ( ply.GetActiveWeapon and ply:GetActiveWeapon() == wep ) then
+						ply:SelectWeapon( w )
+					end
+					return
+				end
+			end
+		end
+	end
+
+	if ply:HasWeapon( "weapon_pistol" ) then
+		local pistol = ply:GetWeapon( "weapon_pistol" )
+		if weaponHasAmmo( ply, pistol ) then
+			if not ( ply.GetActiveWeapon and ply:GetActiveWeapon() == pistol ) then
+				ply:SelectWeapon( "weapon_pistol" )
+			end
+		end
+	end
+end
+
+-- Doors ----------------------------------------------------------------------
+-- Navigation treats a closed door as solid, so a route through one stalls
+-- the bot at the threshold. The engine's +use path needs the bot's eye trace
+-- to point at the door; combat aim often points elsewhere. Calling the
+-- door's own Use(USE_ON) keeps locks, team filters and open/close sounds
+-- engine-side while letting the bot open the door it is walking through.
+local DOOR_CLASSES = {
+	func_door = true,
+	func_door_rotating = true,
+	prop_door_rotating = true,
+}
+
+-- Never toggle blindly: an open door can still be hit by the forward trace,
+-- and USE_TOGGLE would close it in the bot's face. State values come from the
+-- engine: func_door uses m_toggle_state (1 = at the bottom/closed) and
+-- prop_door_rotating uses m_eDoorState (0 = closed, 4 = ajar).
+function CON.Bots.IsClosedDoor( door )
+	if not IsValid( door ) or not door.GetClass or not DOOR_CLASSES[ door:GetClass() ] then return false end
+	if not door.GetInternalVariable then return false end
+	local class = door:GetClass()
+	if class == "prop_door_rotating" then
+		local doorState = door:GetInternalVariable( "m_eDoorState" )
+		if doorState ~= nil then return doorState == 0 or doorState == 4 end
+	end
+	local toggle = door:GetInternalVariable( "m_toggle_state" )
+	if toggle ~= nil then return toggle == 1 end
+	return false
+end
+
+local function blockingDoor( ply, dir )
+	if not dir or dir:LengthSqr() < 0.01 then return nil end
+	local eye = ply:EyePos()
+	local tr = util.TraceLine( {
+		start = eye,
+		endpos = eye + dir * 110,
+		filter = ply,
+		mask = MASK_SOLID,
+	} )
+	if not tr.Hit or not CON.Bots.IsClosedDoor( tr.Entity ) then return nil end
+	return tr.Entity
+end
+
+local function tryOpenDoor( ply, state, dir )
+	local now = CurTime()
+	if now < ( state.nextDoorScan or 0 ) then return end
+	state.nextDoorScan = now + 0.15
+
+	local door = blockingDoor( ply, dir )
+	state.blockingDoor = door
+	if not IsValid( door ) then return end
+	if state.doorUseDoor == door and now < ( state.doorUseAt or 0 ) then return end
+
+	state.doorUseDoor, state.doorUseAt = door, now + 1
+	door:Use( ply, ply, USE_ON, 0 )
+end
+
 function CON.Bots.UpdateBehavior( ply, state )
 	if not ply:Alive() then
 		state.target = nil
 		state.fire = false
 		state.goalEnt = nil
 		state.climbHops = nil
+		state.nextDoorScan, state.doorUseAt, state.doorUseDoor, state.blockingDoor = nil, nil, nil, nil
 		state.stuckSince, state.stuckYaw, state.stuckAnchor, state.stuckGoal = nil, nil, nil, nil
 		state.stuckCount = 0
 		if CON.BotVehicles then CON.BotVehicles.Reset( ply, state ) end
@@ -846,8 +965,9 @@ function CON.Bots.UpdateBehavior( ply, state )
 	if state.kitSwapAt and CurTime() > state.kitSwapAt then
 		state.fireKit = nil
 		state.kitSwapAt = nil
-		local loadout = CON.GetLoadout( ply.conClass or "assault", ply:Team() )
-		if loadout[ 1 ] then ply:SelectWeapon( loadout[ 1 ] ) end
+		selectBestCombatWeapon( ply, state.target )
+	elseif not state.fireKit and not state.kitSwapAt then
+		selectBestCombatWeapon( ply, state.target )
 	end
 end
 
@@ -929,9 +1049,11 @@ function CON.Bots.Drive( ply, cmd )
 		local dPitch = math.abs( math.AngleDifference( state.aimAng.pitch, dirAng.pitch ) )
 		local wep = ply:GetActiveWeapon()
 		local maxRange = 2400
-		if IsValid( wep ) and wep.Primary and wep.ContentionGun then
+		if IsValid( wep ) then
 			-- snipers hold distance, shotguns close in
-			if wep:GetClass() == "contention_sniper" then maxRange = 2600 end
+			local wepClass = wep:GetClass()
+			if wepClass == "contention_sniper" or wepClass == "contention_crossbow"
+				or wepClass == "weapon_crossbow" then maxRange = 2600 end
 		end
 		if dYaw < 12 and dPitch < 10 and eye:Distance( tPos ) < maxRange and canSee( ply, state.target, tPos ) then
 			wantFire = true
@@ -972,6 +1094,17 @@ function CON.Bots.Drive( ply, cmd )
 		end
 	end
 	if moveTarget and not arrived then
+		-- A closed door on the walking line is opened before the bot grinds
+		-- into it. The direction follows the route, not the combat aim, so an
+		-- enemy across the room cannot make the bot stare away from a door.
+		local doorDir = Vector( moveTarget.x - pos.x, moveTarget.y - pos.y, 0 )
+		if doorDir:LengthSqr() < 0.01 then
+			doorDir = Angle( 0, state.aimAng.yaw, 0 ):Forward()
+		else
+			doorDir:Normalize()
+		end
+		tryOpenDoor( ply, state, doorDir )
+
 		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
 
 		-- Climb leg: jump into the base of the ledge to mount it. The trigger

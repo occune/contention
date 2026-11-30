@@ -1,15 +1,34 @@
 AddCSLuaFile()
 
--- Class sniper rifle (Sniper primary). Right click cycles zoom, tight hipfire.
+-- Combine Sniper primary. Right click cycles zoom, tight hipfire. The
+-- world model is HL2's Combine sniper rifle; the Resistance Sniper carries
+-- the stock crossbow instead (sh_classes.lua).
 
 SWEP.Base = "contention_base"
 SWEP.PrintName = "Contention Sniper"
 SWEP.Slot = 0
 SWEP.SlotPos = 1
 SWEP.HoldType = "ar2"
-SWEP.ViewModel = "models/weapons/c_357.mdl"
-SWEP.UseHands = true
-SWEP.WorldModel = "models/weapons/w_357.mdl"
+-- HL2 ships no v_/c_ Combine sniper, so the world model doubles as the
+-- first-person viewmodel. It has no hand bones, so GMod hands stay off.
+SWEP.ViewModel = "models/weapons/w_combine_sniper.mdl"
+SWEP.UseHands = false
+SWEP.WorldModel = "models/weapons/w_combine_sniper.mdl"
+
+-- The rifle model's origin is at its center, so it starts inside the
+-- camera. Push it forward out of the near plane and shift the grip into
+-- the lower-right corner like a normal held weapon. The model's local +X
+-- points from the muzzle to the stock, so the viewmodel has to be flipped
+-- around its own up axis. A yaw-only 180 would make the rifle swing through
+-- the screen as the player looks up or down.
+local VIEW_FORWARD = 38
+local VIEW_RIGHT = 10
+local VIEW_DOWN = 7
+
+function SWEP:GetViewModelPosition( pos, ang )
+	local viewAng = Angle( -ang.p, ang.y + 180, -ang.r )
+	return pos + ang:Forward() * VIEW_FORWARD + ang:Right() * VIEW_RIGHT - ang:Up() * VIEW_DOWN, viewAng
+end
 
 SWEP.Primary = {
 	Ammo = "357",
@@ -17,9 +36,11 @@ SWEP.Primary = {
 	Delay = 1.5,
 	Damage = 60,
 	Spread = 0.4,
+	-- No extra random direction: the scope reticle must match the shot.
+	AimJitter = 0,
 	NumShots = 1,
-	Sound = "Weapon_357.Single",
-	ReloadSound = "Weapon_357.Reload",
+	Sound = "npc/sniper/sniper1.wav",
+	ReloadSound = "npc/sniper/reload1.wav",
 	ReloadTime = 2.2,
 	Reserve = 36,
 	Force = 600,
@@ -58,10 +79,14 @@ function SWEP:SecondaryAttack()
 	if not self.CanZoom then return end
 	local ply = self:GetOwner()
 	if not IsValid( ply ) then return end
-	self.zoomLevel = ( ( self.zoomLevel or 0 ) + 1 ) % 3
+	local oldZoom = self.zoomLevel or 0
+	self.zoomLevel = ( oldZoom + 1 ) % 3
 	local fovs = { 0, 40, 18 }
 	ply:SetFOV( fovs[ self.zoomLevel + 1 ], 0.18 )
-	ply:EmitSound( "buttons/button15.wav", 60 )
+	local zoomSound = ( self.zoomLevel == 0 or self.zoomLevel < oldZoom )
+		and "weapons/sniper/sniper_zoomout.wav"
+		or "weapons/sniper/sniper_zoomin.wav"
+	ply:EmitSound( zoomSound, 60 )
 	self.BaseClass.SecondaryAttack( self )
 end
 
@@ -74,6 +99,41 @@ function SWEP:SpreadVec()
 end
 
 if CLIENT then
+
+-- In third person the engine draws this world model at the rifle's center,
+-- which leaves most of it buried in the player. Hold the grip at the right
+-- hand instead and aim the barrel along the player's view.
+local WORLD_GRIP_FORWARD = 16
+local WORLD_GRIP_UP = 4
+
+function SWEP:DrawWorldModel( flags )
+	local owner = self:GetOwner()
+	if not IsValid( owner ) then
+		self:DrawModel( flags )
+		return
+	end
+
+	local aim = owner:EyeAngles()
+	local gripPos
+	local attachment = owner:LookupAttachment( "anim_attachment_RH" )
+	if attachment and attachment > 0 then
+		local data = owner:GetAttachment( attachment )
+		if data then gripPos = data.Pos end
+	end
+	if not gripPos then
+		gripPos = owner:EyePos() + aim:Right() * 6 - aim:Up() * 6
+	end
+
+	local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * WORLD_GRIP_UP
+	local ang = Angle( -aim.p, aim.y + 180, -aim.r )
+	self:SetRenderOrigin( pos )
+	self:SetRenderAngles( ang )
+	self:DrawModel( flags )
+	self:SetRenderOrigin( nil )
+	self:SetRenderAngles( nil )
+end
+
+SWEP.DrawWorldModelTranslucent = SWEP.DrawWorldModel
 
 function SWEP:DrawHUD()
 	if ( self.zoomLevel or 0 ) == 0 then return end

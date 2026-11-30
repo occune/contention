@@ -1,0 +1,556 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" fill="none">
+  <title>Contention — BF4-inspired HUD concept</title>
+  <desc>Static 1920x1080 HUD mockup for the Contention Garry's Mod gamemode. Infantry, Resistance Sniper with the slot-1 crossbow.</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a1016"/>
+      <stop offset="0.55" stop-color="#101b24"/>
+      <stop offset="1" stop-color="#070c11"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.62" cy="0.32" r="0.72">
+      <stop offset="0" stop-color="#2b465b" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#142534" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#0a1016" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vignette" cx="0.5" cy="0.48" r="0.72">
+      <stop offset="0.45" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.72"/>
+    </radialGradient>
+    <linearGradient id="topShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#000000" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bottomShade" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#000000" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="damageEdge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff4538" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#ff4538" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="hpHue" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#78d977"/>
+      <stop offset="1" stop-color="#b4f09b"/>
+    </linearGradient>
+
+    <pattern id="grid" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M64 0H0V64" stroke="#a7c1d3" stroke-opacity="0.055" stroke-width="1"/>
+    </pattern>
+    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 3.5H4" stroke="#d8e8f4" stroke-opacity="0.035" stroke-width="0.5"/>
+    </pattern>
+    <pattern id="mapGrid" width="34" height="34" patternUnits="userSpaceOnUse">
+      <path d="M34 0H0V34" stroke="#9eb9cb" stroke-opacity="0.1" stroke-width="0.7"/>
+    </pattern>
+
+    <clipPath id="mapClip">
+      <rect x="40" y="768" width="268" height="268" rx="1.5"/>
+    </clipPath>
+    <clipPath id="moduleClip">
+      <path d="M36 624 H298 L312 638 V1022 L294 1040 H36 Z"/>
+    </clipPath>
+    <clipPath id="sceneClip">
+      <rect width="1920" height="1080"/>
+    </clipPath>
+
+    <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <filter id="tinyGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+
+    <style>
+      text { font-family: 'Roboto', 'Liberation Sans Narrow', 'Arial Narrow', Arial, sans-serif; }
+      .cond { font-family: 'Liberation Sans Narrow', 'Roboto Condensed', 'Arial Narrow', Arial, sans-serif; }
+      .label { font-family: 'Liberation Sans Narrow', 'Roboto Condensed', 'Arial Narrow', Arial, sans-serif; font-size: 10px; font-weight: 700; letter-spacing: 2.1px; }
+      .label-sm { font-family: 'Liberation Sans Narrow', 'Roboto Condensed', 'Arial Narrow', Arial, sans-serif; font-size: 8.5px; font-weight: 700; letter-spacing: 1.7px; }
+      .tiny { font-family: 'Liberation Sans Narrow', 'Roboto Condensed', 'Arial Narrow', Arial, sans-serif; font-size: 8px; font-weight: 700; letter-spacing: 1.3px; }
+      .name { font-family: 'Liberation Sans Narrow', 'Roboto Condensed', 'Arial Narrow', Arial, sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.7px; }
+      .num { font-family: 'Roboto', 'Liberation Sans Narrow', Arial, sans-serif; font-weight: 700; }
+      .friendly { fill: #65a8ff; }
+      .friendly-soft { fill: #8fc3ff; }
+      .enemy { fill: #ff9a3c; }
+      .enemy-soft { fill: #ffb469; }
+      .amber { fill: #ffc15c; }
+      .green { fill: #8ee08a; }
+      .danger { fill: #ff655b; }
+      .muted { fill: #8498a8; }
+      .dim { fill: #5d7180; }
+      .panel { fill: #070d13; fill-opacity: 0.76; stroke: #b8d2e4; stroke-opacity: 0.17; stroke-width: 1; }
+      .panel-deep { fill: #060b10; fill-opacity: 0.86; stroke: #b8d2e4; stroke-opacity: 0.21; stroke-width: 1; }
+      .hair { stroke: #b8d2e4; stroke-opacity: 0.15; stroke-width: 1; }
+      .tick { stroke: #b8d2e4; stroke-opacity: 0.23; stroke-width: 1; }
+      .track { fill: #17232c; fill-opacity: 0.9; }
+    </style>
+  </defs>
+
+  <!-- ============================================================ -->
+  <!-- Backdrop: deliberately quiet so the HUD carries the image.   -->
+  <!-- ============================================================ -->
+  <g clip-path="url(#sceneClip)">
+    <rect width="1920" height="1080" fill="url(#bg)"/>
+    <rect width="1920" height="1080" fill="url(#grid)"/>
+    <ellipse cx="1180" cy="430" rx="860" ry="480" fill="url(#glow)"/>
+
+    <!-- abstract map/terrain lines -->
+    <g stroke="#a9c3d5" fill="none">
+      <path d="M-100 838 L280 760 L590 806 L900 706 L1210 758 L1510 674 L1920 726" stroke-opacity="0.09" stroke-width="2"/>
+      <path d="M-100 910 L330 848 L650 890 L960 790 L1270 842 L1590 758 L2020 810" stroke-opacity="0.05" stroke-width="1.2"/>
+      <path d="M120 1080 L460 900 L780 940 L1120 820 L1460 860 L1760 760 L1920 790" stroke-opacity="0.045" stroke-width="1"/>
+      <path d="M260 0 L1920 830" stroke-opacity="0.045" stroke-width="1"/>
+      <path d="M0 570 L1920 320" stroke-opacity="0.03" stroke-width="1"/>
+      <path d="M0 640 L1920 390" stroke-opacity="0.02" stroke-width="1"/>
+    </g>
+
+    <!-- distant tracer / dust accents -->
+    <g opacity="0.32">
+      <path d="M1512 262 L1340 436" stroke="#ffcf9a" stroke-opacity="0.34" stroke-width="1.4"/>
+      <path d="M1478 250 L1318 410" stroke="#ffcf9a" stroke-opacity="0.12" stroke-width="4" filter="url(#tinyGlow)"/>
+      <circle cx="690" cy="300" r="1.6" fill="#d7e6f0" fill-opacity="0.5"/>
+      <circle cx="760" cy="346" r="1" fill="#d7e6f0" fill-opacity="0.35"/>
+      <circle cx="1250" cy="290" r="1.2" fill="#d7e6f0" fill-opacity="0.4"/>
+      <circle cx="1320" cy="360" r="0.9" fill="#d7e6f0" fill-opacity="0.3"/>
+    </g>
+
+    <rect width="1920" height="150" fill="url(#topShade)"/>
+    <rect y="930" width="1920" height="150" fill="url(#bottomShade)"/>
+    <rect width="1920" height="1080" fill="url(#vignette)"/>
+    <rect width="1920" height="1080" fill="url(#scan)" opacity="0.7"/>
+
+    <!-- damage taken: left-edge vignette + direction arc -->
+    <rect width="250" height="1080" fill="url(#damageEdge)" opacity="0.7"/>
+    <path d="M22 438 A 118 118 0 0 1 22 646" stroke="#ff5b52" stroke-opacity="0.55" stroke-width="3"/>
+    <path d="M22 438 A 118 118 0 0 1 22 646" stroke="#ff9a8f" stroke-opacity="0.8" stroke-width="1"/>
+    <path d="M14 492 A 78 78 0 0 1 14 592" stroke="#ff5b52" stroke-opacity="0.28" stroke-width="1"/>
+  </g>
+
+  <!-- ============================================================ -->
+  <!-- World-space objective and squad markers                       -->
+  <!-- ============================================================ -->
+  <g class="hud">
+    <!-- D / neutral -->
+    <g transform="translate(402 474)">
+      <path d="M0 -14 L14 0 L0 14 L-14 0 Z" fill="#0a1219" fill-opacity="0.82" stroke="#d9e7f1" stroke-opacity="0.72" stroke-width="1.2"/>
+      <text x="0" y="1" text-anchor="middle" dominant-baseline="middle" font-size="13" font-weight="700" fill="#eaf2f8">D</text>
+      <text x="0" y="27" text-anchor="middle" class="tiny" fill="#c9d8e3">212 M</text>
+    </g>
+
+    <!-- A / friendly -->
+    <g transform="translate(602 384)">
+      <path d="M0 -15 L15 0 L0 15 L-15 0 Z" fill="#08131e" fill-opacity="0.88" stroke="#65a8ff" stroke-opacity="0.95" stroke-width="1.3"/>
+      <text x="0" y="1" text-anchor="middle" dominant-baseline="middle" font-size="14" font-weight="700" fill="#8fc3ff">A</text>
+      <text x="0" y="28" text-anchor="middle" class="tiny" fill="#8fc3ff">84 M</text>
+    </g>
+
+    <!-- B / contested, capture progress, squad order -->
+    <g transform="translate(1044 326)">
+      <path d="M0 -30 L30 0 L0 30 L-30 0 Z" fill="none" stroke="#8ee08a" stroke-opacity="0.48" stroke-width="1" stroke-dasharray="3 4"/>
+      <text x="0" y="-38" text-anchor="middle" class="label-sm" fill="#8ee08a">DEFEND</text>
+      <path d="M0 -17 L17 0 L0 17 L-17 0 Z" fill="#1a1208" fill-opacity="0.9" stroke="#ffc15c" stroke-opacity="0.95" stroke-width="1.4"/>
+      <path d="M0 -22 L22 0 L0 22 L-22 0 Z" stroke="#ffc15c" stroke-opacity="0.22" stroke-width="1"/>
+      <text x="0" y="1" text-anchor="middle" dominant-baseline="middle" font-size="14" font-weight="700" fill="#ffd27d">B</text>
+      <text x="0" y="32" text-anchor="middle" class="tiny" fill="#ffd27d">62 M</text>
+      <rect x="-26" y="39" width="52" height="3" fill="#2a1d0e"/>
+      <rect x="-26" y="39" width="32" height="3" fill="#ffc15c"/>
+      <text x="0" y="53" text-anchor="middle" class="label-sm" fill="#ffc15c">CONTESTED</text>
+    </g>
+
+    <!-- C / enemy -->
+    <g transform="translate(1482 424)">
+      <path d="M0 -14 L14 0 L0 14 L-14 0 Z" fill="#170f08" fill-opacity="0.88" stroke="#ff9a3c" stroke-opacity="0.9" stroke-width="1.2"/>
+      <text x="0" y="1" text-anchor="middle" dominant-baseline="middle" font-size="13" font-weight="700" fill="#ffb469">C</text>
+      <text x="0" y="27" text-anchor="middle" class="tiny" fill="#ffb469">146 M</text>
+    </g>
+
+    <!-- friendly squad member -->
+    <g transform="translate(824 490)">
+      <path d="M0 10 L-7 -4 L7 -4 Z" fill="#65a8ff" fill-opacity="0.9" stroke="#0a1118" stroke-opacity="0.8" stroke-width="1"/>
+      <circle cx="0" cy="-9" r="3.2" fill="#8fc3ff"/>
+      <text x="0" y="-16" text-anchor="middle" class="label-sm" fill="#8fc3ff">ROOK</text>
+      <text x="0" y="24" text-anchor="middle" class="tiny" fill="#708594">32 M</text>
+    </g>
+
+    <!-- friendly support / ammo -->
+    <g transform="translate(716 662)">
+      <path d="M0 9 L-6 -3 L6 -3 Z" fill="#65a8ff" fill-opacity="0.72"/>
+      <rect x="-1.5" y="-16" width="3" height="8" fill="#8fc3ff" fill-opacity="0.8"/>
+      <rect x="-5" y="-14" width="3" height="6" fill="#8fc3ff" fill-opacity="0.55"/>
+      <rect x="2" y="-14" width="3" height="6" fill="#8fc3ff" fill-opacity="0.55"/>
+      <text x="0" y="22" text-anchor="middle" class="tiny" fill="#8fc3ff">AMMO 18 M</text>
+    </g>
+
+    <!-- spotted enemy -->
+    <g transform="translate(1248 652)">
+      <path d="M0 -12 L12 7 L-12 7 Z" fill="none" stroke="#ff9a3c" stroke-opacity="0.9" stroke-width="1.4"/>
+      <circle cx="0" cy="0" r="2" fill="#ffb469"/>
+      <text x="0" y="24" text-anchor="middle" class="label-sm" fill="#ffb469">SPOTTED</text>
+      <text x="0" y="35" text-anchor="middle" class="tiny" fill="#ffb469">61 M</text>
+    </g>
+  </g>
+
+  <!-- ============================================================ -->
+  <!-- Top: compass and round clock                                 -->
+  <!-- ============================================================ -->
+  <g class="hud">
+    <g transform="translate(960 0)">
+      <rect x="-228" y="20" width="456" height="31" fill="#060b10" fill-opacity="0.48"/>
+      <line x1="-228" y1="51" x2="228" y2="51" class="hair"/>
+
+      <!-- compass ticks -->
+      <g class="tick">
+        <path d="M-210 23V31 M-190 23V29 M-170 23V31 M-150 23V29 M-130 23V31 M-110 23V29 M-90 23V31 M-70 23V29 M-50 23V31 M-30 23V29 M-10 23V31 M10 23V29 M30 23V31 M50 23V29 M70 23V31 M90 23V29 M110 23V31 M130 23V29 M150 23V31 M170 23V29 M190 23V31 M210 23V29"/>
+      </g>
+      <g class="label" fill="#dfeaf2" font-size="9" letter-spacing="1.8">
+        <text x="-125" y="43" text-anchor="middle">N</text>
+        <text x="-42" y="43" text-anchor="middle" fill="#65a8ff">NE</text>
+        <text x="48" y="43" text-anchor="middle" fill="#8498a8">E</text>
+      </g>
+      <path d="M0 52 L-5 60 L5 60 Z" fill="#65c8ff"/>
+      <text x="0" y="74" text-anchor="middle" class="cond" font-size="10" font-weight="700" letter-spacing="2.4" fill="#65c8ff">042°</text>
+
+      <text x="0" y="103" text-anchor="middle" class="num" font-size="31" letter-spacing="1.5" fill="#f1f7fb">12:34</text>
+    </g>
+  </g>
+
+  <!-- ============================================================ -->
+  <!-- Bottom-left: squad panel, to the right of the minimap         -->
+  <!-- ============================================================ -->
+  <g class="hud" transform="translate(292 828)">
+    <path d="M46 36 H272 L284 48 V212 H36 V46 Z" class="panel"/>
+    <text x="52" y="59" class="label" fill="#c5d7e4">ALPHA SQUAD</text>
+    <text x="268" y="59" text-anchor="end" class="label-sm" fill="#65a8ff">4 / 4</text>
+    <line x1="48" y1="68" x2="272" y2="68" class="hair"/>
+
+    <!-- you -->
+    <rect x="46" y="76" width="3" height="19" fill="#65a8ff"/>
+    <rect x="56" y="80" width="11" height="11" fill="#0d1823" stroke="#65a8ff" stroke-opacity="0.8"/>
+    <circle cx="61.5" cy="85.5" r="2.6" fill="none" stroke="#8fc3ff" stroke-width="1"/>
+    <line x1="61.5" y1="80" x2="61.5" y2="91" stroke="#8fc3ff" stroke-width="0.8" stroke-opacity="0.7"/>
+    <text x="76" y="91" class="name" fill="#f2f8fc">YOU</text>
+    <text x="130" y="91" class="label-sm" fill="#8fc3ff">SNIPER</text>
+    <text x="270" y="91" text-anchor="end" class="cond" font-size="11" font-weight="700" fill="#8ee08a">78 HP</text>
+
+    <!-- rook -->
+    <rect x="56" y="101" width="11" height="11" fill="#0d1823" stroke="#8498a8" stroke-opacity="0.5"/>
+    <path d="M59 104 H64 M61.5 104 V109" stroke="#a9bfd0" stroke-width="1"/>
+    <text x="76" y="112" class="name" fill="#d9e7f1">ROOK</text>
+    <text x="130" y="112" class="label-sm" fill="#8499a9">ASSAULT</text>
+    <text x="270" y="112" text-anchor="end" class="cond" font-size="11" font-weight="700" fill="#8ee08a">100 HP</text>
+
+    <!-- vandal -->
+    <rect x="56" y="122" width="11" height="11" fill="#0d1823" stroke="#8498a8" stroke-opacity="0.5"/>
+    <path d="M58 131 L63 124 L65 128 L68 123" stroke="#a9bfd0" stroke-width="1" fill="none"/>
+    <text x="76" y="133" class="name" fill="#d9e7f1">VANDAL</text>
+    <text x="130" y="133" class="label-sm" fill="#8499a9">ENGINEER</text>
+    <text x="270" y="133" text-anchor="end" class="cond" font-size="11" font-weight="700" fill="#ffc15c">64 HP</text>
+
+    <!-- drifter -->
+    <rect x="56" y="143" width="11" height="11" fill="#0d1823" stroke="#8498a8" stroke-opacity="0.35"/>
+    <path d="M59 148 H64 M61.5 146 V151" stroke="#6a7f8f" stroke-width="1"/>
+    <text x="76" y="154" class="name" fill="#91a5b5">DRIFTER</text>
+    <text x="130" y="154" class="label-sm" fill="#5d7180">SUPPORT</text>
+    <text x="270" y="154" text-anchor="end" class="cond" font-size="11" font-weight="700" fill="#ff655b">DOWN 0:12</text>
+
+    <line x1="48" y1="168" x2="272" y2="168" class="hair"/>
+    <path d="M52 184 L58 178 L64 184 L58 190 Z" fill="none" stroke="#8ee08a" stroke-opacity="0.9"/>
+    <text x="72" y="188" class="label-sm" fill="#8ee08a" letter-spacing="1.5">SQUAD ORDER</text>
+    <text x="270" y="188" text-anchor="end" class="cond" font-size="11" font-weight="700" fill="#8ee08a">DEFEND B</text>
+  </g>
+
+  <!-- ============================================================ -->
+  <!-- Top-right: kill feed                                          -->
+  <!-- ============================================================ -->
+  <g class="hud">
+    <!-- rows fade with age -->
+    <g opacity="0.86">
+      <rect x="1500" y="40" width="384" height="27" fill="#060b10" fill-opacity="0.82" stroke="#b8d2e4" stroke-opacity="0.08"/>
+      <rect x="1500" y="40" width="3" height="27" fill="#65a8ff"/>
+      <text x="1516" y="58" class="name" fill="#8fc3ff">KOVAC</text>
+      <text x="1688" y="58" text-anchor="middle" class="label-sm" fill="#dbe8f2">[ AR2 ]</text>
+      <text x="1872" y="58" text-anchor="end" class="name" fill="#ffb469">VANDAL</text>
+    </g>
+    <g opacity="0.7">
+      <rect x="1500" y="72" width="384" height="27" fill="#060b10" fill-opacity="0.82" stroke="#b8d2e4" stroke-opacity="0.08"/>
+      <rect x="1500" y="72" width="3" height="27" fill="#65a8ff"/>
+      <text x="1516" y="90" class="name" fill="#8fc3ff">ROOK</text>
+      <text x="1688" y="90" text-anchor="middle" class="label-sm" fill="#dbe8f2">[ CROSSBOW ]</text>
+      <text x="1872" y="90" text-anchor="end" class="name" fill="#ffb469">HEX</text>
+    </g>
+    <g opacity="0.54">
+      <rect x="1500" y="104" width="384" height="27" fill="#060b10" fill-opacity="0.82" stroke="#b8d2e4" stroke-opacity="0.08"/>
+      <rect x="1500" y="104" width="3" height="27" fill="#ff9a3c"/>
+      <text x="1516" y="122" class="name" fill="#ffb469">VANDAL</text>
+      <text x="1688" y="122" text-anchor="middle" class="label-sm" fill="#dbe8f2">[ FRAG ]</text>
+      <text x="1872" y="122" text-anchor="end" class="name" fill="#8fc3ff">ROOK</text>
+    </g>
+    <g opacity="0.38">
+      <rect x="1500" y="136" width="384" height="27" fill="#060b10" fill-opacity="0.82" stroke="#b8d2e4" stroke-opacity="0.08"/>
+      <rect x="1500" y="136" width="3" height="27" fill="#65a8ff"/>
+      <text x="1516" y="154" class="name" fill="#8fc3ff">KOVAC</text>
+      <text x="1688" y="154" text-anchor="middle" class="label-sm" fill="#dbe8f2">[ SMG ]</text>
+      <text x="1872" y="154" text-anchor="end" class="name" fill="#ffb469">DRIFTER</text>
+    </g>
+  </g>
+
+  <!-- ============================================================ -->
+  <!-- Bottom-left: unified objectives, tickets, minimap            -->
+  <!-- ============================================================ -->
+  <g class="hud">
+    <!-- one module shell: objectives, tickets, capture status, map -->
+    <path d="M36 624 H298 L312 638 V1022 L294 1040 H36 Z" class="panel-deep"/>
+    <path d="M36 624 H298 L312 638 V1022 L294 1040 H36 Z" fill="none" stroke="#d9e7f1" stroke-opacity="0.26"/>
+
+    <!-- objectives + tickets -->
+    <g transform="translate(52 646)">
+      <circle cx="6" cy="6" r="5" fill="none" stroke="#8fc3ff" stroke-width="1"/>
+      <line x1="6" y1="0" x2="6" y2="-3" stroke="#8fc3ff" stroke-width="1"/>
+      <line x1="0" y1="6" x2="-3" y2="6" stroke="#8fc3ff" stroke-width="1"/>
+      <line x1="12" y1="6" x2="15" y2="6" stroke="#8fc3ff" stroke-width="1"/>
+      <text x="22" y="11" class="cond" font-size="13" font-weight="700" letter-spacing="1.5" fill="#eaf2f8">SNIPER</text>
+      <text x="95" y="11" class="label-sm" fill="#65a8ff">ALPHA</text>
+    </g>
+    <text x="304" y="657" text-anchor="end" class="label-sm" fill="#8499a9" letter-spacing="1.8">OBJECTIVES</text>
+
+    <!-- objective tiles -->
+    <g transform="translate(52 668)">
+      <!-- A friendly -->
+      <rect x="0" y="0" width="28" height="28" fill="#0a141d" stroke="#65a8ff" stroke-opacity="0.9"/>
+      <text x="14" y="15" text-anchor="middle" dominant-baseline="middle" class="cond" font-size="13" font-weight="700" fill="#8fc3ff">A</text>
+      <!-- B contested + squad order -->
+      <rect x="36" y="0" width="28" height="28" fill="#1a1208" stroke="#ffc15c" stroke-opacity="0.95"/>
+      <rect x="34" y="-2" width="32" height="32" fill="none" stroke="#8ee08a" stroke-opacity="0.65"/>
+      <path d="M64 -8 L70 -8 L70 -2" fill="none" stroke="#8ee08a" stroke-opacity="0.9"/>
+      <text x="50" y="15" text-anchor="middle" dominant-baseline="middle" class="cond" font-size="13" font-weight="700" fill="#ffd27d">B</text>
+      <rect x="38" y="24" width="16" height="2" fill="#ffc15c"/>
+      <!-- C enemy -->
+      <rect x="72" y="0" width="28" height="28" fill="#170f08" stroke="#ff9a3c" stroke-opacity="0.9"/>
+      <text x="86" y="15" text-anchor="middle" dominant-baseline="middle" class="cond" font-size="13" font-weight="700" fill="#ffb469">C</text>
+      <!-- D neutral -->
+      <rect x="108" y="0" width="28" height="28" fill="#0c141b" stroke="#d9e7f1" stroke-opacity="0.55"/>
+      <text x="122" y="15" text-anchor="middle" dominant-baseline="middle" class="cond" font-size="13" font-weight="700" fill="#d9e7f1">D</text>
+      <!-- E friendly -->
+      <rect x="144" y="0" width="28" height="28" fill="#0a141d" stroke="#65a8ff" stroke-opacity="0.9"/>
+      <text x="158" y="15" text-anchor="middle" dominant-baseline="middle" class="cond" font-size="13" font-weight="700" fill="#8fc3ff">E</text>
+      <!-- contest note -->
+      <rect x="184" y="7" width="14" height="14" fill="#1a1208" stroke="#ffc15c" stroke-opacity="0.95"/>
+      <text x="191" y="14" text-anchor="middle" dominant-baseline="middle" font-size="8" font-weight="700" fill="#ffd27d">B</text>
+      <text x="203" y="16" class="tiny" style="fill:#ffc15c">CONTESTED</text>
+    </g>
+
+    <!-- tickets -->
+    <g transform="translate(52 710)">
+      <text x="0" y="0" class="label-sm" fill="#65a8ff" letter-spacing="1.6">COMBINE</text>
+      <text x="252" y="0" text-anchor="end" class="cond" font-size="12" font-weight="700" fill="#8fc3ff">312</text>
+      <rect x="0" y="6" width="252" height="2" fill="#65a8ff" opacity="0.4"/>
+      <rect x="0" y="6" width="179" height="2" fill="#65a8ff" opacity="0.8"/>
+    </g>
+    <g transform="translate(52 734)">
+      <text x="0" y="0" class="label-sm" fill="#ff9a3c" letter-spacing="1.6">RESISTANCE</text>
+      <text x="252" y="0" text-anchor="end" class="cond" font-size="12" font-weight="700" fill="#ffb469">287</text>
+      <rect x="0" y="6" width="252" height="2" fill="#ff9a3c" opacity="0.4"/>
+      <rect x="0" y="6" width="165" height="2" fill="#ff9a3c" opacity="0.8"/>
+    </g>
+
+    <!-- minimap, clipped to the module shell -->
+    <line x1="36" y1="752" x2="312" y2="752" class="hair"/>
+    <g clip-path="url(#moduleClip)">
+      <text x="52" y="762" class="tiny" fill="#708594">SECTOR 04</text>
+      <g clip-path="url(#mapClip)">
+        <rect x="40" y="768" width="268" height="268" fill="#091117"/>
+        <rect x="40" y="768" width="268" height="268" fill="url(#mapGrid)"/>
+
+        <!-- terrain masses -->
+        <path d="M40 1002 L120 954 L196 972 L268 928 L308 944 V1036 H40 Z" fill="#0e1a22" opacity="0.85"/>
+        <path d="M40 820 L96 792 L148 812 L196 786 L248 808 L308 784 V768 H40 Z" fill="#0c161e" opacity="0.7"/>
+
+        <!-- roads -->
+        <path d="M32 914 L118 882 L186 900 L254 856 L316 872" stroke="#718b9d" stroke-opacity="0.32" stroke-width="10" fill="none"/>
+        <path d="M32 914 L118 882 L186 900 L254 856 L316 872" stroke="#b6cbd9" stroke-opacity="0.18" stroke-width="1.5" fill="none"/>
+        <path d="M170 768 L158 846 L174 920 L166 1036" stroke="#718b9d" stroke-opacity="0.26" stroke-width="7" fill="none"/>
+        <path d="M170 768 L158 846 L174 920 L166 1036" stroke="#b6cbd9" stroke-opacity="0.14" stroke-width="1.2" fill="none"/>
+        <path d="M40 1006 L108 974 L190 990 L292 946" stroke="#718b9d" stroke-opacity="0.2" stroke-width="5" fill="none"/>
+
+        <!-- buildings -->
+        <g fill="#18262f" fill-opacity="0.75" stroke="#9eb9cb" stroke-opacity="0.12">
+          <rect x="68" y="850" width="28" height="20"/>
+          <rect x="72" y="888" width="20" height="16"/>
+          <rect x="116" y="836" width="30" height="24"/>
+          <rect x="204" y="834" width="26" height="18"/>
+          <rect x="238" y="898" width="32" height="22"/>
+          <rect x="208" y="962" width="24" height="30"/>
+          <rect x="92" y="982" width="34" height="18"/>
+          <rect x="252" y="802" width="20" height="26"/>
+        </g>
+
+        <!-- player view cone -->
+        <path d="M184 894 L248 806 L278 866 Z" fill="#65a8ff" fill-opacity="0.11"/>
+        <path d="M184 894 L248 806" stroke="#65a8ff" stroke-opacity="0.25" stroke-width="1"/>
+        <path d="M184 894 L278 866" stroke="#65a8ff" stroke-opacity="0.18" stroke-width="1"/>
+
+        <!-- capture points -->
+        <g>
+          <rect x="90" y="846" width="20" height="20" fill="#0a141d" stroke="#65a8ff" stroke-opacity="0.95"/>
+          <text x="100" y="857" text-anchor="middle" dominant-baseline="middle" font-size="10" font-weight="700" fill="#8fc3ff">A</text>
+
+          <rect x="186" y="910" width="22" height="22" fill="#1a1208" stroke="#ffc15c" stroke-opacity="0.95"/>
+          <rect x="183" y="907" width="28" height="28" fill="none" stroke="#ffc15c" stroke-opacity="0.28"/>
+          <text x="197" y="922" text-anchor="middle" dominant-baseline="middle" font-size="11" font-weight="700" fill="#ffd27d">B</text>
+          <rect x="186" y="934" width="22" height="2" fill="#2a1d0e"/>
+          <rect x="186" y="934" width="14" height="2" fill="#ffc15c"/>
+
+          <rect x="248" y="818" width="20" height="20" fill="#170f08" stroke="#ff9a3c" stroke-opacity="0.9"/>
+          <text x="258" y="829" text-anchor="middle" dominant-baseline="middle" font-size="10" font-weight="700" fill="#ffb469">C</text>
+
+          <rect x="110" y="956" width="20" height="20" fill="#0c141b" stroke="#d9e7f1" stroke-opacity="0.55"/>
+          <text x="120" y="967" text-anchor="middle" dominant-baseline="middle" font-size="10" font-weight="700" fill="#d9e7f1">D</text>
+        </g>
+
+        <!-- friendlies -->
+        <circle cx="138" cy="942" r="3" fill="#65a8ff" stroke="#08121b" stroke-width="1"/>
+        <circle cx="230" cy="872" r="3" fill="#65a8ff" stroke="#08121b" stroke-width="1"/>
+        <!-- spotted enemy -->
+        <path d="M282 892 L288 902 L276 902 Z" fill="#ff9a3c" fill-opacity="0.85"/>
+
+        <!-- player arrow -->
+        <g transform="translate(184 894) rotate(38)">
+          <path d="M0 -11 L7 8 L0 4 L-7 8 Z" fill="#dff0ff" stroke="#08121b" stroke-width="1.2"/>
+        </g>
+
+        <!-- map chrome -->
+        <text x="170" y="781" text-anchor="middle" class="label-sm" fill="#d9e7f1">N</text>
+        <path d="M170 785 L166 792 L174 792 Z" fill="#d9e7f1" fill-opacity="0.8"/>
+        <rect x="278" y="778" width="16" height="14" fill="#060b10" fill-opacity="0.6" stroke="#8498a8" stroke-opacity="0.35"/>
+        <text x="286" y="789" text-anchor="middle" class="tiny" fill="#a9bfd0">M</text>
+        <line x1="52" y1="1023" x2="92" y2="1023" stroke="#d9e7f1" stroke-opacity="0.7" stroke-width="1"/>
+        <line x1="52" y1="1020" x2="52" y2="1026" stroke="#d9e7f1" stroke-opacity="0.7"/>
+        <line x1="92" y1="1020" x2="92" y2="1026" stroke="#d9e7f1" stroke-opacity="0.7"/>
+        <text x="100" y="1026" class="tiny" fill="#c9d8e3">50 M</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- ============================================================ -->
+  <!-- Bottom-right: unified health + weapon                         -->
+  <!-- ============================================================ -->
+  <g class="hud">
+    <!-- one compact panel: health, weapon, ammo, slots -->
+    <path d="M1536 828 H1884 V1040 H1524 V840 Z" class="panel"/>
+
+    <!-- health -->
+    <g transform="translate(1540 840)">
+      <path d="M4 0 H8 V4 H12 V8 H8 V12 H4 V8 H0 V4 H4 Z" fill="#8ee08a" fill-opacity="0.9"/>
+    </g>
+    <text x="1560" y="850" class="label-sm" fill="#a9c4d3" letter-spacing="1.8">HEALTH</text>
+    <text x="1868" y="851" text-anchor="end" class="cond" font-size="13" font-weight="700" fill="#b4f09b">78</text>
+    <rect x="1540" y="862" width="328" height="5" class="track"/>
+    <rect x="1540" y="862" width="256" height="5" fill="url(#hpHue)"/>
+    <g stroke="#081018" stroke-opacity="0.8" stroke-width="1">
+      <path d="M1569 862V867 M1598 862V867 M1627 862V867 M1656 862V867 M1685 862V867 M1714 862V867 M1743 862V867 M1772 862V867 M1801 862V867 M1830 862V867"/>
+    </g>
+
+    <line x1="1540" y1="878" x2="1868" y2="878" class="hair"/>
+
+    <!-- weapon -->
+    <rect x="1540" y="888" width="24" height="24" fill="#0b1622" stroke="#65a8ff" stroke-opacity="0.85"/>
+    <text x="1552" y="901" text-anchor="middle" dominant-baseline="middle" class="cond" font-size="13" font-weight="700" fill="#8fc3ff">1</text>
+    <text x="1574" y="905" class="cond" font-size="20" font-weight="700" letter-spacing="1.1" fill="#f2f8fc">CROSSBOW</text>
+    <text x="1574" y="918" class="label-sm" fill="#8499a9" letter-spacing="1.2">XBOWBOLT · SINGLE · 20° ZOOM</text>
+    <text x="1868" y="894" text-anchor="end" class="label-sm" fill="#65a8ff">PRIMARY</text>
+
+    <!-- reserve -->
+    <text x="1540" y="944" class="label-sm" fill="#8498a8" letter-spacing="1.6">RESERVE</text>
+    <g transform="translate(1540 952)">
+      <rect x="0" y="0" width="7" height="12" fill="#65a8ff" fill-opacity="0.8"/>
+      <rect x="10" y="0" width="7" height="12" fill="#65a8ff" fill-opacity="0.8"/>
+      <rect x="20" y="0" width="7" height="12" fill="#65a8ff" fill-opacity="0.8"/>
+      <rect x="30" y="0" width="7" height="12" fill="#65a8ff" fill-opacity="0.8"/>
+      <rect x="40" y="0" width="7" height="12" fill="#65a8ff" fill-opacity="0.8"/>
+      <rect x="50" y="0" width="7" height="12" fill="#65a8ff" fill-opacity="0.8"/>
+      <rect x="60" y="0" width="7" height="12" fill="#65a8ff" fill-opacity="0.8"/>
+      <rect x="70" y="0" width="7" height="12" fill="#65a8ff" fill-opacity="0.8"/>
+      <rect x="80" y="0" width="7" height="12" fill="#65a8ff" fill-opacity="0.8"/>
+      <rect x="90" y="0" width="7" height="12" fill="#65a8ff" fill-opacity="0.8"/>
+    </g>
+    <text x="1540" y="978" class="tiny" fill="#708594">10 BOLTS</text>
+
+    <!-- loaded ammo -->
+    <text x="1810" y="982" text-anchor="middle" class="num" font-size="44" fill="#f1f7fb">1</text>
+    <text x="1868" y="980" text-anchor="end" class="cond" font-size="16" font-weight="700" fill="#8498a8">/ 10</text>
+    <text x="1810" y="998" text-anchor="middle" class="tiny" fill="#708594">IN MAG</text>
+
+    <!-- slots -->
+    <g transform="translate(1540 1006)">
+      <rect x="0" y="0" width="104" height="24" fill="#0a131b" fill-opacity="0.8" stroke="#8498a8" stroke-opacity="0.22"/>
+      <rect x="5" y="5" width="14" height="14" fill="none" stroke="#8498a8" stroke-opacity="0.5"/>
+      <text x="12" y="14" text-anchor="middle" dominant-baseline="middle" class="cond" font-size="8" font-weight="700" fill="#a9bfd0">2</text>
+      <text x="24" y="16" class="label-sm" fill="#a9bfd0" letter-spacing="1.1">PISTOL</text>
+      <text x="96" y="16" text-anchor="end" class="cond" font-size="8" font-weight="700" fill="#8498a8">12</text>
+
+      <rect x="112" y="0" width="104" height="24" fill="#0a131b" fill-opacity="0.8" stroke="#8498a8" stroke-opacity="0.22"/>
+      <rect x="117" y="5" width="14" height="14" fill="none" stroke="#8498a8" stroke-opacity="0.5"/>
+      <text x="124" y="14" text-anchor="middle" dominant-baseline="middle" class="cond" font-size="8" font-weight="700" fill="#a9bfd0">3</text>
+      <text x="136" y="16" class="label-sm" fill="#a9bfd0" letter-spacing="1.1">BEACON</text>
+      <text x="208" y="16" text-anchor="end" class="cond" font-size="8" font-weight="700" fill="#8498a8">1</text>
+
+      <rect x="224" y="0" width="104" height="24" fill="#0a131b" fill-opacity="0.8" stroke="#8498a8" stroke-opacity="0.22"/>
+      <rect x="229" y="5" width="14" height="14" fill="none" stroke="#8498a8" stroke-opacity="0.5"/>
+      <text x="236" y="14" text-anchor="middle" dominant-baseline="middle" class="cond" font-size="8" font-weight="700" fill="#a9bfd0">4</text>
+      <text x="248" y="16" class="label-sm" fill="#a9bfd0" letter-spacing="1.1">FRAG</text>
+      <text x="320" y="16" text-anchor="end" class="cond" font-size="8" font-weight="700" fill="#8498a8">2</text>
+    </g>
+  </g>
+
+  <!-- ============================================================ -->
+  <!-- Center: reticle + confirmed kill                              -->
+  <!-- ============================================================ -->
+  <g class="hud">
+    <!-- dark underlay for legibility -->
+    <g stroke="#000000" stroke-opacity="0.55" stroke-width="3.5">
+      <path d="M944 540 H954 M966 540 H976 M960 524 V534 M960 546 V556"/>
+      <path d="M948 528 L954 534 M972 552 L966 546 M972 528 L966 534 M948 552 L954 546"/>
+    </g>
+    <g stroke="#f2f8fc" stroke-width="1.6">
+      <path d="M944 540 H954 M966 540 H976 M960 524 V534 M960 546 V556"/>
+    </g>
+    <circle cx="960" cy="540" r="1.2" fill="#f2f8fc"/>
+
+    <!-- hitmarker / kill confirm -->
+    <g stroke="#ff655b" stroke-width="2">
+      <path d="M946 526 L953 533 M974 526 L967 533 M946 554 L953 547 M974 554 L967 547"/>
+    </g>
+    <text x="960" y="586" text-anchor="middle" class="cond" font-size="9" font-weight="700" letter-spacing="2.2" fill="#ff8f86">ENEMY KILLED</text>
+    <text x="960" y="603" text-anchor="middle" class="num" font-size="15" fill="#ffb0a9">+100</text>
+
+    <!-- point capture state: BF3-style, under the reticle -->
+    <g transform="translate(780 648)">
+      <rect width="360" height="32" class="panel-deep"/>
+      <polygon points="25,4 37,16 25,28 13,16" fill="none" stroke="#ffc15c" stroke-opacity="0.28"/>
+      <polygon points="25,7 34,16 25,25 16,16" fill="#1a1208" stroke="#ffc15c" stroke-opacity="0.95"/>
+      <text x="25" y="17" text-anchor="middle" dominant-baseline="middle" font-size="10" font-weight="700" fill="#ffd27d">B</text>
+      <text x="42" y="19" class="label-sm" style="fill:#ffc15c" letter-spacing="1.8">CONTESTED</text>
+      <text x="164" y="19" class="label-sm" fill="#8498a8" letter-spacing="1.5">CAPTURE</text>
+      <rect x="230" y="14" width="82" height="3" class="track"/>
+      <rect x="230" y="14" width="51" height="3" fill="#ffc15c"/>
+      <text x="338" y="19" text-anchor="end" class="label-sm" style="fill:#ffc15c">62%</text>
+      <rect width="360" height="32" fill="none" stroke="#d9e7f1" stroke-opacity="0.26"/>
+    </g>
+  </g>
+
+  <!-- ============================================================ -->
+  <!-- Bottom-center: stimulant prompt + concept stamp                -->
+  <!-- ============================================================ -->
+  <g class="hud">
+    <g transform="translate(820 1000)">
+      <rect width="280" height="30" fill="#060b10" fill-opacity="0.62"/>
+      <line x1="0" y1="0" x2="280" y2="0" stroke="#8ee08a" stroke-opacity="0.4"/>
+      <path d="M18 9 H22 V13 H26 V17 H22 V21 H18 V17 H14 V13 H18 Z" fill="#8ee08a" fill-opacity="0.9"/>
+      <text x="38" y="19" class="label-sm" fill="#b4f09b" letter-spacing="1.8">STIMULANT READY</text>
+      <rect x="232" y="7" width="30" height="16" fill="none" stroke="#8ee08a" stroke-opacity="0.55"/>
+      <text x="247" y="18" text-anchor="middle" class="cond" font-size="9" font-weight="700" fill="#b4f09b">F</text>
+    </g>
+
+    <text x="960" y="1058" text-anchor="middle" class="tiny" fill="#5d7180" letter-spacing="2.4">CONTENTION · BF4-STYLE HUD CONCEPT · 1920 × 1080</text>
+  </g>
+</svg>

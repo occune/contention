@@ -9,10 +9,12 @@ SWEP.Category = "Contention Tools"
 SWEP.Spawnable = false
 SWEP.Slot = 2
 SWEP.SlotPos = 2
-SWEP.HoldType = "physgun"
+-- HL2's SLAM hold pose with the hands from c_slam; the carried model is
+-- the stock supply crate.
+SWEP.HoldType = "slam"
 SWEP.ViewModel = "models/weapons/c_slam.mdl"
 SWEP.UseHands = true
-SWEP.WorldModel = "models/items/ammocrate_smg1.mdl"
+SWEP.WorldModel = "models/items/item_item_crate.mdl"
 
 function SWEP:Initialize()
 	CON.KitInit( self )

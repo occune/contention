@@ -145,7 +145,9 @@ assert( CON.BotVehicles.Role( helicopter, helicopter.Pods[ 1 ] ) == "pilot" )
 assert( CON.BotVehicles.Role( helicopter, helicopter.Pods[ 2 ] ) == "gunner" )
 
 local jeep = newVehicle( "jeep", CON.TEAM_COMBINE, Vector( 300, 0, 0 ) )
+jeep.Pods[ 2 ] = newSeat(); jeep.Pods[ 2 ]:SetNWEntity( "con_vehicle", jeep )
 assert( CON.BotVehicles.Role( jeep, jeep ) == "driver" )
+assert( CON.BotVehicles.Role( jeep, jeep.Pods[ 2 ] ) == "passenger" )
 
 -- A far goal and a nearby friendly APC make the bot approach the APC.
 CON.Vehicles.Live[ apc ] = { hp = 1000, maximum = 1000 }

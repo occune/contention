@@ -2,6 +2,8 @@
 
 -- Network strings -----------------------------------------------------------
 util.AddNetworkString( "con_fx_beam" )
+util.AddNetworkString( "con_reload_gesture" ) -- server -> client: restart a third-person reload gesture
+util.AddNetworkString( "con_shoot_gesture" ) -- server -> client: restart a third-person firing gesture
 util.AddNetworkString( "con_class" )        -- client -> server: choose class
 util.AddNetworkString( "con_prim" )         -- client -> server: pick the acting primary (engineer)
 util.AddNetworkString( "con_support_gadget" ) -- client -> server: team-specific Support gadget
@@ -9,6 +11,7 @@ util.AddNetworkString( "con_spawn_sel" )    -- client -> server: choose spawn po
 util.AddNetworkString( "con_team" )         -- client -> server: team switch
 util.AddNetworkString( "con_deploy" )       -- client -> server: spawn now
 util.AddNetworkString( "con_deploy_result" ) -- server -> client: accepted or reason for refusal
+util.AddNetworkString( "con_deploy_toggle" ) -- server -> client: F4 pressed; toggle the deploy menu
 util.AddNetworkString( "con_spawnlist" )    -- client asks; server replies with the player's deployable spawn list
 util.AddNetworkString( "con_editor" )       -- client -> server: editor ops
 util.AddNetworkString( "con_editor_perm" )  -- client -> server: ask for editor
@@ -79,7 +82,7 @@ function CON.CleanupDynamic()
         for _, e in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
                 if e:GetNWInt( "con_owner", 0 ) ~= 0 then e:Remove() end
         end
-        for _, c in ipairs( { "contention_ammo_crate", "contention_respawn_beacon" } ) do
+        for _, c in ipairs( { "contention_ammo_crate", "contention_respawn_beacon", "contention_smoke_grenade" } ) do
                 for _, e in ipairs( ents.FindByClass( c ) ) do e:Remove() end
         end
         CON.Vehicles.Cleanup()
@@ -404,11 +407,14 @@ timer.Create( "contention_ghost_overlap", 0.33, 0, function()
 end )
 
 -- Loadout -------------------------------------------------------------------
--- Reserves for the stock HL2 sidearm entries (engine SWEPs carry no
--- ContentionReserve); keyed by weapon class.
+-- Reserves for the stock HL2 loadout weapons (engine SWEPs carry no
+-- ContentionReserve); keyed by weapon class. This table is also the
+-- PlayerCanPickupWeapon allowance below, so every stock loadout weapon
+-- must appear here or it is created but never holstered.
 local HL2_RESERVES = {
         ["weapon_pistol"] = 72,
         ["weapon_frag"] = 3,
+        ["weapon_crossbow"] = 10,
 }
 
 function CON.GiveLoadout( ply )
@@ -608,13 +614,15 @@ function GM:PlayerSpawn( ply )
 
         local class = CON.GetClassOrDefault( classId )
         ply:SetModel( CON.GetClassModel( classId, teamId ) )
+        ply:SetSkin( CON.GetClassSkin( classId, teamId ) )
         ply:SetupHands()
         ply:SetWalkSpeed( class.speeds.walk )
         ply:SetRunSpeed( class.speeds.run )
         ply:SetJumpPower( 190 )
         ply:SetHealth( class.health )
         ply:SetMaxHealth( class.health )
-        if class.armor > 0 then ply:SetArmor( class.armor ) else ply:SetArmor( 0 ) end
+        -- Player armor is retired; clear any value carried from an older life or addon.
+        ply:SetArmor( 0 )
         ply:SetNWString( "con_class", ply.conClass or "assault" )
         ply:SetNWFloat( "con_spawnedat", CurTime() )
         ply.conReady = false
@@ -683,9 +691,26 @@ function GM:PlayerDeath( victim, inflictor, attacker )
                 CON.AddTickets( victim:Team(), -CFG.TicketsPerDeath )
         end
 
-        if IsValid( attacker ) and attacker:IsPlayer() and attacker ~= victim and CON.IsCombatTeam( attacker:Team() ) and attacker:Team() ~= victim:Team() then
-                attacker:SetNWInt( "con_kills", attacker:GetNWInt( "con_kills", 0 ) + 1 )
-                if not teamSwitch then CON.AwardScore( attacker, "kill", CON.ScoreRewards.kill ) end
+        local function resolveKiller( ent )
+                if not IsValid( ent ) then return nil end
+                if ent.IsPlayer and ent:IsPlayer() then return ent end
+                if IsValid( ent.conContention ) and ent.conContention.IsPlayer and ent.conContention:IsPlayer() then
+                        return ent.conContention
+                end
+                if ent.GetNWEntity and ( not ent.GetNWInt or ent:GetNWInt( "con_owner", -1 ) ~= 0 ) then
+                        local caller = ent:GetNWEntity( "con_caller" )
+                        if IsValid( caller ) and caller.IsPlayer and caller:IsPlayer() then return caller end
+                end
+                if ent.GetOwner then
+                        local owner = ent:GetOwner()
+                        if IsValid( owner ) and owner.IsPlayer and owner:IsPlayer() then return owner end
+                end
+                return nil
+        end
+        local credited = resolveKiller( attacker ) or resolveKiller( inflictor )
+        if IsValid( credited ) and credited ~= victim and CON.IsCombatTeam( credited:Team() ) and credited:Team() ~= victim:Team() then
+                credited:SetNWInt( "con_kills", credited:GetNWInt( "con_kills", 0 ) + 1 )
+                if not teamSwitch then CON.AwardScore( credited, "kill", CON.ScoreRewards.kill ) end
         end
         victim:SetNWInt( "con_deaths", victim:GetNWInt( "con_deaths", 0 ) + 1 )
 
@@ -725,6 +750,16 @@ function GM:PlayerDeathThink( ply )
         return true
 end
 
+-- F4. The engine calls this on the server when the gm_showspare2 bind runs
+-- (the default F4 bind). The client cannot rely on PlayerButtonDown in
+-- singleplayer, where predicted hooks do not run in the client realm, so the
+-- server relays the press back and the client toggles its deploy frame.
+function GM:ShowSpare2( ply )
+	if not IsValid( ply ) then return end
+	net.Start( "con_deploy_toggle" )
+	net.Send( ply )
+end
+
 -- Respawn scan: `PlayerDeathThink` is the primary path, but the engine
 -- spawns nothing from the boolean return alone (see the explicit `Spawn` in
 -- that hook), and the hook behavior for fake clients varies by build. This
@@ -758,6 +793,12 @@ function GM:PlayerCanPickupWeapon( ply, wep )
         -- sidearms, so the same allowance applies to it.
         if HL2_RESERVES[ cls ] or cls == "weapon_medkit" then return true end
         return false
+end
+
+-- Player armor is retired. The spawn path clears any stale value; this stops
+-- map batteries from quietly reintroducing armor mid-life.
+function GM:PlayerCanPickupItem( ply, item )
+        if item:GetClass() == "item_battery" then return false end
 end
 
 function GM:PlayerShouldTakeDamage( victim, attacker )
@@ -830,7 +871,8 @@ function CON.SendSpawnList( ply )
         net.Start( "con_spawnlist" )
         net.WriteUInt( #entries, 8 )
         for _, e in ipairs( entries ) do
-                net.WriteUInt( ( e.kind == "beacon" ) and 2 or 1, 2 )
+                local kindCode = ( e.kind == "beacon" ) and 2 or ( e.kind == "squad" and 3 or 1 )
+                net.WriteUInt( kindCode, 2 )
                 -- Edict INDEX, not an entity reference: markers outside a player's
                 -- PVS never reach the client, so net.ReadEntity returned NULL there
                 -- and the deploy menu silently dropped each such row (live report:
@@ -860,8 +902,14 @@ net.Receive( "con_spawn_sel", function( _, ply )
         local idx = net.ReadUInt( 13 )
         local sp = ( idx ~= 0 ) and Entity( idx ) or nil
         if not IsValid( sp ) then return end
-        local cls = sp:GetClass()
-        if cls ~= "contention_spawn_point" and cls ~= "contention_respawn_beacon" then return end
+        local cls = sp.GetClass and sp:GetClass() or nil
+        local isSquadMate = sp.IsPlayer and sp:IsPlayer()
+        if not isSquadMate
+                and cls ~= "contention_spawn_point"
+                and cls ~= "contention_respawn_beacon"
+                and cls ~= "contention_capture_point" then
+                return
+        end
         -- selection must come from the sender's OWN filtered list (the index
         -- form means the client never validated identity - a raw message could
         -- otherwise pick another team's bases or beacons straight off the wire)

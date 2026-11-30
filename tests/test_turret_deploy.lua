@@ -19,6 +19,7 @@ CON={GetConfig=function(_,default) return default end,Chat=function() end,
  TurretRelations=function() assert(turret.team==2, 'team is assigned before refresh'); refreshed=true end}
 timer={Simple=function() end}
 SWEP={}; dofile('gamemode/weapons/contention_turret_kit.lua')
+assert(SWEP.Slot==3, 'turret kit uses the dedicated fourth weapon slot')
 function SWEP:GetOwner() return owner end
 function SWEP:SetNextPrimaryFire() end
 SWEP:PrimaryAttack()

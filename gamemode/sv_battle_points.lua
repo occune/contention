@@ -34,7 +34,7 @@ function CON.AwardBattlePoints( recipient, pointAward )
 	if newTotal <= previousPoints then return false end
 	recipient:SetNWInt( "con_battle_points", newTotal )
 
-	if not recipient:IsBot() then
+	if not recipient:IsBot() and ( not CON.AreEliteClassesEnabled or CON.AreEliteClassesEnabled() ) then
 		for _, classId in ipairs( CON.EliteOrder ) do
 			local eliteClass = CON.GetEliteClass( classId )
 			if eliteClass and eliteClass.team == recipient:Team()
@@ -88,6 +88,10 @@ function CON.TakeEliteForSpawn( playerEntity )
 	if not IsValid( playerEntity ) then return nil end
 	local classId = playerEntity.conElite
 	if not classId then return nil end
+	if CON.AreEliteClassesEnabled and not CON.AreEliteClassesEnabled() then
+		clearEliteSelection( playerEntity )
+		return nil
+	end
 
 	local eliteClass = CON.GetEliteClass( classId )
 	if not eliteClass or eliteClass.team ~= playerEntity:Team()
@@ -108,6 +112,11 @@ net.Receive( "con_elite", function( _, sender )
 	if classId == "" then
 		clearEliteSelection( sender )
 		CON.Chat( sender, "Elite class cleared. The next respawn uses your standard class." )
+		return
+	end
+	if CON.AreEliteClassesEnabled and not CON.AreEliteClassesEnabled() then
+		clearEliteSelection( sender )
+		CON.Chat( sender, "Elite classes are currently disabled." )
 		return
 	end
 

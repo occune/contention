@@ -140,4 +140,51 @@ assert(afterProfile.navFound == beforeProfile.navFound + 1, 'profile must count 
 profileCvar:SetBool(false)
 assert(not CON.Bots.GetProfileSnapshot().enabled, 'profiling can be disabled at runtime')
 
-print('Bot target visibility, steering, recovery, route and profiler regressions passed')
+-- A closed door on the walking line is opened once, then left alone until
+-- the retry cooldown; an already open door must never be toggled shut.
+MASK_SOLID = 4
+USE_ON = 0
+local door = { live = true, doorState = 0, uses = 0 }
+function door:GetClass() return 'prop_door_rotating' end
+function door:GetInternalVariable(key)
+ if key == 'm_eDoorState' then return self.doorState end
+end
+function door:Use(activator, caller, useType)
+ self.uses = self.uses + 1
+ self.activator = activator
+ self.caller = caller
+ self.useType = useType
+end
+assert(CON.Bots.IsClosedDoor(door), 'closed prop door must be detected')
+door.doorState = 2
+assert(not CON.Bots.IsClosedDoor(door), 'open prop door must not be treated as closed')
+door.doorState = 0
+
+trace = function(t)
+ if t.mask == MASK_SOLID then return { Hit = true, Entity = door } end
+ return { Hit = false }
+end
+local doorState = {
+ path = { Vector(1000, 0, 0) }, pathAt = 1, pathJumps = {},
+ aimAng = Angle(0, 0, 0), stuckCount = 0, goalEnt = {}, target = nil,
+}
+CON.Bots.bots[bot] = doorState
+bot.pos = Vector(0, 0, 0)
+bot.velocity = Vector(0, 0, 0)
+bot.onground = true
+now = 200
+CON.Bots.Drive(bot, cmd)
+assert(door.uses == 1, 'closed door on the route must be opened')
+assert(door.activator == bot and door.caller == bot and door.useType == USE_ON,
+ 'the bot opens the door with USE_ON')
+CON.Bots.Drive(bot, cmd)
+assert(door.uses == 1, 'door use must be throttled')
+now = 202
+CON.Bots.Drive(bot, cmd)
+assert(door.uses == 2, 'a door that stayed closed is retried after the cooldown')
+door.doorState = 2
+now = 204
+CON.Bots.Drive(bot, cmd)
+assert(door.uses == 2, 'an open door must not be toggled')
+
+print('Bot target visibility, steering, recovery, route, door and profiler regressions passed')

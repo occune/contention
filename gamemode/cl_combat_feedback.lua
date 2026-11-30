@@ -40,46 +40,70 @@ hook.Add( "DrawDeathNotice", "contention_hide_stock_deathnotice", function() ret
 
 local function relativeColor( teamId, myTeam, alpha )
 	if not CON.IsCombatTeam( teamId ) or not CON.IsCombatTeam( myTeam ) then return Color( 225, 230, 232, alpha ) end
-	if teamId == myTeam then return Color( 110, 180, 255, alpha ) end
-	return Color( 255, 110, 100, alpha )
+	if teamId == myTeam then return Color( 101, 168, 255, alpha ) end
+	return Color( 255, 154, 60, alpha )
 end
 
-local function textWidth( text )
-	surface.SetFont( "DermaDefaultBold" )
+local function textWidth( text, font )
+	surface.SetFont( font )
 	return surface.GetTextSize( text )
 end
 
-local function clippedRight( text, right, y, width, color )
-	if width <= 0 then return end
-	render.SetScissorRect( math.max( right - width, 0 ), y, math.min( right, ScrW() ), y + 20, true )
-	draw.SimpleText( text, "DermaDefaultBold", right - width, y + 10, color, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
-	render.SetScissorRect( 0, 0, 0, 0, false )
-end
-
+-- Right-aligned kill feed, styled like the concept's top-right stack:
+-- one dark row with the killer's team as a thin left accent. Exactly one
+-- DrawRect per row keeps the bounded-feed regression test honest.
 local function drawFeed( w, myTeam )
 	local now = CurTime()
-	local maxName = math.min( 170, w * 0.25 )
-	local maxWeapon = math.min( 120, w * 0.19 )
+	local hasHud = CON.Hud ~= nil
+	local s = hasHud and CON.Hud.Scale() or math.Clamp( ScrH() / 960, 0.7, 2.8 )
+	if hasHud then CON.Hud.EnsureFonts( s ) end
+	local nameFont = hasHud and "ConHUD_name" or "DermaDefaultBold"
+	local labelFont = hasHud and "ConHUD_small" or "DermaDefaultBold"
+	local rowH = 27 * s
+	local gap = 5 * s
+	local panelW = math.min( 384 * s, w * 0.45 )
+	local right = w - 36 * s
+	local left = right - panelW
+	local top = 40 * s
+
 	for i = #notices, 1, -1 do
 		if now >= notices[ i ].expires then table.remove( notices, i ) end
 	end
 	for i, entry in ipairs( notices ) do
 		local alpha = math.floor( 230 * math.Clamp( ( entry.expires - now ) / 0.8, 0, 1 ) )
-		local victimWidth = math.min( textWidth( entry.victim ), maxName )
+		local y = top + ( i - 1 ) * ( rowH + gap )
+		surface.SetDrawColor( 6, 11, 16, alpha * 0.82 )
+		surface.DrawRect( left, y, panelW, rowH )
+
+		local accent = relativeColor( entry.killerTeam, myTeam, alpha )
+		surface.SetDrawColor( accent )
+		for ax = 0, math.max( 1, math.floor( 3 * s ) ) - 1 do
+			surface.DrawLine( left + ax, y, left + ax, y + rowH )
+		end
+
+		local victimWidth = math.min( textWidth( entry.victim, nameFont ), panelW * 0.32 )
 		local weapon = "[" .. entry.weapon .. "]"
-		local weaponWidth = math.min( textWidth( weapon ), maxWeapon )
-		local killerWidth = math.min( textWidth( entry.killer ), maxName )
-		local gap = 8
-		local right, y = w - 16, 72 + ( i - 1 ) * 23
-		local total = victimWidth + weaponWidth + 2 * gap + ( killerWidth > 0 and ( killerWidth + gap ) or 0 )
-		surface.SetDrawColor( 20, 26, 32, alpha * 0.8 )
-		surface.DrawRect( right - total - 6, y, total + 12, 20 )
-		clippedRight( entry.victim, right, y, victimWidth, relativeColor( entry.victimTeam, myTeam, alpha ) )
-		right = right - victimWidth - gap
-		clippedRight( weapon, right, y, weaponWidth, Color( 225, 230, 232, alpha ) )
+		local weaponWidth = math.min( textWidth( weapon, labelFont ), panelW * 0.26 )
+		local killerWidth = math.min( textWidth( entry.killer, nameFont ), panelW * 0.32 )
+
+		local midY = y + rowH / 2
+		local function feedText( text, font, x, width, color, align, clipL, clipR )
+			if width <= 0 or clipR <= clipL then return end
+			render.SetScissorRect( clipL, y, clipR, y + rowH, true )
+			draw.SimpleText( text, font, x, midY, color, align, TEXT_ALIGN_CENTER )
+			render.SetScissorRect( 0, 0, 0, 0, false )
+		end
+
+		feedText( entry.victim, nameFont, right - 12 * s, victimWidth,
+			relativeColor( entry.victimTeam, myTeam, alpha ), TEXT_ALIGN_RIGHT,
+			right - 12 * s - victimWidth, right - 12 * s )
+		feedText( weapon, labelFont, left + panelW / 2, weaponWidth,
+			Color( 219, 232, 242, alpha ), TEXT_ALIGN_CENTER,
+			left + panelW / 2 - weaponWidth / 2, left + panelW / 2 + weaponWidth / 2 )
 		if killerWidth > 0 then
-			right = right - weaponWidth - gap
-			clippedRight( entry.killer, right, y, killerWidth, relativeColor( entry.killerTeam, myTeam, alpha ) )
+			feedText( entry.killer, nameFont, left + 14 * s, killerWidth,
+				relativeColor( entry.killerTeam, myTeam, alpha ), TEXT_ALIGN_LEFT,
+				left + 14 * s, left + 14 * s + killerWidth )
 		end
 	end
 end

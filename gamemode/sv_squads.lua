@@ -11,11 +11,41 @@ S.Teams = {
 }
 for teamId, squads in pairs( S.Teams ) do
 	for i, name in ipairs( S.Names ) do
-		squads[ i ] = { name = name, members = {}, leader = nil }
+		squads[ i ] = { name = name, members = {}, leader = nil, order = nil }
 	end
 end
 
 util.AddNetworkString( "con_squad_action" )
+util.AddNetworkString( "con_squad_order" )
+
+local function sendOrder( ply, order )
+	if not IsValid( ply ) or ( ply.IsBot and ply:IsBot() ) then return end
+	if not ( net and net.Start and net.WriteUInt and net.WriteString and net.WriteVector and net.Send ) then
+		return
+	end
+	net.Start( "con_squad_order" )
+	if order and IsValid( order.point ) then
+		net.WriteUInt( order.kind or 1, 2 )
+		net.WriteUInt( order.index or 0, 8 )
+		net.WriteString( order.label or "Objective" )
+		net.WriteString( order.letter or "?" )
+		net.WriteVector( order.point:GetPos() )
+	else
+		net.WriteUInt( 0, 2 )
+		net.WriteUInt( 0, 8 )
+		net.WriteString( "" )
+		net.WriteString( "" )
+		net.WriteVector( Vector and Vector( 0, 0, 0 ) or nil )
+	end
+	net.Send( ply )
+end
+
+local function broadcastSquadOrder( squad )
+	if not squad then return end
+	for _, member in ipairs( squad.members ) do
+		sendOrder( member, squad.order )
+	end
+end
 
 local function validMember( ply )
 	return IsValid( ply ) and CON.IsCombatTeam( ply:Team() )
@@ -43,8 +73,11 @@ local function removeMember( ply )
 		end
 		if squad.leader == ply then squad.leader = squad.members[ 1 ] end
 		if IsValid( squad.leader ) then squad.leader:SetNWBool( "con_squad_leader", true ) end
+		if #squad.members == 0 then squad.order = nil end
 	end
 	setPlayerSquad( ply, 0, false )
+	sendOrder( ply, nil )
+	if IsValid( ply ) and CON.SendSpawnList then CON.SendSpawnList( ply ) end
 	return squad, index
 end
 
@@ -60,6 +93,8 @@ local function joinSquad( ply, index )
 	table.insert( target.members, ply )
 	if not IsValid( target.leader ) then target.leader = ply end
 	setPlayerSquad( ply, index, target.leader == ply )
+	sendOrder( ply, target.order )
+	if CON.SendSpawnList then CON.SendSpawnList( ply ) end
 	return true, "Joined " .. target.name .. " squad."
 end
 
@@ -93,6 +128,88 @@ function S.GetRoster( ply )
 	local squad, index = findSquad( ply )
 	return squad, index
 end
+
+function S.GetOrder( ply )
+	if not IsValid( ply ) then return nil end
+	local squad = findSquad( ply )
+	if not squad or not squad.order or not IsValid( squad.order.point ) then return nil end
+	return squad.order
+end
+
+function S.SetOrder( ply, pointIndex )
+	if not validMember( ply ) then return false end
+	local squad = findSquad( ply )
+	if not squad or squad.leader ~= ply then return false end
+
+	if not pointIndex or pointIndex <= 0 then
+		squad.order = nil
+		broadcastSquadOrder( squad )
+		CON.Chat( ply, "Squad order cleared." )
+		return true
+	end
+
+	local points = CON.GetCapturePoints and CON.GetCapturePoints() or {}
+	local cp = points[ pointIndex ]
+	if not IsValid( cp ) then return false end
+
+	local label = cp:GetNWString( "con_name", "Point ?" )
+	local letter = string.match( string.upper( label ), "([%a%d])[%a%d]*%s*$" ) or "?"
+	local kind = ( cp:GetNWInt( "con_owner", 0 ) == ply:Team() ) and 2 or 1
+	squad.order = {
+		kind = kind,
+		point = cp,
+		index = pointIndex,
+		label = label,
+		letter = letter,
+	}
+	broadcastSquadOrder( squad )
+	local verb = kind == 2 and "DEFEND" or "ATTACK"
+	for _, member in ipairs( squad.members ) do
+		if IsValid( member ) then
+			CON.Chat( member, "Squad order: " .. verb .. " " .. label .. " (from " .. ply:Nick() .. ")." )
+		end
+	end
+	return true
+end
+
+net.Receive( "con_squad_order", function( _, ply )
+	local pointIndex = net.ReadUInt( 8 )
+	S.SetOrder( ply, pointIndex )
+end )
+
+hook.Add( "ContentionRoundStart", "contention_squad_clear_orders", function()
+	for _, squads in pairs( S.Teams ) do
+		for _, squad in ipairs( squads ) do
+			if squad.order then
+				squad.order = nil
+				broadcastSquadOrder( squad )
+			end
+		end
+	end
+end )
+
+hook.Add( "ContentionObjectiveCaptured", "contention_squad_order_capture", function( cp, teamId )
+	if not IsValid( cp ) then return end
+	for sqTeam, squads in pairs( S.Teams ) do
+		for _, squad in ipairs( squads ) do
+			local order = squad.order
+			if order and order.point == cp then
+				if sqTeam == teamId and order.kind == 1 then
+					squad.order = nil
+					broadcastSquadOrder( squad )
+					for _, member in ipairs( squad.members ) do
+						if IsValid( member ) then
+							CON.Chat( member, "Squad order complete: " .. order.label .. " captured." )
+						end
+					end
+				elseif sqTeam ~= teamId and order.kind == 2 then
+					order.kind = 1
+					broadcastSquadOrder( squad )
+				end
+			end
+		end
+	end
+end )
 
 net.Receive( "con_squad_action", function( _, ply )
 	local action = net.ReadUInt( 2 )

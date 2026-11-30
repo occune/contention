@@ -1,6 +1,7 @@
--- Squad browser and membership controls. F3 opens the squad roster.
+-- Squad browser, membership controls, and squad orders. F3 opens the menu.
 CON.SquadMenu = CON.SquadMenu or {}
 local M = CON.SquadMenu
+CON.SquadOrder = CON.SquadOrder or nil
 local names = { "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel" }
 local colors = {
 	[ CON.TEAM_COMBINE ] = Color( 90, 150, 255 ),
@@ -14,6 +15,25 @@ local function sendAction( action, value )
 	if action == 3 then net.WriteUInt( value, 13 ) end
 	net.SendToServer()
 end
+
+local function sendOrder( pointIndex )
+	net.Start( "con_squad_order" )
+	net.WriteUInt( pointIndex or 0, 8 )
+	net.SendToServer()
+end
+
+net.Receive( "con_squad_order", function()
+	local kind = net.ReadUInt( 2 )
+	local index = net.ReadUInt( 8 )
+	local label = net.ReadString()
+	local letter = net.ReadString()
+	local pos = net.ReadVector()
+	if kind == 0 or index == 0 then
+		CON.SquadOrder = nil
+	else
+		CON.SquadOrder = { kind = kind, index = index, label = label, letter = letter, pos = pos }
+	end
+end )
 
 local function addButton( parent, label, y, click, tint )
 	local b = vgui.Create( "DButton", parent )
@@ -59,7 +79,19 @@ function M.Open()
 			14, 52, Color( 175, 190, 202 ), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
 	end
 	M.frame = frame
-	local y = 78
+	local scroll = vgui.Create( "DScrollPanel", frame )
+	scroll:SetPos( 12, 76 )
+	scroll:SetSize( 336, math.min( ScrH() - 160, 520 ) )
+
+	local y = 0
+	local function addMenuButton( label, click, tint )
+		local b = addButton( scroll, label, y, click, tint )
+		b:SetPos( 0, y )
+		b:SetWide( 318 )
+		y = y + 35
+		return b
+	end
+
 	for i, name in ipairs( names ) do
 		local count, leader = 0, "OPEN"
 		for _, ply in ipairs( player.GetAll() ) do
@@ -69,32 +101,53 @@ function M.Open()
 			end
 		end
 		local label = string.format( "%s SQUAD     %d / 5     %s", string.upper( name ), count, leader )
-		addButton( frame, label, y, function()
+		addMenuButton( label, function()
 			sendAction( 1, i )
 			M.Close()
 		end, colors[ lp:Team() ] )
-		y = y + 35
 	end
-	addButton( frame, "LEAVE CURRENT SQUAD", y + 4, function()
+	y = y + 4
+	addMenuButton( "LEAVE CURRENT SQUAD", function()
 		sendAction( 2 )
 		M.Close()
 	end, Color( 100, 65, 55 ) )
-	y = y + 46
+	y = y + 6
 	local squadIndex = lp:GetNWInt( "con_squad", 0 )
 	if squadIndex > 0 and lp:GetNWBool( "con_squad_leader", false ) then
 		for _, member in ipairs( player.GetAll() ) do
 			if IsValid( member ) and member ~= lp and member:Team() == lp:Team()
 				and member:GetNWInt( "con_squad", 0 ) == squadIndex then
 				local target = member:EntIndex()
-				addButton( frame, "MAKE LEADER: " .. member:Nick(), y, function()
+				addMenuButton( "MAKE LEADER: " .. member:Nick(), function()
 					sendAction( 3, target )
 					M.Close()
 				end, Color( 60, 85, 105 ) )
-				y = y + 35
+			end
+		end
+		local points = CON.CaptureHud and CON.CaptureHud.list or {}
+		if #points > 0 then
+			y = y + 6
+			for idx, item in ipairs( points ) do
+				local verb = item.owner == lp:Team() and "DEFEND" or "ATTACK"
+				local active = CON.SquadOrder and CON.SquadOrder.index == idx
+				local tag = active and "  [ACTIVE]" or ""
+				local tint = item.owner == lp:Team() and Color( 55, 115, 165 ) or Color( 165, 95, 45 )
+				addMenuButton( verb .. " OBJECTIVE " .. item.letter .. tag, function()
+					sendOrder( idx )
+					M.Close()
+				end, tint )
+			end
+			if CON.SquadOrder then
+				addMenuButton( "CLEAR SQUAD ORDER", function()
+					sendOrder( 0 )
+					M.Close()
+				end, Color( 90, 60, 60 ) )
 			end
 		end
 	end
-	frame:SetTall( math.min( ScrH() - 80, y + 20 ) )
+	local contentH = math.min( ScrH() - 160, y + 6 )
+	scroll:SetTall( contentH )
+	frame:SetTall( math.min( ScrH() - 80, contentH + 92 ) )
 	frame:Center()
 end
 
@@ -108,13 +161,16 @@ local cachedRoster = {}
 local nextRosterRefresh = 0
 local cachedSquad, cachedTeam = 0, 0
 
--- Compact live squad roster. It is deliberately separate from the ticket
--- cluster so the bottom-left objective/health stack remains unobstructed.
+-- Compact live squad roster, parked to the right of the minimap module.
+-- Rows mirror the approved concept: name, class, health; your own row
+-- carries the blue accent bar.
 hook.Add( "HUDPaint", "contention_squad_hud", function()
 	local lp = LocalPlayer()
 	if not IsValid( lp ) or lp:GetNWBool( "con_editing", false ) or not CON.IsCombatTeam( lp:Team() ) then return end
 	local squadIndex = lp:GetNWInt( "con_squad", 0 )
 	if squadIndex <= 0 then return end
+	local Hud = CON.Hud
+	if not Hud then return end
 
 	local now = CurTime()
 	if now >= nextRosterRefresh or cachedSquad ~= squadIndex or cachedTeam ~= lp:Team() then
@@ -144,41 +200,116 @@ hook.Add( "HUDPaint", "contention_squad_hud", function()
 		if IsValid( member ) then roster[ #roster + 1 ] = member end
 	end
 
+	local s = Hud.Scale()
 	local w, h = ScrW(), ScrH()
-	local rowH, panelW = 24, 210
-	local panelH = 28 + #roster * rowH
+	local panelW = 280 * s
+	local x = 328 * s
+	local rowH = 21 * s
+	local headerH = 34 * s
+	local orderH = 30 * s
+	local panelH = headerH + #roster * rowH + orderH
 	-- Sit above drawVehicleSeats while seated so the two panels never overlap.
-	local bottomY = lp:InVehicle() and ( h - 235 ) or ( h - 90 )
-	local x, y = w - 224, math.max( 60, bottomY - panelH )
-	local tint = colors[ lp:Team() ] or Color( 210, 220, 230 )
-	surface.SetDrawColor( 8, 13, 19, 185 )
-	surface.DrawRect( x, y, panelW, panelH )
-	surface.SetDrawColor( tint.r, tint.g, tint.b, 220 )
-	surface.DrawRect( x, y, 3, panelH )
-	draw.SimpleText( string.upper( names[ squadIndex ] or "SQUAD" ) .. " SQUAD",
-		"DermaDefaultBold", x + 10, y + 6, tint, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-	draw.SimpleText( #roster .. "/5", "DermaDefaultBold", x + panelW - 9, y + 6,
-		Color( 225, 232, 238 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )
+	local bottomY = lp:InVehicle() and ( h - 235 ) or ( h - 40 * s )
+	local y = math.max( 60 * s, bottomY - panelH )
+
+	Hud.Panel( x, y, panelW, panelH, 10 * s, "top",
+		Color( 6, 11, 16, 210 ), Color( 184, 210, 228, 56 ) )
+
+	local accent = Color( 101, 168, 255, 235 )
+	Hud.Text( string.upper( names[ squadIndex ] or "SQUAD" ) .. " SQUAD", "label",
+		x + 16 * s, y + 8 * s, Color( 217, 231, 241, 245 ) )
+	Hud.Text( #roster .. " / 5", "tiny", x + panelW - 14 * s, y + 9 * s,
+		accent, TEXT_ALIGN_RIGHT )
+	surface.SetDrawColor( 184, 210, 228, 42 )
+	surface.DrawRect( x + 12 * s, y + headerH - 6 * s, panelW - 24 * s, math.max( 1, s ) )
 
 	for i, member in ipairs( roster ) do
-		local ry = y + 27 + ( i - 1 ) * rowH
+		local rowY = y + headerH + ( i - 1 ) * rowH
 		local alive = member:Alive()
-		local leader = member:GetNWBool( "con_squad_leader", false )
-		local col = not alive and Color( 130, 140, 150 )
-			or ( member == lp and Color( 245, 245, 245 ) or Color( 205, 215, 224 ) )
-		local tag = leader and "LEAD  " or ""
-		local suffix = member == lp and "  YOU" or ""
-		local distance = math.floor( lp:GetPos():Distance( member:GetPos() ) / 52.49 + 0.5 )
-		render.SetScissorRect( x + 10, ry, x + panelW - 52, ry + rowH, true )
-		draw.SimpleText( tag .. member:Nick() .. suffix, "DermaDefaultBold",
-			x + 10, ry, col, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		local isSelf = member == lp
+		if isSelf then
+			surface.SetDrawColor( accent )
+			surface.DrawRect( x, rowY + 1 * s, 3 * s, rowH - 2 * s )
+		end
+
+		local iconX, iconY = x + 16 * s, rowY + 4 * s
+		local iconSize = 12 * s
+		surface.SetDrawColor( 13, 24, 35, 240 )
+		surface.DrawRect( iconX, iconY, iconSize, iconSize )
+		surface.SetDrawColor( isSelf and Color( 143, 195, 255, 225 )
+			or Color( 132, 152, 168, alive and 150 or 80 ) )
+		surface.DrawOutlinedRect( iconX, iconY, iconSize, iconSize )
+		surface.DrawRect( iconX + iconSize / 2 - s, iconY + iconSize / 2 - s,
+			math.max( 1, 2 * s ), math.max( 1, 2 * s ) )
+
+		local nameCol = isSelf and Color( 242, 248, 252, 255 )
+			or ( alive and Color( 205, 215, 224, 240 ) or Color( 125, 138, 150, 220 ) )
+		render.SetScissorRect( x + 32 * s, rowY, x + 128 * s, rowY + rowH, true )
+		Hud.Text( member:Nick(), "name", x + 32 * s, rowY + 3 * s, nameCol )
 		render.SetScissorRect( 0, 0, 0, 0, false )
-		draw.SimpleText( alive and ( distance .. "m" ) or "OUT",
-			"DermaDefault", x + panelW - 9, ry, alive and Color( 160, 195, 215 ) or Color( 255, 145, 115 ),
-			TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP )
+
+		local classId = member:GetNWString( "con_elite", "" )
+		if classId == "" then classId = member:GetNWString( "con_class", "assault" ) end
+		local cls = CON.GetClassOrDefault( classId )
+		Hud.Text( cls and string.upper( cls.name ) or "INFANTRY", "tiny",
+			x + 134 * s, rowY + 6 * s, alive and Color( 132, 152, 168, 225 )
+				or Color( 93, 113, 128, 180 ) )
+
+		local hp = member:Health()
+		local hpCol = not alive and Color( 255, 101, 91, 235 )
+			or ( hp > 60 and Color( 142, 224, 138, 240 )
+			or ( hp > 30 and Color( 255, 193, 92, 240 ) or Color( 255, 101, 91, 240 ) ) )
+		Hud.Text( alive and ( hp .. " HP" ) or "DOWN", "tiny",
+			x + panelW - 14 * s, rowY + 6 * s, hpCol, TEXT_ALIGN_RIGHT )
+	end
+
+	local footerY = y + headerH + #roster * rowH
+	surface.SetDrawColor( 184, 210, 228, 34 )
+	surface.DrawRect( x + 12 * s, footerY, panelW - 24 * s, math.max( 1, s ) )
+
+	local order = CON.SquadOrder
+	local orderCol = order and ( order.kind == 2 and Color( 142, 224, 138, 240 )
+		or Color( 255, 193, 92, 240 ) ) or Color( 93, 113, 128, 180 )
+	local diamondX, diamondY = x + 20 * s, footerY + 15 * s
+	local diamondR = 6 * s
+	surface.SetDrawColor( orderCol )
+	surface.DrawLine( diamondX, diamondY - diamondR, diamondX + diamondR, diamondY )
+	surface.DrawLine( diamondX + diamondR, diamondY, diamondX, diamondY + diamondR )
+	surface.DrawLine( diamondX, diamondY + diamondR, diamondX - diamondR, diamondY )
+	surface.DrawLine( diamondX - diamondR, diamondY, diamondX, diamondY - diamondR )
+	Hud.Text( "SQUAD ORDER", "tiny", x + 32 * s, footerY + 11 * s,
+		Color( 132, 152, 168, 220 ) )
+	if order then
+		local verb = order.kind == 2 and "DEFEND" or "ATTACK"
+		Hud.Text( verb .. " " .. ( order.letter or "?" ), "small",
+			x + panelW - 14 * s, footerY + 9 * s, orderCol, TEXT_ALIGN_RIGHT )
+	else
+		Hud.Text( "NONE", "tiny", x + panelW - 14 * s, footerY + 11 * s,
+			Color( 93, 113, 128, 180 ), TEXT_ALIGN_RIGHT )
 	end
 end )
 
 concommand.Add( "con_squad", function()
 	M.Open()
+end )
+
+-- Issue a squad order toward whichever capture point the leader aims near.
+concommand.Add( "con_order", function()
+	local lp = LocalPlayer()
+	if not IsValid( lp ) or not lp:GetNWBool( "con_squad_leader", false ) then return end
+	local points = CON.CaptureHud and CON.CaptureHud.list or {}
+	local eye, fwd = lp:EyePos(), lp:EyeAngles():Forward()
+	local bestIdx, bestDot = nil, 0.96
+	for idx, item in ipairs( points ) do
+		local dir = ( item.pos + Vector( 0, 0, 118 ) - eye ):GetNormalized()
+		local dot = fwd:Dot( dir )
+		if dot > bestDot then
+			bestIdx, bestDot = idx, dot
+		end
+	end
+	if bestIdx then
+		sendOrder( bestIdx )
+	else
+		sendOrder( 0 )
+	end
 end )

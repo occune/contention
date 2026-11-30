@@ -1,16 +1,20 @@
 AddCSLuaFile()
 
--- Support: placeable auto-turret kit. Consumed on use.
+-- Engineer: placeable auto-turret kit. Consumed on use.
 
 SWEP.PrintName = "Turret Kit"
 SWEP.Author = "contention"
 SWEP.Base = "weapon_base"
 SWEP.Category = "Contention Tools"
 SWEP.Spawnable = false
-SWEP.Slot = 2
+-- Weapon slot 4 (SWEP slots are zero-based): the turret gets its own key
+-- instead of cycling with the Engineer's welder/RPG, which stay in slot 3.
+SWEP.Slot = 3
 SWEP.SlotPos = 1
-SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+-- HL2's SLAM hold pose with the hands from c_slam, shared with the
+-- ammunition pack and respawn beacon.
+SWEP.HoldType = "slam"
+SWEP.ViewModel = "models/weapons/c_slam.mdl"
 SWEP.UseHands = true
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
@@ -22,9 +26,10 @@ function SWEP:Deploy()
 	return CON.KitDeploy( self )
 end
 
-if SERVER then
-
 local PLACE_RANGE = 160
+local TURRET_MODEL = "models/combine_turrets/floor_turret.mdl"
+
+if SERVER then
 
 function SWEP:PrimaryAttack()
 	local ply = self:GetOwner()
@@ -73,6 +78,7 @@ function SWEP:PrimaryAttack()
 
 	ply:SetNWInt( "con_turrets", ply:GetNWInt( "con_turrets", 0 ) + 1 )
 	ply:EmitSound( "Weapon_PhysCannon.Pickup", 80 )
+	if CON.VoiceEvent then CON.VoiceEvent( ply, "turret" ) end
 
 	ply:StripWeapon( "contention_turret_kit" )
 	CON.Chat( ply, "Turret deployed." )
@@ -86,3 +92,81 @@ function SWEP:SecondaryAttack()
 end
 
 end -- SERVER
+
+if CLIENT then
+
+local ghostModel = nil
+
+local function clearGhost()
+	if IsValid( ghostModel ) then
+		ghostModel:Remove()
+	end
+	ghostModel = nil
+end
+
+function SWEP:Holster()
+	clearGhost()
+	return true
+end
+
+function SWEP:OnRemove()
+	clearGhost()
+end
+
+-- Client-only translucent placement preview; never networked or drawn for
+-- other players. Matches the server PrimaryAttack trace and spawn offset.
+hook.Add( "PostDrawTranslucentRenderables", "contention_turret_preview", function( bDepth, bSkybox )
+	if bDepth or bSkybox then return end
+	local lp = LocalPlayer()
+	if not IsValid( lp ) or not lp:Alive() or lp:InVehicle() or lp:GetNWBool( "con_editing", false ) then
+		clearGhost()
+		return
+	end
+	local wep = lp:GetActiveWeapon()
+	if not IsValid( wep ) or wep:GetClass() ~= "contention_turret_kit" then
+		clearGhost()
+		return
+	end
+
+	local shoot = lp:GetShootPos()
+	local tr = util.TraceLine( {
+		start = shoot,
+		endpos = shoot + lp:GetAimVector() * PLACE_RANGE,
+		filter = lp,
+		mask = MASK_SOLID,
+	} )
+	if not tr or not tr.Hit then
+		return
+	end
+
+	if not IsValid( ghostModel ) then
+		ghostModel = ClientsideModel( TURRET_MODEL, RENDERGROUP_TRANSLUCENT )
+		if not IsValid( ghostModel ) then return end
+		ghostModel:SetNoDraw( true )
+		if ghostModel.SetRenderMode and RENDERMODE_TRANSALPHA then
+			ghostModel:SetRenderMode( RENDERMODE_TRANSALPHA )
+		end
+	end
+
+	local limit = CON and CON.GetConfig and CON.GetConfig( "MaxTurretsPerPlayer", 2 ) or 2
+	local canPlace = lp:GetNWInt( "con_turrets", 0 ) < limit
+	ghostModel:SetPos( tr.HitPos + tr.HitNormal * 2 )
+	ghostModel:SetAngles( Angle( 0, lp:GetAngles().yaw, 0 ) )
+	if ghostModel.SetupBones then ghostModel:SetupBones() end
+
+	if render and render.SetColorModulation and render.SetBlend then
+		if canPlace then
+			render.SetColorModulation( 0.35, 0.95, 1.0 )
+		else
+			render.SetColorModulation( 1.0, 0.3, 0.3 )
+		end
+		render.SetBlend( 0.45 )
+		ghostModel:DrawModel()
+		render.SetBlend( 1 )
+		render.SetColorModulation( 1, 1, 1 )
+	else
+		ghostModel:DrawModel()
+	end
+end )
+
+end -- CLIENT
