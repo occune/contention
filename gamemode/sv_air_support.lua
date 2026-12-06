@@ -171,7 +171,6 @@ local ARRIVAL_DIST = 120
 local HULL_MINS = Vector( -140, -140, -80 )
 local HULL_MAXS = Vector( 140, 140, 80 )
 
-local CALLER_VO = "npc/combine_soldier/vo/overwatchrequestskyshield.wav"
 local OVERWATCH_VO = "npc/overwatch/cityvoice/fprison_airwatchdispatched.wav"
 
 local function assetExists( path )
