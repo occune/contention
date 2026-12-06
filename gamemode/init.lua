@@ -15,6 +15,7 @@ AddCSLuaFile( "cl_deploy.lua" )
 AddCSLuaFile( "cl_editor.lua" )
 AddCSLuaFile( "cl_kill_cam.lua" )
 AddCSLuaFile( "cl_squads.lua" )
+AddCSLuaFile( "cl_weapon_gestures.lua" )
 AddCSLuaFile( "sh_register.lua" )
 
 include( "shared.lua" )

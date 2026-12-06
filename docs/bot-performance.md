@@ -64,4 +64,4 @@ For reproducibility, record these values: the Garry's Mod build, the Contention 
 
 ## What Continuous Integration Does and Does Not Prove
 
-The GitHub Actions workflow runs `python tests/run.py` on pushes and pull requests. These are isolated LuaJIT tests with mocked engine APIs. The tests catch regressions in the logic that the harness covers. They do not replace the live listen-server measurements above. Source engine movement, real navigation meshes, physics, simulated client command timing, and Garry's Mod networking still need in-engine verification.
+The GitHub Actions workflow runs `python3 tests/run.py` on pushes and pull requests. These are isolated LuaJIT tests with mocked engine APIs. The tests catch regressions in the logic that the harness covers. They do not replace the live listen-server measurements above. Source engine movement, real navigation meshes, physics, simulated client command timing, and Garry's Mod networking still need in-engine verification.

@@ -40,6 +40,7 @@ function SWEP:PrimaryAttack()
 	-- a chat line. The weapon stays until a shell is launched.
 	local shell = CON.Swarm.SpawnShell( ply, pos )
 	if IsValid( shell ) then
+		if CON.VoiceEvent then CON.VoiceEvent( ply, "pod" ) end
 		ply:StripWeapon( "contention_headcrab_shell" )
 	end
 end

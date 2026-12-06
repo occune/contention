@@ -1,4 +1,4 @@
--- World-space visuals: capture zone rings/labels, spawn markers, beacons.
+-- World-space visuals: capture zone rings/labels and spawn markers.
 
 local beamMat = Material( "sprites/physbeam.vmt" )
 
@@ -11,7 +11,7 @@ local function ownerColor( owner, alpha )
 	return Color( 220, 220, 220, alpha )
 end
 
-local cachedCaptures, cachedBeacons, cachedVehicles = {}, {}, {}
+local cachedCaptures, cachedVehicles = {}, {}
 local nextWorldScan = 0
 
 local function refreshWorldVisuals()
@@ -19,7 +19,6 @@ local function refreshWorldVisuals()
 	if now < nextWorldScan then return end
 	nextWorldScan = now + 0.25
 	cachedCaptures = ents.FindByClass( "contention_capture_point" )
-	cachedBeacons = ents.FindByClass( "contention_respawn_beacon" )
 	local vehicles = {}
 	for _, cls in ipairs( { "prop_vehicle_jeep", "contention_veh_apc", "contention_veh_heli" } ) do
 		for _, veh in ipairs( ents.FindByClass( cls ) ) do
@@ -59,15 +58,6 @@ hook.Add( "PostDrawTranslucentRenderables", "contention_flags", function( bDepth
 				local c2 = ownerColor( capTeam, 90 )
 				render.DrawSphere( pos, radius * progress, 28, 20, Color( c2.r, c2.g, c2.b, c2.a ) )
 			end
-		end
-	end
-
-	for _, b in ipairs( cachedBeacons ) do
-		if IsValid( b ) then
-			local pos = b:GetPos() + Vector( 0, 0, 4 )
-			local col = ownerColor( b:GetNWInt( "con_owner", 0 ), 200 )
-			render.SetMaterial( beamMat )
-			render.DrawBeam( pos, pos + Vector( 0, 0, 200 ), 8, 0, 1, col )
 		end
 	end
 

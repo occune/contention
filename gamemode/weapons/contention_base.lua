@@ -105,16 +105,47 @@ function SWEP:PrimaryAttack()
 	self:SetNextPrimaryFire( CurTime() + self.Primary.Delay )
 
 	local power = self:SpreadVec()
-	local aimWithKick = ply:GetAimVector() + Vector( math.Rand( -0.02, 0.02 ), math.Rand( -0.02, 0.02 ), math.Rand( -0.01, 0.01 ) )
+	-- FireBullets already applies `power`; this extra direction jitter is a
+	-- second, larger cone layered on top of it. Precision weapons opt out
+	-- (AimJitter = 0) so the reticle actually matches the bullet.
+	local jitter = self.Primary.AimJitter
+	if jitter == nil then jitter = 0.02 end
+	local aimDir = ply:GetAimVector()
+	if jitter > 0 then
+		aimDir = aimDir + Vector(
+			math.Rand( -jitter, jitter ),
+			math.Rand( -jitter, jitter ),
+			math.Rand( -jitter * 0.5, jitter * 0.5 )
+		)
+	end
+
+	local ignoreVeh = nil
+	if ply.InVehicle and ply:InVehicle() and ply.GetVehicle then
+		local seat = ply:GetVehicle()
+		if IsValid( seat ) then
+			local body = seat.GetNWEntity and seat:GetNWEntity( "con_vehicle" ) or nil
+			ignoreVeh = IsValid( body ) and body or seat
+		end
+	end
+
+	local ignoreVeh = nil
+	if ply.InVehicle and ply:InVehicle() and ply.GetVehicle then
+		local seat = ply:GetVehicle()
+		if IsValid( seat ) then
+			local body = seat.GetNWEntity and seat:GetNWEntity( "con_vehicle" ) or nil
+			ignoreVeh = IsValid( body ) and body or seat
+		end
+	end
 
 	ply:FireBullets( {
 		Num = self.Primary.NumShots,
 		Src = ply:GetShootPos(),
-		Dir = aimWithKick:GetNormalized(),
+		Dir = aimDir:GetNormalized(),
 		Spread = power,
 		Damage = self.Primary.Damage,
 		Attacker = ply,
 		Inflictor = self,
+		IgnoreEntity = ignoreVeh,
 		Force = self.Primary.Force,
 		Tracer = self.Primary.TracerName ~= "",
 		TracerName = self.Primary.TracerName,
@@ -126,11 +157,14 @@ function SWEP:PrimaryAttack()
 		self:EmitSound( self.Primary.Sound, 95, math.random( 96, 104 ) )
 	end
 
+	-- Source adds the punch pitch to the view, and positive pitch looks
+	-- down; negate the configured magnitude so recoil kicks upward.
 	local kick = math.Rand( -0.7, 0.7 )
-	ply:ViewPunch( Angle( self.Primary.Recoil or 0.6, kick, 0 ) )
+	ply:ViewPunch( Angle( -( self.Primary.Recoil or 0.6 ), kick, 0 ) )
 
 	self:SendWeaponAnim( ACT_VM_PRIMARYATTACK )
 	ply:MuzzleFlash()
+	if CON.ShootAnim then CON.ShootAnim( ply ) end
 end
 
 function SWEP:SecondaryAttack()
@@ -150,8 +184,11 @@ function SWEP:Reload()
 	if self:Clip1() >= self.Primary.ClipSize then return end
 	if ply:GetAmmoCount( self.Primary.Ammo ) <= 0 then return end
 
+	if CON.VoiceEvent then CON.VoiceEvent( ply, "reload" ) end
+
 	self.reloading = true
 	self:SendWeaponAnim( ACT_VM_RELOAD )
+	if CON.ReloadAnim then CON.ReloadAnim( ply ) end
 
 	local scale = ply:GetNWBool( "con_stim", false ) and 0.68 or 1
 	self:SetNextPrimaryFire( CurTime() + self.Primary.ReloadTime * scale )

@@ -1,6 +1,8 @@
 AddCSLuaFile()
 
--- Combine-only Support: calls in a friendly gunship air strike. Consumed on use.
+-- Combine-only Support: thrown smoke grenade. The grenade marks the call
+-- point with a rising marker plume; the gunship follows the marker down and
+-- arrives ten seconds after the smoke pops. Consumed when thrown.
 
 SWEP.PrintName = "Gunship Call"
 SWEP.Author = "contention"
@@ -10,10 +12,12 @@ SWEP.Spawnable = false
 SWEP.Slot = 2
 SWEP.SlotPos = 3
 SWEP.AdminOnly = false
-SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+SWEP.HoldType = "grenade"
+SWEP.ViewModel = "models/weapons/cstrike/c_eq_smokegrenade.mdl"
 SWEP.UseHands = true
-SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
+SWEP.WorldModel = "models/weapons/w_eq_smokegrenade.mdl"
+
+local THROW_SPEED = 900
 
 function SWEP:Initialize()
 	CON.KitInit( self )
@@ -23,16 +27,14 @@ function SWEP:Deploy()
 	return CON.KitDeploy( self )
 end
 
-if SERVER then
-
 function SWEP:PrimaryAttack()
+	-- Override weapon_base in both realms. Only the server creates the grenade.
+	if CLIENT then return end
 	local ply = self:GetOwner()
 	if not IsValid( ply ) or not ply:Alive() then return end
 	self:SetNextPrimaryFire( CurTime() + 1.2 )
 
 	if not CON.RequireTeam( ply, CON.TEAM_COMBINE, "This gear is Combine-only." ) then return end
-
-	local pos = CON.SupportTarget( ply )
 
 	local already = false
 	for _, entry in ipairs( CON.AirSupport.active ) do
@@ -44,10 +46,34 @@ function SWEP:PrimaryAttack()
 		return
 	end
 
-	local gunship = CON.AirSupport.SpawnGunship( ply, pos )
-	if IsValid( gunship ) then
-		ply:StripWeapon( "contention_gunship_smoke" )
-	end
-end
+	local smoke = ents.Create( "contention_smoke_grenade" )
+	if not IsValid( smoke ) then return end
 
-end -- SERVER
+	smoke:SetPos( ply:GetShootPos() + ply:GetAimVector() * 20 )
+	smoke:SetAngles( Angle( 0, 0, 0 ) )
+	smoke:SetOwner( ply )
+	smoke:SetNWEntity( "con_owner", ply )
+	smoke:SetNWInt( "con_team", ply:Team() )
+	smoke:Spawn()
+	smoke:Activate()
+	smoke:SetCollisionGroup( COLLISION_GROUP_PROJECTILE )
+
+	local phys = smoke:GetPhysicsObject()
+	if not IsValid( phys ) then
+		smoke:Remove()
+		return
+	end
+
+	self:SendWeaponAnim( ACT_VM_THROW )
+	if CON.ShootAnim then CON.ShootAnim( ply ) end
+	phys:Wake()
+	phys:SetVelocity( ply:GetAimVector() * THROW_SPEED + ply:GetVelocity() )
+
+	-- The gunship call keeps its own skyshield request instead of borrowing
+	-- the frag-grenade throw pool. The smoke entity suppresses the duplicate
+	-- request when the delayed gunship finally deploys.
+	if CON.AirSupport and CON.AirSupport.PlayCallVoice then
+		CON.AirSupport.PlayCallVoice( ply )
+	end
+	ply:StripWeapon( "contention_gunship_smoke" )
+end

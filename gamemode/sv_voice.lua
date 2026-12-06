@@ -24,8 +24,21 @@ local profiles = {
 		grenade = { "npc/combine_soldier/vo/inbound.wav" },
 		-- Overwatch has no literal grenade-out line in the shipped bank.
 		-- The lines "flushing them out" and "prosecuting" carry the grenade
-		-- meaning instead. Both are present in hl2_sound_misc_dir.vpk.
-		throw = { "npc/combine_soldier/vo/flush.wav", "npc/combine_soldier/vo/prosecuting.wav" },
+		-- meaning; the extractor calls add an equipment-call flavor to the
+		-- same throw event. All four are in hl2_sound_misc_dir.vpk.
+		throw = {
+			"npc/combine_soldier/vo/flush.wav",
+			"npc/combine_soldier/vo/prosecuting.wav",
+			"npc/combine_soldier/vo/extractoraway.wav",
+			"npc/combine_soldier/vo/extractorislive.wav",
+		},
+		reload = { "npc/combine_soldier/vo/coverme.wav" },
+		turret = { "npc/combine_soldier/vo/teamdeployedandscanning.wav" },
+		pod = {
+			"npc/combine_soldier/vo/unitisinbound.wav",
+			"npc/combine_soldier/vo/inbound.wav",
+			"npc/combine_soldier/vo/prepforcontact.wav",
+		},
 	},
 	male = {
 		pain = { "vo/npc/male01/pain01.wav", "vo/npc/male01/pain02.wav", "vo/npc/male01/pain03.wav" },
@@ -41,6 +54,8 @@ local profiles = {
 		-- give teammates the warning instead. Use getdown02 only: the bank
 		-- ships no getdown01 (VPK table of contents record).
 		throw = { "vo/npc/male01/headsup01.wav", "vo/npc/male01/headsup02.wav", "vo/npc/male01/getdown02.wav" },
+		reload = { "vo/npc/male01/gottareload01.wav", "vo/npc/male01/coverwhilereload01.wav", "vo/npc/male01/coverwhilereload02.wav" },
+		turret = { "vo/npc/male01/holddownspot01.wav", "vo/npc/male01/holddownspot02.wav" },
 	},
 	female = {
 		pain = { "vo/npc/female01/pain01.wav", "vo/npc/female01/pain02.wav", "vo/npc/female01/pain03.wav" },
@@ -51,13 +66,31 @@ local profiles = {
 		enemy = { "vo/npc/female01/combine01.wav", "vo/npc/female01/combine02.wav" },
 		grenade = { "vo/npc/female01/incoming02.wav", "vo/npc/female01/watchout.wav" },
 		throw = { "vo/npc/female01/headsup01.wav", "vo/npc/female01/headsup02.wav", "vo/npc/female01/getdown02.wav" },
+		reload = { "vo/npc/female01/gottareload01.wav", "vo/npc/female01/coverwhilereload01.wav", "vo/npc/female01/coverwhilereload02.wav" },
+		turret = { "vo/npc/female01/holddownspot01.wav", "vo/npc/female01/holddownspot02.wav" },
 	},
 }
 local rules = {
+<<<<<<< HEAD
+	-- Warmup has live fire by design (players can roam, fight, heal and use
+	-- support gear while the population threshold fills). Event-driven lines
+	-- therefore speak there too; only the postgame hold stays silent.
+	pain = { chance = 0.35, cooldown = 8, warmup = true },
+	wounded = { chance = 1, cooldown = 25, warmup = true },
+	kill = { chance = 0.45, cooldown = 12, warmup = true },
+	capture = { chance = 0.7, cooldown = 20 },
+	heal = { chance = 0.45, cooldown = 18, warmup = true },
+	-- Automatic enemy sighting runs for bots only; humans use manual spotting.
+	enemy = { chance = 0.45, cooldown = 18, warmup = true },
+	grenade = { chance = 1, cooldown = 15, warmup = true },
+=======
 	pain = { chance = 0.35, cooldown = 8 }, wounded = { chance = 1, cooldown = 25 },
 	kill = { chance = 0.45, cooldown = 12 }, capture = { chance = 0.7, cooldown = 20 },
-	heal = { chance = 0.45, cooldown = 18 }, enemy = { chance = 0.45, cooldown = 18 },
+	heal = { chance = 0.45, cooldown = 18 },
+	-- Automatic enemy sighting runs for bots only; humans use manual spotting.
+	enemy = { chance = 0.45, cooldown = 18 },
 	grenade = { chance = 1, cooldown = 15 },
+>>>>>>> main
 	-- warmup = true: this context also speaks during the WAITING FOR PLAYERS
 	-- hold. Warmup has live fire by design. The old `validSpeaker` check
 	-- required round state 1. It muted every context there (tester record:
@@ -77,11 +110,18 @@ local rules = {
 	-- (there are no failed rolls), but it keeps burst retries if the chance
 	-- value changes.
 	throw = { chance = 1, cooldown = 12, warmup = true, failWindow = 1.5 },
+	-- Reload chatter is predictable rather than rolled: the long per-speaker
+	-- cooldown is the rate limit. `con_voice_frequency` can lower the chance
+	-- for servers that want sparser ambient lines.
+	reload = { chance = 1, cooldown = 20, warmup = true, failWindow = 3 },
+	-- Deliberate, one-shot support actions get a guaranteed line. They also
+	-- speak during the warmup hold, where the gear is already usable.
+	turret = { chance = 1, cooldown = 8, warmup = true },
+	pod = { chance = 1, cooldown = 10, warmup = true },
 }
 
--- The round condition moved out of this check into the per-rule check in
--- `Voice.Try` below. Pre-existing contexts stay active-round-only there, so
--- this predicate only answers "is this a live speaker".
+-- The round condition lives in each rule inside `Voice.Try` below; this
+-- predicate only answers "is this a live speaker".
 local function validSpeaker( ply )
 	return enabled:GetBool() and volume:GetFloat() > 0
 		and IsValid( ply ) and ply:IsPlayer() and ply:Alive() and CON.IsCombatTeam( ply:Team() )
@@ -109,28 +149,43 @@ local function isAvailable( path )
 	return assetCache[ path ]
 end
 
+-- Set `con_voice_debug 1` to see why a context stayed silent. The live
+-- tester record for the first voice pass had no way to distinguish an empty
+-- pool from a cooldown or an inactive round.
+local function refuse( ply, context, reason )
+	if debug:GetBool() then
+		local who = IsValid( ply ) and ply.Nick and ply:Nick() or "unknown"
+		print( string.format( "[Contention] Voice debug: %s refused %s (%s)", who, tostring( context ), reason ) )
+	end
+	return false
+end
+
 function Voice.Try( ply, context )
-	if not validSpeaker( ply ) then return false end
+	if not validSpeaker( ply ) then return refuse( ply, context, "speaker disabled or invalid" ) end
 	local rule = rules[ context ]
-	if not rule then return false end
-	-- The round condition lives in each rule now. Active rounds (state == 1)
-	-- speak every context as before. The postgame hold (state == 2) and any
-	-- rule without a warmup opt-in stay silent on the warmup hold. Every
-	-- pre-existing context behaves as before (none carry warmup).
+	if not rule then return refuse( ply, context, "unknown context" ) end
+	-- The round condition lives in each rule. Active rounds (state == 1)
+	-- speak every context. The postgame hold (state == 2) stays silent. A
+	-- rule with `warmup` also speaks during the waiting-for-players hold
+	-- (state == 0), where support gear and reloads are already usable.
 	local roundState = CON.Round and CON.Round.state or 0
-	if roundState == 2 or ( roundState ~= 1 and not rule.warmup ) then return false end
+	if roundState == 2 or ( roundState ~= 1 and not rule.warmup ) then
+		return refuse( ply, context, "round state " .. tostring( roundState ) )
+	end
 	local st, now = stateFor( ply ), CurTime()
 	if st.team ~= ply:Team() then states[ ply ] = nil; st = stateFor( ply ) end
-	if now < ( st.untilTime or 0 ) or now < ( st.nextContext[ context ] or 0 ) then return false end
+	if now < ( st.untilTime or 0 ) or now < ( st.nextContext[ context ] or 0 ) then
+		return refuse( ply, context, string.format( "cooldown %.1fs", math.max( st.untilTime or 0, st.nextContext[ context ] or 0 ) - now ) )
+	end
 	local multiplier = math.Clamp( frequency:GetFloat(), 0, 2 )
-	if multiplier <= 0 then return false end
+	if multiplier <= 0 then return refuse( ply, context, "frequency multiplier 0" ) end
 	local pos = ply:GetPos()
 	for i = #speaking, 1, -1 do
 		local item = speaking[ i ]
 		if item.untilTime <= now or not IsValid( item.ply ) then
 			table.remove( speaking, i )
 		elseif item.team == ply:Team() and item.ply:GetPos():DistToSqr( pos ) < 700 * 700 then
-			return false
+			return refuse( ply, context, "teammate line already playing nearby" )
 		end
 	end
 	-- Two-phase cooldown store: every attempt stores the short failWindow
@@ -139,7 +194,15 @@ function Voice.Try( ply, context )
 	-- roll. A played attempt then stores the full cooldown below. A rule
 	-- without a failWindow stores the full cooldown either way (unchanged).
 	st.nextContext[ context ] = now + ( rule.failWindow or rule.cooldown )
-	if math.Rand( 0, 1 ) >= math.min( 1, rule.chance * multiplier ) then return false end
+	local chance = rule.chance
+	if context == "enemy" and not ( ply.IsBot and ply:IsBot() ) then chance = 1 end
+<<<<<<< HEAD
+	if math.Rand( 0, 1 ) >= math.min( 1, chance * multiplier ) then
+		return refuse( ply, context, "chance roll" )
+	end
+=======
+	if math.Rand( 0, 1 ) >= math.min( 1, chance * multiplier ) then return false end
+>>>>>>> main
 	local pool = profiles[ st.profile ][ context ] or {}
 	local choices = {}
 	for _, path in ipairs( pool ) do
@@ -149,7 +212,7 @@ function Voice.Try( ply, context )
 	if #choices == 0 then
 		for _, path in ipairs( pool ) do if isAvailable( path ) then choices[ #choices + 1 ] = path end end
 	end
-	if #choices == 0 then return false end
+	if #choices == 0 then return refuse( ply, context, "no mounted asset for profile " .. st.profile ) end
 	local path = choices[ math.random( #choices ) ]
 	local duration = SoundDuration( path )
 	if not duration or duration <= 0 then duration = 1.5 end
@@ -289,10 +352,11 @@ local function isVisibleEnemy( ent, ply )
 	return direction:LengthSqr() > 1 and ply:EyeAngles():Forward():Dot( direction:GetNormalized() ) > 0.25
 end
 
--- Four actors per tick; each examines only nearby entities and each sighting
--- has a per-target cooldown. A grenade callout takes precedence over sighting.
+-- Four actors per tick; each examines nearby grenades (and visible enemies
+-- for bots only). Human "enemy" callouts stay manual-only. A grenade callout
+-- takes precedence over enemy sighting.
 timer.Create( "contention_voice_scan", 0.25, 0, function()
-	if not enabled:GetBool() or not CON.Round or CON.Round.state ~= 1 then return end
+	if not enabled:GetBool() or not CON.Round or CON.Round.state == 2 then return end
 	local players = player.GetAll()
 	if #players == 0 then return end
 	for _ = 1, math.min( 4, #players ) do
@@ -301,13 +365,14 @@ timer.Create( "contention_voice_scan", 0.25, 0, function()
 		if validSpeaker( ply ) then
 			local st = stateFor( ply )
 			if ply:Health() > ply:GetMaxHealth() * 0.4 then st.lowHealth = nil end
+			local isBot = ply.IsBot and ply:IsBot()
 			local enemy, grenade
 			local traces = 0
 			for _, ent in ipairs( ents.FindInSphere( ply:GetPos(), 900 ) ) do
 				if traces >= 6 then break end
 				if IsValid( ent ) and ent ~= ply and ( st.targetCooldown[ ent ] or 0 ) <= CurTime() then
 					local grenadeCandidate = not grenade and isEnemyGrenade( ent, ply )
-					local enemyCandidate = not enemy and isVisibleEnemy( ent, ply )
+					local enemyCandidate = isBot and not enemy and isVisibleEnemy( ent, ply )
 					if grenadeCandidate or enemyCandidate then
 						traces = traces + 1
 						if visible( ply, ent ) then

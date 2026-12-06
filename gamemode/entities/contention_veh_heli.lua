@@ -163,6 +163,10 @@ local FLIGHT = {
 }
 
 local ROTOR_SND = "vehicles/chopper_rotor2.wav"
+local DAMAGED_ALARM_SND = "npc/attack_helicopter/aheli_damaged_alarm1.wav"
+local CRITICAL_ALARM_SND = "npc/attack_helicopter/aheli_crash_alert2.wav"
+local DAMAGED_HP_FRAC = 0.50
+local CRITICAL_HP_FRAC = 0.25
 local CANNON_WAVS = { "weapons/airboat/airboat_gun_energy1.wav", "weapons/airboat/airboat_gun_energy2.wav" }
 -- Match the APC's heat, cooling and vent penalty; the helicopter retains its
 -- own faster 0.11-second firing cadence.
@@ -290,6 +294,9 @@ function ENT:Initialize()
 	self.visRoll = 0
 	self.engineSound = nil
 	self.engineOn = false
+	self.criticalAlarmSound = nil
+	self.criticalAlarmOn = false
+	self.nextDamageAlarm = 0
 	self.conBoardT = nil -- last mount REQUEST stamp (the audio bridge reads it)
 	self.nextShot = 0
 	self.cannonHeat = 0
@@ -896,6 +903,33 @@ function ENT:Think()
 		end
 	end
 
+	-- Cockpit damage alarms: one-shot klaxon between 25% and 50% health, and
+	-- looped crash alert at or below 25% health while an occupant is aboard.
+	local curHp = self:GetNWFloat( "con_vhp", -1 )
+	local maxHp = math.max( self:GetNWFloat( "con_vhpmax", 1000 ), 1 )
+	local hpFrac = curHp >= 0 and ( curHp / maxHp ) or 1
+	local alarmLive = audioLive and curHp > 0
+	local isCritical = alarmLive and ( burning or hpFrac <= CRITICAL_HP_FRAC )
+	local isDamaged = alarmLive and not isCritical and hpFrac <= DAMAGED_HP_FRAC
+
+	if not self.criticalAlarmSound and CreateSound then
+		self.criticalAlarmSound = CreateSound( self, CRITICAL_ALARM_SND )
+	end
+	if isCritical then
+		if self.criticalAlarmSound and not self.criticalAlarmOn then
+			self.criticalAlarmSound:Play()
+			self.criticalAlarmOn = true
+		end
+	elseif self.criticalAlarmOn then
+		if self.criticalAlarmSound then self.criticalAlarmSound:Stop() end
+		self.criticalAlarmOn = false
+	end
+
+	if isDamaged and now >= ( self.nextDamageAlarm or 0 ) then
+		self.nextDamageAlarm = now + 1.8
+		if self.EmitSound then self:EmitSound( DAMAGED_ALARM_SND, 78, 100 ) end
+	end
+
 	-- The idle sequence contains the main and tail rotor tracks. Its own
 	-- cosmetic ramp follows the occupancy bridge, including gunner-only exits
 	-- that do not start the flight system's pilot-bail clock.
@@ -920,16 +954,19 @@ function ENT:Think()
 	if IsValid( gunner ) then
 		if gunner:KeyDown( IN_ATTACK2 ) and now >= self.nextBomb then
 			self.nextBomb = now + 2.5
+			if self.SetNWFloat then self:SetNWFloat( "con_heli_bombt", self.nextBomb ) end
 			self:DropBomb( gunner )
 		end
 	elseif IsValid( pilot ) then
 		if pilot:KeyDown( IN_ATTACK2 ) and now >= self.nextBomb then
 			self.nextBomb = now + 2.5
+			if self.SetNWFloat then self:SetNWFloat( "con_heli_bombt", self.nextBomb ) end
 			self:DropBomb( pilot )
 		end
 	end
 
 	if self.conGrounded and not anyOccupant and not burning and not self.engineOn
+		and not self.criticalAlarmOn
 		and ( self.conRotorRate or 0 ) <= 0 and ( self.cannonHeat or 0 ) <= 0
 		and ( self.cannonLockedUntil or 0 ) == 0 then
 		self:NextThink( now + 0.1 )
@@ -1400,6 +1437,11 @@ function ENT:OnRemove()
 		self.engineSound:Stop()
 		self.engineSound = nil
 	end
+	if self.criticalAlarmSound then
+		self.criticalAlarmSound:Stop()
+		self.criticalAlarmSound = nil
+		self.criticalAlarmOn = false
+	end
 end
 
 end -- SERVER
@@ -1445,9 +1487,240 @@ hook.Add( "CalcView", "contention_heli_3rdperson", function( ply, pos, ang, fov 
 	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
 	if isGunnerSeat( seat ) then
 		local aim = CON.VehicleViewAim( ply, seat, body )
-		return { origin = body:LocalToWorld( body.CannonMuzzle ), angles = aim, fov = fov, drawviewer = false }
+		local outFov = CON.HeliGunnerZoom and ( fov * 0.45 ) or fov
+		return { origin = body:LocalToWorld( body.CannonMuzzle ), angles = aim, fov = outFov, drawviewer = false }
 	end
 	return CON.VehicleOrbitView( ply, "contention_veh_heli", 280, 46, fov )
+end )
+
+-- BF4-style FPV gunner optics shader and HUD (Reference: Update 12).
+local gunnerShaderEnabled = CreateClientConVar( "con_heli_gunner_shader", "1", true, false,
+	"Enable FPV optics shader in the helicopter gunner seat", 0, 1 )
+local OPTIC_MODES = {
+	{ id = "thermal", label = "FLIR THERMAL", colour = 0, contrast = 1.22, brightness = -0.08, mulr = 1, mulg = 1, mulb = 1, addg = 0 },
+	{ id = "irnv", label = "IRNV", colour = 0.22, contrast = 1.15, brightness = -0.02, mulr = 0.35, mulg = 0.90, mulb = 0.50, addg = 0.02 },
+	{ id = "optic", label = "STD OPTIC", colour = 1.0, contrast = 1.04, brightness = 0, mulr = 1, mulg = 1, mulb = 1, addg = 0, overlay = "effects/combine_binocoverlay" },
+}
+CON.HeliOpticMode = CON.HeliOpticMode or 1
+CON.HeliGunnerZoom = false
+
+local function activeHeliGunner()
+	local lp = LocalPlayer()
+	if not IsValid( lp ) or not lp:Alive() or lp:GetNWBool( "con_editing", false ) or not lp:InVehicle() then
+		return nil, nil, nil
+	end
+	local seat = lp:GetVehicle()
+	if not isGunnerSeat( seat ) then return nil, nil, nil end
+	local body = seat:GetNWEntity( "CombineVehicleParent" )
+	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return nil, nil, nil end
+	return lp, seat, body
+end
+
+hook.Add( "Think", "contention_heli_gunner_reset", function()
+	local _, seat = activeHeliGunner()
+	if not seat then
+		CON.HeliGunnerZoom = false
+	end
+end )
+
+hook.Add( "PlayerButtonDown", "contention_heli_gunner_optics", function( ply, button )
+	if ply ~= LocalPlayer() or not IsFirstTimePredicted() then return end
+	local _, seat = activeHeliGunner()
+	if not seat then return end
+	if KEY_R and button == KEY_R then
+		CON.HeliOpticMode = ( ( CON.HeliOpticMode or 1 ) % #OPTIC_MODES ) + 1
+		if surface and surface.PlaySound then surface.PlaySound( "buttons/button14.wav" ) end
+	elseif KEY_LSHIFT and button == KEY_LSHIFT then
+		CON.HeliGunnerZoom = not CON.HeliGunnerZoom
+		if surface and surface.PlaySound then surface.PlaySound( "buttons/button16.wav" ) end
+	end
+end )
+
+local heatMat = Material and Material( "models/debug/debugwhite" ) or nil
+hook.Add( "PostDrawOpaqueRenderables", "contention_heli_gunner_thermal", function( bDepth, bSkybox )
+	if bDepth or bSkybox or not gunnerShaderEnabled:GetBool() then return end
+	local lp, seat, body = activeHeliGunner()
+	if not lp then return end
+	local mode = OPTIC_MODES[ CON.HeliOpticMode or 1 ]
+	if not mode or ( mode.id ~= "thermal" and mode.id ~= "irnv" ) or not heatMat then return end
+
+	local eye = body:LocalToWorld( body.CannonMuzzle )
+	local maxRangeSqr = 5000 * 5000
+	local r, g, b = 1, 0.98, 0.92
+	if mode.id == "irnv" then
+		r, g, b = 0.55, 1.0, 0.72
+	end
+
+	render.SuppressEngineLighting( true )
+	render.MaterialOverride( heatMat )
+	render.SetColorModulation( r, g, b )
+
+	for _, other in ipairs( player.GetAll() ) do
+		if IsValid( other ) and other ~= lp and other:Alive()
+			and CON.IsCombatTeam( other:Team() )
+			and not other:GetNWBool( "con_editing", false )
+			and other:GetPos():DistToSqr( eye ) <= maxRangeSqr then
+			other:DrawModel()
+		end
+	end
+	for _, cls in ipairs( { "prop_vehicle_jeep", "prop_vehicle_apc", "contention_veh_heli" } ) do
+		for _, veh in ipairs( ents.FindByClass( cls ) ) do
+			if IsValid( veh ) and veh ~= body and veh:GetPos():DistToSqr( eye ) <= maxRangeSqr then
+				veh:DrawModel()
+			end
+		end
+	end
+
+	render.SetColorModulation( 1, 1, 1 )
+	render.MaterialOverride( nil )
+	render.SuppressEngineLighting( false )
+end )
+
+hook.Add( "RenderScreenspaceEffects", "contention_heli_gunner_shader", function()
+	if not gunnerShaderEnabled:GetBool() then return end
+	local lp = activeHeliGunner()
+	if not lp then return end
+	local mode = OPTIC_MODES[ CON.HeliOpticMode or 1 ] or OPTIC_MODES[ 1 ]
+
+	if DrawColorModify then
+		DrawColorModify( {
+			["$pp_colour_addr"] = 0,
+			["$pp_colour_addg"] = mode.addg or 0,
+			["$pp_colour_addb"] = 0,
+			["$pp_colour_brightness"] = mode.brightness or 0,
+			["$pp_colour_contrast"] = mode.contrast or 1,
+			["$pp_colour_colour"] = mode.colour or 1,
+			["$pp_colour_mulr"] = mode.mulr or 1,
+			["$pp_colour_mulg"] = mode.mulg or 1,
+			["$pp_colour_mulb"] = mode.mulb or 1,
+		} )
+	end
+	if DrawMaterialOverlay and mode.overlay then
+		DrawMaterialOverlay( mode.overlay, 0.04 )
+	end
+end )
+
+hook.Add( "HUDPaint", "contention_heli_gunner_hud", function()
+	local lp, seat, body = activeHeliGunner()
+	if not lp then return end
+
+	local w, h = ScrW(), ScrH()
+	local cx, cy = w / 2, h / 2
+	local mode = OPTIC_MODES[ CON.HeliOpticMode or 1 ] or OPTIC_MODES[ 1 ]
+	local hudCol = mode.id == "thermal" and Color( 220, 245, 240, 230 ) or Color( 135, 245, 215, 230 )
+	local dimCol = Color( hudCol.r, hudCol.g, hudCol.b, 130 )
+	local warnCol = Color( 255, 80, 70, 235 )
+
+	-- Very subtle scanlines in thermal/IRNV modes without distracting bars.
+	if gunnerShaderEnabled:GetBool() and mode.id ~= "optic" then
+		surface.SetDrawColor( 0, 0, 0, 8 )
+		for sy = 0, h, 6 do
+			surface.DrawRect( 0, sy, w, 1 )
+		end
+	end
+
+	-- Outer camera frame brackets.
+	local m, arm = 36, 26
+	surface.SetDrawColor( dimCol )
+	surface.DrawLine( m, m, m + arm, m ); surface.DrawLine( m, m, m, m + arm )
+	surface.DrawLine( w - m, m, w - m - arm, m ); surface.DrawLine( w - m, m, w - m, m + arm )
+	surface.DrawLine( m, h - m, m + arm, h - m ); surface.DrawLine( m, h - m, m, h - m - arm )
+	surface.DrawLine( w - m, h - m, w - m - arm, h - m ); surface.DrawLine( w - m, h - m, w - m, h - m - arm )
+
+	-- 1. Top degree heading tape (BF4 style, below timer).
+	local aimAng = CON.VehicleViewAim( lp, seat, body )
+	local heading = ( 90 - aimAng.y ) % 360
+	local tapeW, tapeY = math.min( 440, w * 0.40 ), 76
+	surface.SetDrawColor( dimCol )
+	surface.DrawLine( cx - tapeW / 2, tapeY + 18, cx + tapeW / 2, tapeY + 18 )
+	for deg = 0, 355, 5 do
+		local delta = ( deg - heading + 180 ) % 360 - 180
+		if math.abs( delta ) <= 45 then
+			local tx = cx + delta * ( tapeW / 90 )
+			local major = deg % 15 == 0
+			surface.SetDrawColor( major and hudCol or dimCol )
+			surface.DrawLine( tx, tapeY + ( major and 10 or 14 ), tx, tapeY + 18 )
+			if major then
+				draw.SimpleText( string.format( "%03d", deg ), "DermaDefault", tx, tapeY, hudCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+			end
+		end
+	end
+	draw.SimpleText( "V", "DermaDefaultBold", cx, tapeY + 19, hudCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+
+	-- 2. Left optics & weapon telemetry.
+	local hp = body:GetNWFloat( "con_vhp", 1000 )
+	local maxHp = math.max( body:GetNWFloat( "con_vhpmax", 1000 ), 1 )
+	local hpFrac = math.Clamp( hp / maxHp, 0, 1 )
+	local lx, ly = 48, h * 0.30
+	draw.SimpleText( mode.label, "DermaDefaultBold", lx, ly, hudCol, TEXT_ALIGN_LEFT )
+	draw.SimpleText( "[R] OPTICS", "DermaDefault", lx, ly + 18, dimCol, TEXT_ALIGN_LEFT )
+	draw.SimpleText( CON.HeliGunnerZoom and "ZOOM 2.2X  [SHIFT]" or "ZOOM 1.0X  [SHIFT]", "DermaDefaultBold", lx, ly + 42, hudCol, TEXT_ALIGN_LEFT )
+	local bombReadyAt = body:GetNWFloat( "con_heli_bombt", 0 )
+	local bombLeft = math.max( 0, bombReadyAt - CurTime() )
+	draw.SimpleText( bombLeft > 0 and string.format( "MINES %.1fs", bombLeft ) or "MINES READY",
+		"DermaDefaultBold", lx, ly + 66, bombLeft > 0 and dimCol or hudCol, TEXT_ALIGN_LEFT )
+	draw.SimpleText( string.format( "HULL %d%%", math.ceil( hpFrac * 100 ) ),
+		"DermaDefaultBold", lx, ly + 90, hpFrac <= 0.5 and warnCol or hudCol, TEXT_ALIGN_LEFT )
+
+	-- 4. Center roll/horizon arc.
+	local rollRad = math.rad( body:GetAngles().r )
+	local arcR = 96
+	for a = -50, 50, 10 do
+		local rad = math.rad( a - 90 ) + rollRad
+		local x1 = cx + math.cos( rad ) * arcR
+		local y1 = cy + math.sin( rad ) * arcR
+		local x2 = cx + math.cos( rad ) * ( arcR + ( a == 0 and 12 or 7 ) )
+		local y2 = cy + math.sin( rad ) * ( arcR + ( a == 0 and 12 or 7 ) )
+		surface.SetDrawColor( a == 0 and hudCol or dimCol )
+		surface.DrawLine( x1, y1, x2, y2 )
+	end
+
+	-- 6. Right vertical altitude ladder (ground-relative).
+	local bodyPos = body:GetPos()
+	local altTr = util.TraceLine( { start = bodyPos, endpos = bodyPos - Vector( 0, 0, 12000 ), filter = body, mask = MASK_SOLID_BRUSHONLY } )
+	local altMeters = math.floor( ( altTr.Hit and ( bodyPos.z - altTr.HitPos.z ) or 0 ) / 52.49 + 0.5 )
+	local rx, ryTop, ryH = w - 74, h * 0.30, h * 0.34
+	surface.SetDrawColor( dimCol )
+	surface.DrawLine( rx, ryTop, rx, ryTop + ryH )
+	for step = 0, 8 do
+		local ty = ryTop + step * ( ryH / 8 )
+		surface.DrawLine( rx, ty, rx + ( step % 2 == 0 and 10 or 6 ), ty )
+	end
+	local markerY = ryTop + ryH * ( 1 - math.Clamp( altMeters / 120, 0, 1 ) )
+	surface.SetDrawColor( hudCol )
+	surface.DrawOutlinedRect( rx - 52, markerY - 10, 46, 20 )
+	draw.SimpleText( altMeters .. "m", "DermaDefaultBold", rx - 29, markerY, hudCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+
+	-- 8. Center reticle + laser rangefinder.
+	local muzzle = body:LocalToWorld( body.CannonMuzzle )
+	local rangeTr = util.TraceLine( { start = muzzle, endpos = muzzle + aimAng:Forward() * 8000, filter = { body, seat, lp }, mask = MASK_SHOT } )
+	local rangeM = rangeTr.Hit and math.floor( muzzle:Distance( rangeTr.HitPos ) / 52.49 + 0.5 ) or nil
+	surface.SetDrawColor( hudCol )
+	surface.DrawLine( cx - 18, cy, cx - 6, cy ); surface.DrawLine( cx + 6, cy, cx + 18, cy )
+	surface.DrawLine( cx, cy - 18, cx, cy - 6 ); surface.DrawLine( cx, cy + 6, cx, cy + 18 )
+	draw.SimpleText( rangeM and ( rangeM .. "m" ) or "---m", "DermaDefault", cx, cy + 24, hudCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+
+	-- 7. Damage warning indicator.
+	if hpFrac <= 0.50 and hp > 0 then
+		local flash = math.sin( CurTime() * 10 ) > 0
+		if flash then
+			local label = hpFrac <= 0.25 and "CRITICAL" or "WARNING"
+			draw.SimpleText( label, "Trebuchet24", cx, h * 0.62, warnCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+		end
+	end
+
+	-- 9. Bottom turret traverse gimbal box (yaw [-40, 40], pitch [-90, 20]).
+	local localAim = body:WorldToLocalAngles( aimAng )
+	local yawFrac = math.Clamp( -math.NormalizeAngle( localAim.y ) / 40, -1, 1 )
+	local pitchFrac = math.Clamp( ( math.NormalizeAngle( localAim.p ) + 35 ) / 55, -1, 1 )
+	local boxW, boxH = 124, 52
+	local bx, by = cx - boxW / 2, h - 220
+	surface.SetDrawColor( dimCol )
+	surface.DrawOutlinedRect( bx, by, boxW, boxH )
+	local pipX = cx + yawFrac * ( boxW * 0.42 )
+	local pipY = by + boxH / 2 + pitchFrac * ( boxH * 0.38 )
+	surface.SetDrawColor( hudCol )
+	surface.DrawOutlinedRect( pipX - 5, pipY - 4, 10, 8 )
 end )
 
 end -- CLIENT

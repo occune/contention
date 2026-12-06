@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -27,4 +29,6 @@ jobs:
           sudo apt-get install --yes libluajit-5.1-dev
 
       - name: Run regression tests
+        env:
+          CONTENTION_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD' }}
         run: python tests/run.py

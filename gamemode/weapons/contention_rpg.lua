@@ -82,8 +82,10 @@ function SWEP:PrimaryAttack()
 	-- (weapons/rpg/rocketfire1.wav).
 	self:EmitSound( "Weapon_RPG.Single", 95, math.random( 96, 104 ) )
 	self:SendWeaponAnim( ACT_VM_PRIMARYATTACK )
-	ply:ViewPunch( Angle( 3.2, math.Rand( -1.4, 1.4 ), 0 ) )
+	-- Negative pitch kicks the view up (Source adds punch pitch to the view).
+	ply:ViewPunch( Angle( -3.2, math.Rand( -1.4, 1.4 ), 0 ) )
 	ply:MuzzleFlash()
+	if CON.ShootAnim then CON.ShootAnim( ply ) end
 
 	if not SERVER then return end
 
@@ -110,8 +112,11 @@ function SWEP:Reload()
 	if self:Clip1() >= self.Primary.ClipSize then return end
 	if ply:GetAmmoCount( self.Primary.Ammo ) <= 0 then return end
 
+	if CON.VoiceEvent then CON.VoiceEvent( ply, "reload" ) end
+
 	self.reloading = true
 	self:SendWeaponAnim( ACT_VM_RELOAD )
+	if CON.ReloadAnim then CON.ReloadAnim( ply ) end
 	self:SetNextPrimaryFire( CurTime() + RELOAD_TIME )
 
 	-- Lua SWEPs get no anim events, so the reload clatter is emitted

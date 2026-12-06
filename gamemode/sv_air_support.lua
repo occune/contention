@@ -1,72 +1,542 @@
 -- Air support ---------------------------------------------------------------
-CON.AirSupport = { active = {} }
+CON.AirSupport = { active = {}, generation = 0 }
+
+if util and util.AddNetworkString then
+	util.AddNetworkString( "con_overwatch_vo" )
+end
+
+local FLY_IN_DIST = 3600
+local FLY_IN_MIN = 600
+local FLY_IN_CLEARANCE = 220
+local FLY_IN_SPEED = 900
+local FLY_IN_MAX_TIME = 15
+local STATION_HEIGHT = 900
+local ARRIVAL_DIST = 120
+local HULL_MINS = Vector( -140, -140, -80 )
+local HULL_MAXS = Vector( 140, 140, 80 )
+
+local CALLER_VO = "npc/combine_soldier/vo/overwatchrequestskyshield.wav"
+local OVERWATCH_VO = "npc/overwatch/cityvoice/fprison_airwatchdispatched.wav"
+
+local function assetExists( path )
+	if file and file.Exists then
+		return file.Exists( "sound/" .. path, "GAME" )
+	end
+	return true
+end
+
+local function broadcastOverwatchSound( path )
+	if not ( net and net.Start and net.WriteString and net.Broadcast ) then return end
+	net.Start( "con_overwatch_vo" )
+	net.WriteString( path )
+	net.Broadcast()
+end
+
+-- The caller's own air-support request line. The smoke weapon plays this on
+-- the throw so the call is acknowledged immediately; the delayed gunship
+-- deployment skips it to avoid a second request ten seconds later.
+local function playCallerVoice( caller )
+	if IsValid( caller ) and caller.EmitSound and assetExists( CALLER_VO ) then
+		caller:EmitSound( CALLER_VO, 85, 100, 1, CHAN_VOICE )
+		return true
+	end
+	return false
+end
+
+CON.AirSupport.PlayCallVoice = playCallerVoice
+
+local function flatDistance( a, b )
+	local dx = a.x - b.x
+	local dy = a.y - b.y
+	local dz = a.z - b.z
+	return math.sqrt( dx * dx + dy * dy + dz * dz )
+end
+
+local function traceCorridor( startPos, endPos )
+	if util and util.TraceHull and MASK_SOLID_BRUSHONLY then
+		return util.TraceHull( {
+			start = startPos,
+			endpos = endPos,
+			mins = HULL_MINS,
+			maxs = HULL_MAXS,
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+	end
+	if util and util.TraceLine and MASK_SOLID_BRUSHONLY then
+		return util.TraceLine( {
+			start = startPos,
+			endpos = endPos,
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+	end
+	return nil
+end
+
+local function applyRelations( ent, teamId )
+	if not IsValid( ent ) or not ( ent.IsNPC and ent:IsNPC() ) then return end
+	if CON.RelateNPCToPlayers then CON.RelateNPCToPlayers( ent, teamId ) end
+	if CON.RelateNPCToVehicles then CON.RelateNPCToVehicles( ent, teamId, D_NT ) end
+end
+
+local function findFlyInRoute( caller, targetPos, maxDist )
+	maxDist = math.max( 1, math.min( FLY_IN_DIST, maxDist or FLY_IN_DIST ) )
+	local stationPos = targetPos + Vector( 0, 0, STATION_HEIGHT )
+	if not ( util and ( util.TraceHull or util.TraceLine ) and MASK_SOLID_BRUSHONLY ) then
+		return stationPos, stationPos
+	end
+
+	-- Keep the station point below any roof or skybox ceiling.
+	local up = traceCorridor( targetPos + Vector( 0, 0, 96 ), stationPos + Vector( 0, 0, 160 ) )
+	if up and up.Hit and up.HitPos then
+		stationPos = Vector(
+			targetPos.x,
+			targetPos.y,
+			math.max( targetPos.z + 220, up.HitPos.z - 160 )
+		)
+	end
+
+	local baseYaw = math.rad( math.random( 0, 359 ) )
+	if IsValid( caller ) and caller.GetPos then
+		local cPos = caller:GetPos()
+		local dx = cPos.x - targetPos.x
+		local dy = cPos.y - targetPos.y
+		if dx * dx + dy * dy > 1 then
+			baseYaw = math.atan2( dy, dx )
+		end
+	end
+
+	-- Probe hull-sized aerial corridors around the station point and choose the
+	-- longest unobstructed approach path inside the playable skybox.
+	local offsets = { 0, 0.785398, -0.785398, 1.570796, -1.570796, 2.356194, -2.356194, math.pi }
+	local bestYaw, bestDist = baseYaw, 0
+	for _, delta in ipairs( offsets ) do
+		local yaw = baseYaw + delta
+		local dir = Vector( math.cos( yaw ) * maxDist, math.sin( yaw ) * maxDist, 0 )
+		local tr = traceCorridor( stationPos, stationPos + dir )
+		local clearDist = maxDist
+		if tr and ( tr.StartSolid or tr.AllSolid ) then
+			clearDist = 0
+		elseif tr and tr.Hit then
+			clearDist = ( tr.Fraction or 0 ) * maxDist - FLY_IN_CLEARANCE
+		end
+		if clearDist > bestDist then
+			bestDist = clearDist
+			bestYaw = yaw
+		end
+		if bestDist >= maxDist then break end
+	end
+
+	if bestDist < FLY_IN_MIN then
+		return stationPos, stationPos
+	end
+
+	local spawnPos = Vector(
+		stationPos.x + math.cos( bestYaw ) * bestDist,
+		stationPos.y + math.sin( bestYaw ) * bestDist,
+		stationPos.z
+	)
+	return spawnPos, stationPos
+end
+
+local function stepFlyIn( ent, curPos, targetPos, speed, dt )
+	local dist = flatDistance( curPos, targetPos )
+	if dist <= 0.001 or dt <= 0 then return dist, false end
+	local step = math.min( dist, speed * dt )
+	local inv = 1 / dist
+	local dx = ( targetPos.x - curPos.x ) * inv
+	local dy = ( targetPos.y - curPos.y ) * inv
+	local dz = ( targetPos.z - curPos.z ) * inv
+	local nextPos = curPos + Vector( dx * step, dy * step, dz * step )
+
+	local blocked = traceCorridor( curPos, nextPos )
+	if blocked and ( blocked.StartSolid or blocked.AllSolid or blocked.Hit ) then
+		return dist, true
+	end
+
+	ent:SetPos( nextPos )
+	return flatDistance( nextPos, targetPos ), false
+end
+
+if util and util.AddNetworkString then
+	util.AddNetworkString( "con_overwatch_vo" )
+end
+
+local FLY_IN_DIST = 3600
+local FLY_IN_MIN = 600
+local FLY_IN_CLEARANCE = 220
+local FLY_IN_SPEED = 900
+local FLY_IN_MAX_TIME = 15
+local STATION_HEIGHT = 900
+local ARRIVAL_DIST = 120
+local HULL_MINS = Vector( -140, -140, -80 )
+local HULL_MAXS = Vector( 140, 140, 80 )
+
+local CALLER_VO = "npc/combine_soldier/vo/overwatchrequestskyshield.wav"
+local OVERWATCH_VO = "npc/overwatch/cityvoice/fprison_airwatchdispatched.wav"
+
+local function assetExists( path )
+	if file and file.Exists then
+		return file.Exists( "sound/" .. path, "GAME" )
+	end
+	return true
+end
+
+local function broadcastOverwatchSound( path )
+	if not ( net and net.Start and net.WriteString and net.Broadcast ) then return end
+	net.Start( "con_overwatch_vo" )
+	net.WriteString( path )
+	net.Broadcast()
+end
+
+local function flatDistance( a, b )
+	local dx = a.x - b.x
+	local dy = a.y - b.y
+	local dz = a.z - b.z
+	return math.sqrt( dx * dx + dy * dy + dz * dz )
+end
+
+local function traceCorridor( startPos, endPos )
+	if util and util.TraceHull and MASK_SOLID_BRUSHONLY then
+		return util.TraceHull( {
+			start = startPos,
+			endpos = endPos,
+			mins = HULL_MINS,
+			maxs = HULL_MAXS,
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+	end
+	if util and util.TraceLine and MASK_SOLID_BRUSHONLY then
+		return util.TraceLine( {
+			start = startPos,
+			endpos = endPos,
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+	end
+	return nil
+end
+
+local function applyRelations( ent, teamId )
+	if not IsValid( ent ) or not ( ent.IsNPC and ent:IsNPC() ) then return end
+	if CON.RelateNPCToPlayers then CON.RelateNPCToPlayers( ent, teamId ) end
+	if CON.RelateNPCToVehicles then CON.RelateNPCToVehicles( ent, teamId, D_NT ) end
+end
+
+local function findFlyInRoute( caller, targetPos )
+	local stationPos = targetPos + Vector( 0, 0, STATION_HEIGHT )
+	if not ( util and ( util.TraceHull or util.TraceLine ) and MASK_SOLID_BRUSHONLY ) then
+		return stationPos, stationPos
+	end
+
+	-- Keep the station point below any roof or skybox ceiling.
+	local up = traceCorridor( targetPos + Vector( 0, 0, 96 ), stationPos + Vector( 0, 0, 160 ) )
+	if up and up.Hit and up.HitPos then
+		stationPos = Vector(
+			targetPos.x,
+			targetPos.y,
+			math.max( targetPos.z + 220, up.HitPos.z - 160 )
+		)
+	end
+
+	local baseYaw = math.rad( math.random( 0, 359 ) )
+	if IsValid( caller ) and caller.GetPos then
+		local cPos = caller:GetPos()
+		local dx = cPos.x - targetPos.x
+		local dy = cPos.y - targetPos.y
+		if dx * dx + dy * dy > 1 then
+			baseYaw = math.atan2( dy, dx )
+		end
+	end
+
+	-- Probe hull-sized aerial corridors around the station point and choose the
+	-- longest unobstructed approach path inside the playable skybox.
+	local offsets = { 0, 0.785398, -0.785398, 1.570796, -1.570796, 2.356194, -2.356194, math.pi }
+	local bestYaw, bestDist = baseYaw, 0
+	for _, delta in ipairs( offsets ) do
+		local yaw = baseYaw + delta
+		local dir = Vector( math.cos( yaw ) * FLY_IN_DIST, math.sin( yaw ) * FLY_IN_DIST, 0 )
+		local tr = traceCorridor( stationPos, stationPos + dir )
+		local clearDist = FLY_IN_DIST
+		if tr and ( tr.StartSolid or tr.AllSolid ) then
+			clearDist = 0
+		elseif tr and tr.Hit then
+			clearDist = ( tr.Fraction or 0 ) * FLY_IN_DIST - FLY_IN_CLEARANCE
+		end
+		if clearDist > bestDist then
+			bestDist = clearDist
+			bestYaw = yaw
+		end
+		if bestDist >= FLY_IN_DIST then break end
+	end
+
+	if bestDist < FLY_IN_MIN then
+		return stationPos, stationPos
+	end
+
+	local spawnPos = Vector(
+		stationPos.x + math.cos( bestYaw ) * bestDist,
+		stationPos.y + math.sin( bestYaw ) * bestDist,
+		stationPos.z
+	)
+	return spawnPos, stationPos
+end
+
+local function stepFlyIn( ent, curPos, targetPos, speed, dt )
+	local dist = flatDistance( curPos, targetPos )
+	if dist <= 0.001 or dt <= 0 then return dist, false end
+	local step = math.min( dist, speed * dt )
+	local inv = 1 / dist
+	local dx = ( targetPos.x - curPos.x ) * inv
+	local dy = ( targetPos.y - curPos.y ) * inv
+	local dz = ( targetPos.z - curPos.z ) * inv
+	local nextPos = curPos + Vector( dx * step, dy * step, dz * step )
+
+	local blocked = traceCorridor( curPos, nextPos )
+	if blocked and ( blocked.StartSolid or blocked.AllSolid or blocked.Hit ) then
+		return dist, true
+	end
+
+	ent:SetPos( nextPos )
+	return flatDistance( nextPos, targetPos ), false
+end
 
 -- Fresh round: every gunship dies with the round (live report:
 -- con_restart left the last air strike orbiting into the next one).
 function CON.AirSupport.Cleanup()
-        for _, entry in ipairs( CON.AirSupport.active ) do
-                if IsValid( entry.ent ) then entry.ent:Remove() end
-        end
-        CON.AirSupport.active = {}
+<<<<<<< HEAD
+	CON.AirSupport.generation = ( CON.AirSupport.generation or 0 ) + 1
+=======
+>>>>>>> main
+	for _, entry in ipairs( CON.AirSupport.active ) do
+		if IsValid( entry.ent ) then entry.ent:Remove() end
+	end
+	CON.AirSupport.active = {}
 end
 
+<<<<<<< HEAD
+local function deployGunship( caller, teamId, spawnPos, stationPos, flyingIn, cfg )
+	local gunship = ents.Create( "npc_combinegunship" )
+	if not IsValid( gunship ) then return nil end
+
+	-- Initialize engine home/desired position at stationPos before moving to
+	-- the fly-in origin, so native patrol AI anchors at stationPos on arrival.
+	gunship:SetPos( stationPos )
+	local yaw = flyingIn
+		and math.deg( math.atan2( stationPos.y - spawnPos.y, stationPos.x - spawnPos.x ) )
+		or math.random( 0, 359 )
+	gunship:SetAngles( Angle( flyingIn and 10 or 5, yaw, 0 ) )
+	gunship:Spawn()
+	gunship:Activate()
+
+	if flyingIn then
+		gunship:SetPos( spawnPos )
+	end
+
+	local origMoveType = gunship.GetMoveType and gunship:GetMoveType() or MOVETYPE_FLY
+	if flyingIn and gunship.SetMoveType and MOVETYPE_NONE then
+		-- Hold physics motion during the Lua fly-in so engine hover velocity does
+		-- not fight per-tick corridor movement.
+		gunship:SetMoveType( MOVETYPE_NONE )
+	end
+
+	-- Apply team relations before the first AI think so the gunship never
+	-- engages the caller or allied units while waiting for the refresh timer.
+	applyRelations( gunship, teamId )
+	if gunship.ClearEnemyMemory then gunship:ClearEnemyMemory() end
+	if not flyingIn and gunship.Fire then gunship:Fire( "StartPatrol", "", 0 ) end
+
+	if IsValid( caller ) then
+		gunship:SetNWEntity( "con_caller", caller )
+		gunship:SetNWInt( "con_owner", teamId )
+	end
+
+=======
 function CON.AirSupport.SpawnGunship( caller, targetPos )
-        local cfg = CON.GetConfig( "GunshipDuration", 90 )
-        local pos = targetPos + Vector( 0, 0, 900 )
-        pos.z = math.max( pos.z, targetPos.z + 900 )
+	local cfg = CON.GetConfig( "GunshipDuration", 90 )
+	local teamId = IsValid( caller ) and caller:Team() or CON.TEAM_COMBINE
+	local spawnPos, stationPos = findFlyInRoute( caller, targetPos )
+	local flyingIn = flatDistance( spawnPos, stationPos ) >= FLY_IN_MIN
 
-        local gunship = ents.Create( "npc_combinegunship" )
-        if not IsValid( gunship ) then return nil end
+	local gunship = ents.Create( "npc_combinegunship" )
+	if not IsValid( gunship ) then return nil end
 
-        gunship:SetPos( pos )
-        gunship:SetAngles( Angle( 5, math.random( 0, 359 ), 0 ) )
-        gunship:Spawn()
-        gunship:Activate()
+	-- Initialize engine home/desired position at stationPos before moving to
+	-- the fly-in origin, so native patrol AI anchors at stationPos on arrival.
+	gunship:SetPos( stationPos )
+	local yaw = flyingIn
+		and math.deg( math.atan2( stationPos.y - spawnPos.y, stationPos.x - spawnPos.x ) )
+		or math.random( 0, 359 )
+	gunship:SetAngles( Angle( flyingIn and 10 or 5, yaw, 0 ) )
+	gunship:Spawn()
+	gunship:Activate()
 
-        if IsValid( caller ) then
-                gunship:SetNWEntity( "con_caller", caller )
-                gunship:SetNWInt( "con_owner", caller:Team() )
-        end
+	if flyingIn then
+		gunship:SetPos( spawnPos )
+	end
 
-        table.insert( CON.AirSupport.active, { ent = gunship, expires = CurTime() + cfg, team = IsValid( caller ) and caller:Team() or CON.TEAM_COMBINE } )
+	local origMoveType = gunship.GetMoveType and gunship:GetMoveType() or MOVETYPE_FLY
+	if flyingIn and gunship.SetMoveType and MOVETYPE_NONE then
+		-- Hold physics motion during the Lua fly-in so engine hover velocity does
+		-- not fight per-tick corridor movement.
+		gunship:SetMoveType( MOVETYPE_NONE )
+	end
 
-        if IsValid( caller ) then
-                CON.Chat( caller, "Air support inbound! Friendly gunship on station for " .. cfg .. " seconds." )
-        end
-        CON.ChatAll( "The Combine have called in air support!" )
+	-- Apply team relations before the first AI think so the gunship never
+	-- engages the caller or allied units while waiting for the refresh timer.
+	applyRelations( gunship, teamId )
+	if gunship.ClearEnemyMemory then gunship:ClearEnemyMemory() end
+	if not flyingIn and gunship.Fire then gunship:Fire( "StartPatrol", "", 0 ) end
 
-        return gunship
+	if IsValid( caller ) then
+		gunship:SetNWEntity( "con_caller", caller )
+		gunship:SetNWInt( "con_owner", teamId )
+		if caller.EmitSound and assetExists( CALLER_VO ) then
+			caller:EmitSound( CALLER_VO, 85, 100, 1, CHAN_VOICE )
+		end
+	end
+
+	if timer and timer.Simple and assetExists( OVERWATCH_VO ) then
+		timer.Simple( 2.0, function()
+			if IsValid( gunship ) then
+				broadcastOverwatchSound( OVERWATCH_VO )
+			end
+		end )
+	end
+
+>>>>>>> main
+	local now = CurTime()
+	table.insert( CON.AirSupport.active, {
+		ent = gunship,
+		expires = now + cfg + ( flyingIn and FLY_IN_MAX_TIME or 0 ),
+		duration = cfg,
+		arrived = not flyingIn,
+		flyInStarted = now,
+		lastFlyThink = now,
+		origMoveType = origMoveType,
+		stationPos = stationPos,
+		team = teamId,
+	} )
+
+<<<<<<< HEAD
+	return gunship
+end
+
+function CON.AirSupport.SpawnGunship( caller, targetPos, arrivalDelay, skipCallerVoice )
+	local cfg = CON.GetConfig( "GunshipDuration", 90 )
+	local teamId = IsValid( caller ) and caller:Team() or CON.TEAM_COMBINE
+
+	-- Smoke calls want the gunship overhead in a fixed time. Pick a corridor
+	-- that fits the delay, then defer the actual spawn by any remainder so the
+	-- aircraft never sits visible waiting for its cue.
+	local routeDist = FLY_IN_DIST
+	if arrivalDelay and arrivalDelay > 0 then
+		routeDist = math.min( FLY_IN_DIST, arrivalDelay * FLY_IN_SPEED + ARRIVAL_DIST )
+	end
+	local spawnPos, stationPos = findFlyInRoute( caller, targetPos, routeDist )
+	local travelDist = flatDistance( spawnPos, stationPos )
+	local flyingIn = travelDist >= FLY_IN_MIN
+	local flightTime = flyingIn and math.max( 0, ( travelDist - ARRIVAL_DIST ) / FLY_IN_SPEED ) or 0
+	local holdTime = 0
+	if arrivalDelay and arrivalDelay > 0 then
+		holdTime = math.max( 0, arrivalDelay - flightTime )
+	end
+	local generation = CON.AirSupport.generation or 0
+
+	if not skipCallerVoice then
+		playCallerVoice( caller )
+	end
+
+	if timer and timer.Simple and assetExists( OVERWATCH_VO ) then
+		timer.Simple( 2.0, function()
+			if generation == ( CON.AirSupport.generation or 0 ) then
+				broadcastOverwatchSound( OVERWATCH_VO )
+			end
+		end )
+	end
+
+	if IsValid( caller ) then
+		local status
+		if arrivalDelay then
+			local eta = math.max( 0, math.ceil( arrivalDelay ) )
+			status = "arriving on the smoke in " .. eta .. " seconds, then on station for "
+		elseif flyingIn then
+			status = "inbound to target for "
+		else
+			status = "on station for "
+		end
+=======
+	if IsValid( caller ) then
+		local status = flyingIn and "inbound to target for " or "on station for "
+>>>>>>> main
+		CON.Chat( caller, "Air support inbound! Friendly gunship " .. status .. cfg .. " seconds." )
+	end
+	CON.ChatAll( "The Combine have called in air support!" )
+
+<<<<<<< HEAD
+	if holdTime > 0 and timer and timer.Simple then
+		timer.Simple( holdTime, function()
+			if generation ~= ( CON.AirSupport.generation or 0 ) then return end
+			deployGunship( caller, teamId, spawnPos, stationPos, flyingIn, cfg )
+		end )
+		return nil
+	end
+
+	return deployGunship( caller, teamId, spawnPos, stationPos, flyingIn, cfg )
+=======
+	return gunship
+>>>>>>> main
 end
 
 hook.Add( "Think", "contention_airsupport", function()
-        local now = CurTime()
-        for i = #CON.AirSupport.active, 1, -1 do
-                local entry = CON.AirSupport.active[ i ]
-                local ent = entry.ent
-                if not IsValid( ent ) then
-                        table.remove( CON.AirSupport.active, i )
-                else
-                        if now >= entry.expires then
-                                local fx = EffectData()
-                                fx:SetOrigin( ent:GetPos() )
-                                fx:SetStart( ent:GetPos() + Vector( 0, 0, 100 ) )
-                                util.Effect( "Explosion", fx )
-                                ent:Remove()
-                                table.remove( CON.AirSupport.active, i )
-                        end
-                end
-        end
+	local now = CurTime()
+	for i = #CON.AirSupport.active, 1, -1 do
+		local entry = CON.AirSupport.active[ i ]
+		local ent = entry.ent
+		if not IsValid( ent ) then
+			table.remove( CON.AirSupport.active, i )
+		else
+			local dt = math.max( 0, math.min( 0.1, now - ( entry.lastFlyThink or now ) ) )
+			entry.lastFlyThink = now
+
+			if not entry.arrived and entry.stationPos and ent.GetPos then
+				local dist, blocked = stepFlyIn( ent, ent:GetPos(), entry.stationPos, FLY_IN_SPEED, dt )
+				local timedOut = entry.flyInStarted and ( now - entry.flyInStarted >= FLY_IN_MAX_TIME )
+				if dist <= ARRIVAL_DIST or blocked or timedOut then
+					entry.arrived = true
+					entry.expires = now + ( entry.duration or 90 )
+					if ent.SetSaveValue then
+						pcall( ent.SetSaveValue, ent, "m_vecDesiredPosition", entry.stationPos )
+					end
+					if ent.SetLocalVelocity then ent:SetLocalVelocity( Vector( 0, 0, 0 ) ) end
+					if ent.SetMoveType and ( entry.origMoveType or MOVETYPE_FLY ) then
+						ent:SetMoveType( entry.origMoveType or MOVETYPE_FLY )
+					end
+					if ent.Fire then ent:Fire( "StartPatrol", "", 0 ) end
+				end
+			end
+
+			if now >= entry.expires then
+				local fx = EffectData()
+				fx:SetOrigin( ent:GetPos() )
+				fx:SetStart( ent:GetPos() + Vector( 0, 0, 100 ) )
+				util.Effect( "Explosion", fx )
+				ent:Remove()
+				table.remove( CON.AirSupport.active, i )
+			end
+		end
+	end
 end )
 
 timer.Create( "contention_airsupport_relations", 4, 0, function()
-        for _, entry in ipairs( CON.AirSupport.active ) do
-                local ent = entry.ent
-                if IsValid( ent ) and ent.IsNPC and ent:IsNPC() then
-                        CON.RelateNPCToPlayers( ent, entry.team )
-                        -- Neutral vehicles are not targets for air support.
-                        -- The old binary read marked owner 0 as D_HT. The
-                        -- D_NT argument to the shared rule fixes this.
-                        CON.RelateNPCToVehicles( ent, entry.team, D_NT )
-                end
-        end
+	for _, entry in ipairs( CON.AirSupport.active ) do
+		applyRelations( entry.ent, entry.team )
+	end
+end )
+
+hook.Add( "PlayerSpawn", "contention_airsupport_relations", function( ply )
+	if not IsValid( ply ) or not CON.IsCombatTeam or not CON.IsCombatTeam( ply:Team() ) then return end
+	for _, entry in ipairs( CON.AirSupport.active ) do
+		if IsValid( entry.ent ) and entry.ent.AddEntityRelationship then
+			entry.ent:AddEntityRelationship( ply, ply:Team() == entry.team and D_LI or D_HT, 99 )
+		end
+	end
 end )

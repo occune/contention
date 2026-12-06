@@ -4,9 +4,8 @@
 The test files provide small engine mocks. They are not a substitute for a
 listen-server test; actual GLua extensions and engine behavior require GMod.
 
-After the suite, the three static guards run (finding C-11): a guard failure
-fails the whole run, so continuous integration covers them through this same
-entry point.
+After the suite, the static guards run: a guard failure fails the whole run,
+so continuous integration covers them through this same entry point.
 """
 import ctypes
 import ctypes.util
@@ -71,13 +70,15 @@ def git_tracked_lua_files():
     return [str(path) for path in sorted(root.rglob("*.lua"))]
 
 
-# Static guards (finding C-11): run the same checks the developers run, so a
-# defect the guards catch cannot reach main through an unnoticed local run.
-# The same three commands live in docs/project-assessment.md Appendix A.
+# Static guards: run the same checks the developers run, so a defect the
+# guards catch cannot reach main through an unnoticed local run. These are
+# executable contracts, not a prose checklist.
 guard_commands = [
     ("lua_check", ["tools/guards/lua_check.py", "."]),
     ("lua_balance", ["tools/guards/lua_balance.py"] + git_tracked_lua_files()),
     ("dead_code_scan", ["tools/guards/dead_code_scan.py", "."]),
+    ("docs_check", ["tools/guards/docs_check.py"]),
+    ("build_bump", ["tools/guards/build_bump.py"]),
 ]
 failed = False
 for guard_name, command in guard_commands:

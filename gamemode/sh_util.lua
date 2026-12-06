@@ -4,6 +4,14 @@ function CON.IsPlayer( e )
         return IsValid( e ) and e:IsPlayer()
 end
 
+-- Contextual faction line for a gameplay event (reload, turret placement,
+-- support call). Server-only and silent when the voice module is absent, so
+-- test stubs and early boot stay safe.
+function CON.VoiceEvent( ply, context )
+        if not SERVER or not CON.Voice or not CON.Voice.Try then return false end
+        return CON.Voice.Try( ply, context )
+end
+
 -- Applies damage with a DamageInfo so attacker/inflictor credit works.
 function CON.Damage( target, amount, attacker, inflictor, dmgType )
         if not IsValid( target ) or amount <= 0 then return end
@@ -100,6 +108,85 @@ function CON.RefillMagazine( swep, ply )
                 ply:RemoveAmmo( take, swep.Primary.Ammo )
                 swep:SetClip1( swep:Clip1() + take )
         end
+end
+
+-- Third-person weapon gestures. SendWeaponAnim only drives the first-person
+-- viewmodel; without a player gesture the model keeps its idle pose through
+-- the whole reload or burst. Contention is a standalone gamemode (no "base"
+-- key and no DeriveGamemode call), so there is no GM:DoAnimationEvent for
+-- Player:DoReloadEvent/DoAttackEvent to invoke - those calls are no-ops here.
+-- Gesture slots are also client-local (AnimRestartGesture must run on each
+-- client to be seen), so the server broadcasts the hold-type-appropriate
+-- activity and every client restarts it on its copy of the player.
+--
+-- Entity:SetAnimation(PLAYER_ATTACK1/PLAYER_RELOAD) is a legacy GoldSrc
+-- leftover and does not drive these gestures in current GMod, even though
+-- stock weapon_base still calls it.
+--
+-- The stock player animation models only carry gestures for the HL2 hold
+-- types. RPG has a range-attack gesture but no reload gesture, so its reload
+-- borrows the AR2 rifle gesture. Only hold types used by Contention weapons
+-- are listed; unknown hold types fall back to SMG. The grenade firing entry
+-- is for the gunship smoke throw (contention_gunship_smoke).
+local RELOAD_GESTURES = {
+        smg = "ACT_HL2MP_GESTURE_RELOAD_SMG1",
+        ar2 = "ACT_HL2MP_GESTURE_RELOAD_AR2",
+        shotgun = "ACT_HL2MP_GESTURE_RELOAD_SHOTGUN",
+        rpg = "ACT_HL2MP_GESTURE_RELOAD_AR2",
+        crossbow = "ACT_HL2MP_GESTURE_RELOAD_CROSSBOW",
+}
+local DEFAULT_RELOAD_GESTURE = "ACT_HL2MP_GESTURE_RELOAD_SMG1"
+
+local ATTACK_GESTURES = {
+        smg = "ACT_HL2MP_GESTURE_RANGE_ATTACK_SMG1",
+        ar2 = "ACT_HL2MP_GESTURE_RANGE_ATTACK_AR2",
+        shotgun = "ACT_HL2MP_GESTURE_RANGE_ATTACK_SHOTGUN",
+        rpg = "ACT_HL2MP_GESTURE_RANGE_ATTACK_RPG",
+        crossbow = "ACT_HL2MP_GESTURE_RANGE_ATTACK_CROSSBOW",
+        grenade = "ACT_HL2MP_GESTURE_RANGE_ATTACK_GRENADE",
+}
+local DEFAULT_ATTACK_GESTURE = "ACT_HL2MP_GESTURE_RANGE_ATTACK_SMG1"
+
+local function activeHoldType( ply )
+        local wep = ply.GetActiveWeapon and ply:GetActiveWeapon() or nil
+        return IsValid( wep ) and wep.GetHoldType and wep:GetHoldType() or nil
+end
+
+function CON.ReloadGestureActivity( ply )
+        if not IsValid( ply ) then return nil end
+        local name = RELOAD_GESTURES[ activeHoldType( ply ) or "" ] or DEFAULT_RELOAD_GESTURE
+        return _G[ name ]
+end
+
+function CON.AttackGestureActivity( ply )
+        if not IsValid( ply ) then return nil end
+        local name = ATTACK_GESTURES[ activeHoldType( ply ) or "" ] or DEFAULT_ATTACK_GESTURE
+        return _G[ name ]
+end
+
+local function broadcastGesture( ply, message, act )
+        net.Start( message )
+        net.WriteEntity( ply )
+        net.WriteUInt( act, 16 )
+        net.Broadcast()
+end
+
+function CON.ReloadAnim( ply )
+        if not SERVER or not IsValid( ply ) then return false end
+        local act = CON.ReloadGestureActivity( ply )
+        if not act then return false end
+        broadcastGesture( ply, "con_reload_gesture", act )
+        return true
+end
+
+-- Automatic fire restarts the gesture per shot; that is the same cadence as
+-- the stock GM:DoAnimationEvent and costs one tiny net message per shot.
+function CON.ShootAnim( ply )
+        if not SERVER or not IsValid( ply ) then return false end
+        local act = CON.AttackGestureActivity( ply )
+        if not act then return false end
+        broadcastGesture( ply, "con_shoot_gesture", act )
+        return true
 end
 
 -- pushes a colorized beam to clients (used for tau cannon / tracer lines)

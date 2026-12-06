@@ -7,9 +7,12 @@ local vars={}; function CreateClientConVar(name,def,save) assert(save); local c=
 local receivers,queue={},{}; net={Receive=function(n,f) receivers[n]=f end,ReadBool=function() return table.remove(queue,1) end,ReadString=function() return table.remove(queue,1) end,ReadUInt=function() return table.remove(queue,1) end}
 local events={}; hook={Add=function(ev,_,f) events[ev]=f end}
 local calls={texts={},lines={},sounds=0,rects=0}
-surface={SetFont=function() end,GetTextSize=function(t) return #t*7,12 end,PlaySound=function() calls.sounds=calls.sounds+1 end,SetDrawColor=function(r,g,b,a) calls.color={r,g,b,a} end,DrawRect=function() calls.rects=calls.rects+1 end,DrawLine=function() table.insert(calls.lines,calls.color) end}
+local validFonts={DermaDefaultBold=true}
+surface={SetFont=function(f) assert(validFonts[f],'invalid font '..tostring(f)) end,GetTextSize=function(t) return #t*7,12 end,PlaySound=function() calls.sounds=calls.sounds+1 end,SetDrawColor=function(r,g,b,a) calls.color={r,g,b,a} end,DrawRect=function() calls.rects=calls.rects+1 end,DrawLine=function() table.insert(calls.lines,calls.color) end}
 draw={SimpleText=function(t) table.insert(calls.texts,t) end}; render={SetScissorRect=function() end}
-CON={IsCombatTeam=function(t) return t==1 or t==2 end}; local lp={Team=function() return 1 end,GetNWBool=function() return false end}; function LocalPlayer() return lp end; function IsValid(x) return x~=nil end
+CON={IsCombatTeam=function(t) return t==1 or t==2 end}
+CON.Hud={Scale=function() return 1 end,EnsureFonts=function() validFonts.ConHUD_name=true; validFonts.ConHUD_small=true end}
+local lp={Team=function() return 1 end,GetNWBool=function() return false end}; function LocalPlayer() return lp end; function IsValid(x) return x~=nil end
 dofile('gamemode/cl_combat_feedback.lua')
 local function hit(k) queue={k}; receivers.con_combat_hit() end
 local function death(k) queue={k,1,'SMG','Victim',2}; receivers.con_combat_death() end

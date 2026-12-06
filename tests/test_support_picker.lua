@@ -1,4 +1,6 @@
--- The F4 gadget picker follows the selected class and team.
+-- Combine Support picks between a gunship call and a headcrab shell. The
+-- Resistance still has one option, so its picker stays hidden; the turret
+-- kit is Engineer equipment and never appears here.
 TOP=1
 function Color(r,g,b) return {r=r,g=g,b=b} end
 table.HasValue=function(t,v) for _,x in ipairs(t) do if x==v then return true end end return false end
@@ -13,10 +15,32 @@ local sent={}; net={Start=function(name) sent.name=name end,WriteString=function
 local f=assert(io.open('gamemode/cl_deploy.lua')); local s=f:read('*a'); f:close()
 local a=assert(s:find('\tlocal gadgetTitle =',1,true)); local b=assert(s:find('\n\t-- Team switching:',a,true))
 local build=assert(loadstring('return function(left,self,lp) local buildGadgetRow\n'..s:sub(a,b-1)..'\nreturn buildGadgetRow end'))()(left,state,player)
-build('support'); assert(#state.gadgetButtons==2 and state.gadgetButtons[1].text=='TURRET' and state.gadgetButtons[2].text=='BUGBAIT')
-assert(state.gadgetButtons[1].color.g==255, 'turret is highlighted by default')
-state.gadgetButtons[2]:DoClick(); assert(sent.name=='con_support_gadget' and sent.value=='contention_antlion_pheromone' and sent.sent)
-build('engineer'); assert(#state.gadgetButtons==0, 'other classes hide the picker')
-player.team=1; build('support'); assert(#state.gadgetButtons==2 and state.gadgetButtons[2].text=='HEADCRAB SHELL', 'Combine sees its own options')
-sent={}; state.gadgetButtons[2]:DoClick(); assert(sent.name=='con_support_gadget' and sent.value=='contention_headcrab_shell' and sent.sent)
-print('Resistance Support gadget picker passed')
+local title=left.children[1]
+
+-- Resistance has one option: no row, and it is still carried by default.
+build('support')
+assert(#state.gadgetButtons==0, 'one-option Resistance picker stays hidden')
+assert(title.visible==false, 'the Resistance gadget title stays hidden')
+
+-- Combine has both faction support items.
+player.team=1
+build('support')
+assert(title.visible==true and #state.gadgetButtons==2, 'Combine Support shows both gadget choices')
+assert(state.gadgetButtons[1].text=='GUNSHIP CALL' and state.gadgetButtons[2].text=='HEADCRAB SHELL',
+ 'Combine choices are labelled in loadout order')
+assert(state.gadgetButtons[1].color.r==120 and state.gadgetButtons[2].color.r==40,
+ 'the first choice is highlighted when nothing is stored')
+
+-- A stored choice survives the next menu rebuild and is highlighted.
+player.chosen='contention_headcrab_shell'
+build('support')
+assert(state.gadgetButtons[1].color.r==40 and state.gadgetButtons[2].color.r==120,
+ 'the stored headcrab choice is highlighted')
+
+-- Clicking the second row sends the exact weapon class to the server.
+state.gadgetButtons[2].DoClick(state.gadgetButtons[2])
+assert(sent.name=='con_support_gadget' and sent.value=='contention_headcrab_shell' and sent.sent,
+ 'clicking a gadget sends the selected Support item')
+
+build('engineer'); assert(#state.gadgetButtons==0 and title.visible==false, 'other classes hide the picker')
+print('Support gadget picker offers gunship call or headcrab shell')
