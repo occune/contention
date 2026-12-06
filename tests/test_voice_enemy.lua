@@ -1,6 +1,9 @@
 -- Human enemy voice lines trigger only on manual calls, while bots keep
 -- automatic enemy sightings and all players alert on visible enemy grenades.
+<<<<<<< HEAD
 -- The scan also runs during the warmup hold and stops during the postgame.
+=======
+>>>>>>> main
 local now = 100
 function CurTime() return now end
 function IsValid( e ) return type( e ) == "table" and not e.invalid end
@@ -131,6 +134,7 @@ timers.contention_voice_scan()
 assert( #spoken == 3 and spoken[ 3 ].speaker == human and spoken[ 3 ].path == "npc/combine_soldier/vo/inbound.wav",
 	"periodic scan still calls out incoming enemy grenades for humans" )
 
+<<<<<<< HEAD
 -- The warmup hold has live fire, so the scan keeps working there. Only the
 -- postgame hold goes quiet.
 CON.Round.state = 0
@@ -146,4 +150,6 @@ timers.contention_voice_scan()
 assert( #spoken == 4, "periodic scan stays silent during the postgame hold" )
 CON.Round.state = 1
 
+=======
+>>>>>>> main
 print( "Manual human / automatic bot enemy voice context and grenade scan passed" )

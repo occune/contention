@@ -839,10 +839,14 @@ local function selectBestCombatWeapon( ply, target )
 		for _, w in ipairs( loadout ) do
 			if w ~= "contention_rpg" and ply:HasWeapon( w ) then
 				local wep = ply:GetWeapon( w )
+<<<<<<< HEAD
 				-- Contention weapons carry the marker; stock engine weapons
 				-- picked up from the map (for example a weapon_crossbow)
 				-- do not.
 				if wep and ( wep.ContentionGun or w == "weapon_crossbow" ) and weaponHasAmmo( ply, wep ) then
+=======
+				if wep and wep.ContentionGun and weaponHasAmmo( ply, wep ) then
+>>>>>>> main
 					if not ( ply.GetActiveWeapon and ply:GetActiveWeapon() == wep ) then
 						ply:SelectWeapon( w )
 					end
@@ -862,6 +866,7 @@ local function selectBestCombatWeapon( ply, target )
 	end
 end
 
+<<<<<<< HEAD
 -- Doors ----------------------------------------------------------------------
 -- Navigation treats a closed door as solid, so a route through one stalls
 -- the bot at the threshold. The engine's +use path needs the bot's eye trace
@@ -918,6 +923,8 @@ local function tryOpenDoor( ply, state, dir )
 	door:Use( ply, ply, USE_ON, 0 )
 end
 
+=======
+>>>>>>> main
 function CON.Bots.UpdateBehavior( ply, state )
 	if not ply:Alive() then
 		state.target = nil

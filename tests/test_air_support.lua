@@ -172,6 +172,7 @@ assert( indoor.moveType == MOVETYPE_FLY and indoorEntry.arrived and indoorEntry.
 CON.AirSupport.Cleanup()
 assert( indoor.removed and #CON.AirSupport.active == 0 )
 
+<<<<<<< HEAD
 -- Smoke call: the actual spawn is deferred so the gunship does not sit
 -- visible waiting; it deploys just early enough to land ten seconds later.
 blockedAll = false
@@ -208,3 +209,6 @@ assert( smokeEntry.arrived and smokeArrivedAt and math.abs( smokeArrivedAt - 510
 CON.AirSupport.Cleanup()
 
 print( "Gunship fly-in, smoke landing delay, relations, voice lines, arrival timer and cleanup passed" )
+=======
+print( "Gunship fly-in, immediate relations, voice lines, arrival timer and cleanup passed" )
+>>>>>>> main

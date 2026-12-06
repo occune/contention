@@ -976,8 +976,14 @@ hook.Add( "HUDPaint", "contention_hud", function()
 
 	if debugWatermark:GetBool() then
 		local watermark = Color( 210, 220, 230, 155 )
+<<<<<<< HEAD
 		draw.SimpleText( lp:SteamID64(), "DermaDefault", 14, 54, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
 		draw.SimpleText( lp:Nick(), "DermaDefault", 14, 69, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+=======
+		draw.SimpleText( "ALPHA", "DermaDefaultBold", 14, 54, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		draw.SimpleText( lp:SteamID64(), "DermaDefault", 14, 69, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+		draw.SimpleText( lp:Nick(), "DermaDefault", 14, 84, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
+>>>>>>> main
 	end
 
 	if not editing then
@@ -1204,6 +1210,25 @@ hook.Add( "HUDPaint", "contention_hud", function()
 			end
 		end
 	end
+<<<<<<< HEAD
+=======
+
+	if not lp:InVehicle() or ( vehicleKind == "jeep" and seatIndex == 2 ) then
+		local wep = lp:GetActiveWeapon()
+		if IsValid( wep ) then
+			local clip = wep:Clip1()
+			local at = wep:GetPrimaryAmmoType()
+			local reserve = ( at and at >= 0 ) and lp:GetAmmoCount( at ) or nil
+			-- Named pool: magazine-fed weapons and engine classes (their
+			-- ammunition table is real). Clip-only kits (the vanilla medical
+			-- kit has an empty ammunition name) draw the bare clip, so they
+			-- never read a pool that they do not use. They also show no
+			-- reload hint because the kit regenerates itself.
+			local named = wep.Primary == nil or ( wep.Primary.Ammo ~= nil and wep.Primary.Ammo ~= "" )
+			if clip >= 0 then
+				if named and reserve then
+					draw.SimpleText( clip .. " / " .. reserve, "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
+>>>>>>> main
 
 	-- Unified health + weapon panel, bottom right (docs/hud-mockup.svg).
 	-- The jeep passenger keeps the infantry panel; every other vehicle seat

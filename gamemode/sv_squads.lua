@@ -76,7 +76,10 @@ local function removeMember( ply )
 		if #squad.members == 0 then squad.order = nil end
 	end
 	setPlayerSquad( ply, 0, false )
+<<<<<<< HEAD
 	sendOrder( ply, nil )
+=======
+>>>>>>> main
 	if IsValid( ply ) and CON.SendSpawnList then CON.SendSpawnList( ply ) end
 	return squad, index
 end
@@ -93,7 +96,10 @@ local function joinSquad( ply, index )
 	table.insert( target.members, ply )
 	if not IsValid( target.leader ) then target.leader = ply end
 	setPlayerSquad( ply, index, target.leader == ply )
+<<<<<<< HEAD
 	sendOrder( ply, target.order )
+=======
+>>>>>>> main
 	if CON.SendSpawnList then CON.SendSpawnList( ply ) end
 	return true, "Joined " .. target.name .. " squad."
 end

@@ -266,11 +266,18 @@ COLLISION_GROUP_WEAPON = 11
 CON.GetConfig = function( _, d ) return d end
 dofile( "gamemode/entities/contention_respawn_beacon.lua" )
 local beaconEnt = setmetatable( { nw = {}, nwEnt = {} }, { __index = ENT } )
+<<<<<<< HEAD
 local beaconModel, beaconNoDraw
 function beaconEnt:SetModel( model ) beaconModel = model end
 function beaconEnt:SetMoveType() end
 function beaconEnt:SetSolid() end
 function beaconEnt:SetNoDraw() beaconNoDraw = true end
+=======
+function beaconEnt:SetModel() end
+function beaconEnt:SetMoveType() end
+function beaconEnt:SetSolid() end
+function beaconEnt:SetNoDraw() end
+>>>>>>> main
 function beaconEnt:DrawShadow() end
 function beaconEnt:PhysicsInitBox() end
 function beaconEnt:SetCollisionBounds() end
@@ -282,8 +289,11 @@ beaconEnt:Initialize()
 beaconEnt:SetupForPlayer( bravoPlacer )
 assert( beaconEnt:GetNWInt( "con_owner", 0 ) == CON.TEAM_COMBINE )
 assert( beaconEnt:GetNWInt( "con_squad", 0 ) == 2, "beacon stamps placer squad index" )
+<<<<<<< HEAD
 assert( beaconModel == "models/props_lab/citizenradio.mdl",
 	"deployed beacon draws the citizen radio model" )
 assert( not beaconNoDraw, "deployed beacon is not hidden" )
+=======
+>>>>>>> main
 
 print( "Squadmate spawns and squad-scoped deploy beacons passed" )

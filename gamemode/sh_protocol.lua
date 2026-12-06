@@ -9,7 +9,11 @@
 -- accepted for one release so a server can host mixed clients during the
 -- migration window; a later release may refuse silent clients.
 
+<<<<<<< HEAD
 CON.PROTOCOL_VERSION = 5
+=======
+CON.PROTOCOL_VERSION = 4
+>>>>>>> main
 
 if SERVER then
 	util.AddNetworkString( "con_protocol" )
