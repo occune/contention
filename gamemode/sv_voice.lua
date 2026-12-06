@@ -71,7 +71,6 @@ local profiles = {
 	},
 }
 local rules = {
-<<<<<<< HEAD
 	-- Warmup has live fire by design (players can roam, fight, heal and use
 	-- support gear while the population threshold fills). Event-driven lines
 	-- therefore speak there too; only the postgame hold stays silent.
@@ -83,14 +82,6 @@ local rules = {
 	-- Automatic enemy sighting runs for bots only; humans use manual spotting.
 	enemy = { chance = 0.45, cooldown = 18, warmup = true },
 	grenade = { chance = 1, cooldown = 15, warmup = true },
-=======
-	pain = { chance = 0.35, cooldown = 8 }, wounded = { chance = 1, cooldown = 25 },
-	kill = { chance = 0.45, cooldown = 12 }, capture = { chance = 0.7, cooldown = 20 },
-	heal = { chance = 0.45, cooldown = 18 },
-	-- Automatic enemy sighting runs for bots only; humans use manual spotting.
-	enemy = { chance = 0.45, cooldown = 18 },
-	grenade = { chance = 1, cooldown = 15 },
->>>>>>> main
 	-- warmup = true: this context also speaks during the WAITING FOR PLAYERS
 	-- hold. Warmup has live fire by design. The old `validSpeaker` check
 	-- required round state 1. It muted every context there (tester record:
@@ -196,13 +187,9 @@ function Voice.Try( ply, context )
 	st.nextContext[ context ] = now + ( rule.failWindow or rule.cooldown )
 	local chance = rule.chance
 	if context == "enemy" and not ( ply.IsBot and ply:IsBot() ) then chance = 1 end
-<<<<<<< HEAD
 	if math.Rand( 0, 1 ) >= math.min( 1, chance * multiplier ) then
 		return refuse( ply, context, "chance roll" )
 	end
-=======
-	if math.Rand( 0, 1 ) >= math.min( 1, chance * multiplier ) then return false end
->>>>>>> main
 	local pool = profiles[ st.profile ][ context ] or {}
 	local choices = {}
 	for _, path in ipairs( pool ) do
