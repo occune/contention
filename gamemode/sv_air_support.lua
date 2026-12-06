@@ -171,7 +171,6 @@ local ARRIVAL_DIST = 120
 local HULL_MINS = Vector( -140, -140, -80 )
 local HULL_MAXS = Vector( 140, 140, 80 )
 
-local CALLER_VO = "npc/combine_soldier/vo/overwatchrequestskyshield.wav"
 local OVERWATCH_VO = "npc/overwatch/cityvoice/fprison_airwatchdispatched.wav"
 
 local function assetExists( path )
@@ -302,17 +301,13 @@ end
 -- Fresh round: every gunship dies with the round (live report:
 -- con_restart left the last air strike orbiting into the next one).
 function CON.AirSupport.Cleanup()
-<<<<<<< HEAD
 	CON.AirSupport.generation = ( CON.AirSupport.generation or 0 ) + 1
-=======
->>>>>>> main
 	for _, entry in ipairs( CON.AirSupport.active ) do
 		if IsValid( entry.ent ) then entry.ent:Remove() end
 	end
 	CON.AirSupport.active = {}
 end
 
-<<<<<<< HEAD
 local function deployGunship( caller, teamId, spawnPos, stationPos, flyingIn, cfg )
 	local gunship = ents.Create( "npc_combinegunship" )
 	if not IsValid( gunship ) then return nil end
@@ -349,60 +344,6 @@ local function deployGunship( caller, teamId, spawnPos, stationPos, flyingIn, cf
 		gunship:SetNWInt( "con_owner", teamId )
 	end
 
-=======
-function CON.AirSupport.SpawnGunship( caller, targetPos )
-	local cfg = CON.GetConfig( "GunshipDuration", 90 )
-	local teamId = IsValid( caller ) and caller:Team() or CON.TEAM_COMBINE
-	local spawnPos, stationPos = findFlyInRoute( caller, targetPos )
-	local flyingIn = flatDistance( spawnPos, stationPos ) >= FLY_IN_MIN
-
-	local gunship = ents.Create( "npc_combinegunship" )
-	if not IsValid( gunship ) then return nil end
-
-	-- Initialize engine home/desired position at stationPos before moving to
-	-- the fly-in origin, so native patrol AI anchors at stationPos on arrival.
-	gunship:SetPos( stationPos )
-	local yaw = flyingIn
-		and math.deg( math.atan2( stationPos.y - spawnPos.y, stationPos.x - spawnPos.x ) )
-		or math.random( 0, 359 )
-	gunship:SetAngles( Angle( flyingIn and 10 or 5, yaw, 0 ) )
-	gunship:Spawn()
-	gunship:Activate()
-
-	if flyingIn then
-		gunship:SetPos( spawnPos )
-	end
-
-	local origMoveType = gunship.GetMoveType and gunship:GetMoveType() or MOVETYPE_FLY
-	if flyingIn and gunship.SetMoveType and MOVETYPE_NONE then
-		-- Hold physics motion during the Lua fly-in so engine hover velocity does
-		-- not fight per-tick corridor movement.
-		gunship:SetMoveType( MOVETYPE_NONE )
-	end
-
-	-- Apply team relations before the first AI think so the gunship never
-	-- engages the caller or allied units while waiting for the refresh timer.
-	applyRelations( gunship, teamId )
-	if gunship.ClearEnemyMemory then gunship:ClearEnemyMemory() end
-	if not flyingIn and gunship.Fire then gunship:Fire( "StartPatrol", "", 0 ) end
-
-	if IsValid( caller ) then
-		gunship:SetNWEntity( "con_caller", caller )
-		gunship:SetNWInt( "con_owner", teamId )
-		if caller.EmitSound and assetExists( CALLER_VO ) then
-			caller:EmitSound( CALLER_VO, 85, 100, 1, CHAN_VOICE )
-		end
-	end
-
-	if timer and timer.Simple and assetExists( OVERWATCH_VO ) then
-		timer.Simple( 2.0, function()
-			if IsValid( gunship ) then
-				broadcastOverwatchSound( OVERWATCH_VO )
-			end
-		end )
-	end
-
->>>>>>> main
 	local now = CurTime()
 	table.insert( CON.AirSupport.active, {
 		ent = gunship,
@@ -416,7 +357,6 @@ function CON.AirSupport.SpawnGunship( caller, targetPos )
 		team = teamId,
 	} )
 
-<<<<<<< HEAD
 	return gunship
 end
 
@@ -463,15 +403,10 @@ function CON.AirSupport.SpawnGunship( caller, targetPos, arrivalDelay, skipCalle
 		else
 			status = "on station for "
 		end
-=======
-	if IsValid( caller ) then
-		local status = flyingIn and "inbound to target for " or "on station for "
->>>>>>> main
 		CON.Chat( caller, "Air support inbound! Friendly gunship " .. status .. cfg .. " seconds." )
 	end
 	CON.ChatAll( "The Combine have called in air support!" )
 
-<<<<<<< HEAD
 	if holdTime > 0 and timer and timer.Simple then
 		timer.Simple( holdTime, function()
 			if generation ~= ( CON.AirSupport.generation or 0 ) then return end
@@ -481,9 +416,6 @@ function CON.AirSupport.SpawnGunship( caller, targetPos, arrivalDelay, skipCalle
 	end
 
 	return deployGunship( caller, teamId, spawnPos, stationPos, flyingIn, cfg )
-=======
-	return gunship
->>>>>>> main
 end
 
 hook.Add( "Think", "contention_airsupport", function()

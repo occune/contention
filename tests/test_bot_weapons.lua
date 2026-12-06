@@ -120,7 +120,6 @@ bot.ammo[ 1 ] = 0
 CON.Bots.UpdateBehavior( bot, state )
 assert( bot.active == pistol, "dry primary falls back to pistol" )
 
-<<<<<<< HEAD
 -- Resistance Sniper: the slot-1 crossbow is a Contention SWEP, so it carries
 -- the same marker as the other class primaries.
 local crossbow = makeWeapon( "contention_crossbow", 1, 4, true )
@@ -140,6 +139,3 @@ CON.Bots.UpdateBehavior( bot, { nextSpecial = 999 } )
 assert( bot.active == crossbow, "slot-1 crossbow primary is selected for Sniper bots" )
 
 print( "Bot weapon choice, crossbow, RPG anti-vehicle switch and pistol fallback passed" )
-=======
-print( "Bot weapon choice, RPG anti-vehicle switch and pistol fallback passed" )
->>>>>>> main

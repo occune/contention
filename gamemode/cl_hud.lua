@@ -45,12 +45,14 @@ net.Receive( "con_caphud", function()
 		local contested = net.ReadBool()
 		local capture = net.ReadUInt( 8 )
 		local progress = net.ReadUInt( 8 ) / 255 -- quantized 0-255
+		local radius = net.ReadUInt( 16 )
 		table.insert( list, {
 			pos = pos,
 			owner = owner,
 			contested = contested,
 			capturing = capture,
 			progress = progress,
+			radius = radius,
 			letter = byte > 0 and string.char( byte ) or "?",
 		} )
 	end
@@ -252,25 +254,17 @@ local function captureDesignation( cp )
 end
 
 -- The capture zone where the local player currently stands (radius plus a
--- small margin, nearest first). Shared by the reticle bar and the tick sound.
-local cachedCapturePoints = {}
-local nextCaptureScan = 0
-
+-- small margin, nearest first). Reads the server snapshot so PVS-culled
+-- or NoDraw point markers still trigger the reticle bar and tick sound.
 local function zoneTarget( lp )
-	local now = CurTime()
-	if now >= nextCaptureScan then
-		nextCaptureScan = now + 0.25
-		cachedCapturePoints = ents.FindByClass( "contention_capture_point" )
-	end
 	local ppos = lp:GetPos()
 	local best, bestD
-	for _, cp in ipairs( cachedCapturePoints ) do
-		if IsValid( cp ) then
-			local cpos = cp:GetPos()
-			local d = Vector( ppos.x - cpos.x, ppos.y - cpos.y, 0 ):Length()
-			if d <= cp:GetNWFloat( "con_radius", 300 ) + 60 and ( best == nil or d < bestD ) then
-				best, bestD = cp, d
-			end
+	for _, item in ipairs( CON.CaptureHud.list or {} ) do
+		local dx = ppos.x - item.pos.x
+		local dy = ppos.y - item.pos.y
+		local d = math.sqrt( dx * dx + dy * dy )
+		if d <= ( item.radius or 300 ) + 60 and ( best == nil or d < bestD ) then
+			best, bestD = item, d
 		end
 	end
 	return best
@@ -284,9 +278,9 @@ timer.Create( "contention_capture_tick", 0.4, 0, function()
 	if CON.EditorClient and CON.EditorClient.open then return end
 	if GetGlobalInt( "con_round_state", 0 ) ~= 1 then return end
 	local cp = zoneTarget( lp )
-	if not IsValid( cp ) then return end
-	if cp:GetNWBool( "con_contested", false ) then return end
-	if not CON.IsCombatTeam( cp:GetNWInt( "con_capturing", 0 ) ) then return end
+	if not cp then return end
+	if cp.contested then return end
+	if not CON.IsCombatTeam( cp.capturing ) then return end
 	surface.PlaySound( "buttons/blip1.wav" )
 end )
 
@@ -626,14 +620,13 @@ end
 local function drawCaptureStatus( lp, w, h, scale, myTeam )
 	if not lp:Alive() then return end
 	local cp = zoneTarget( lp )
-	if not IsValid( cp ) then return end
+	if not cp then return end
 
-	local owner = cp:GetNWInt( "con_owner", 0 )
-	local contested = cp:GetNWBool( "con_contested", false )
-	local capturing = cp:GetNWInt( "con_capturing", 0 )
-	local progress = math.Clamp( cp:GetNWFloat( "con_progress", 0 ), 0, 1 )
-	local designation = captureDesignation( cp )
-	local letter = string.sub( designation, 1, 1 )
+	local owner = cp.owner
+	local contested = cp.contested
+	local capturing = cp.capturing
+	local progress = math.Clamp( cp.progress, 0, 1 )
+	local letter = cp.letter or string.sub( captureDesignation( cp ), 1, 1 )
 	local state, ar, ag, ab, aa = captureStatusState( owner, contested, capturing, myTeam )
 	if not state then return end
 	local accent = Color( ar, ag, ab, aa )
@@ -976,14 +969,8 @@ hook.Add( "HUDPaint", "contention_hud", function()
 
 	if debugWatermark:GetBool() then
 		local watermark = Color( 210, 220, 230, 155 )
-<<<<<<< HEAD
 		draw.SimpleText( lp:SteamID64(), "DermaDefault", 14, 54, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
 		draw.SimpleText( lp:Nick(), "DermaDefault", 14, 69, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-=======
-		draw.SimpleText( "ALPHA", "DermaDefaultBold", 14, 54, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-		draw.SimpleText( lp:SteamID64(), "DermaDefault", 14, 69, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
-		draw.SimpleText( lp:Nick(), "DermaDefault", 14, 84, watermark, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP )
->>>>>>> main
 	end
 
 	if not editing then
@@ -1210,25 +1197,7 @@ hook.Add( "HUDPaint", "contention_hud", function()
 			end
 		end
 	end
-<<<<<<< HEAD
-=======
 
-	if not lp:InVehicle() or ( vehicleKind == "jeep" and seatIndex == 2 ) then
-		local wep = lp:GetActiveWeapon()
-		if IsValid( wep ) then
-			local clip = wep:Clip1()
-			local at = wep:GetPrimaryAmmoType()
-			local reserve = ( at and at >= 0 ) and lp:GetAmmoCount( at ) or nil
-			-- Named pool: magazine-fed weapons and engine classes (their
-			-- ammunition table is real). Clip-only kits (the vanilla medical
-			-- kit has an empty ammunition name) draw the bare clip, so they
-			-- never read a pool that they do not use. They also show no
-			-- reload hint because the kit regenerates itself.
-			local named = wep.Primary == nil or ( wep.Primary.Ammo ~= nil and wep.Primary.Ammo ~= "" )
-			if clip >= 0 then
-				if named and reserve then
-					draw.SimpleText( clip .. " / " .. reserve, "DermaLarge", w - 20, h - 60, Color( 230, 230, 230 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
->>>>>>> main
 
 	-- Unified health + weapon panel, bottom right (docs/hud-mockup.svg).
 	-- The jeep passenger keeps the infantry panel; every other vehicle seat
