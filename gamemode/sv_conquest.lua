@@ -173,6 +173,7 @@ timer.Create( "contention_caphud_sync", 0.5, 0, function()
 				byte = ch and string.byte( ch ) or 0,
 				capture = cp:GetNWInt( "con_capturing", 0 ),
 				progress = math.floor( math.Clamp( cp:GetNWFloat( "con_progress", 0 ), 0, 1 ) * 255 + 0.5 ),
+				radius = math.Round( cp:GetNWFloat( "con_radius", 300 ) ),
 			} )
 		end
 	end
@@ -180,7 +181,7 @@ timer.Create( "contention_caphud_sync", 0.5, 0, function()
 	local parts = {}
 	for _, r in ipairs( rows ) do
 		table.insert( parts, r.byte .. "|" .. r.owner .. "|" .. ( r.contested and 1 or 0 )
-			.. "|" .. r.capture .. "|" .. r.progress
+			.. "|" .. r.capture .. "|" .. r.progress .. "|" .. r.radius
 			.. "|" .. r.x .. "," .. r.y .. "," .. r.z )
 	end
 	local cfg = table.concat( parts, "/" )
@@ -199,6 +200,7 @@ timer.Create( "contention_caphud_sync", 0.5, 0, function()
 			net.WriteBool( r.contested )
 			net.WriteUInt( r.capture, 8 )
 			net.WriteUInt( r.progress, 8 )
+			net.WriteUInt( math.Clamp( r.radius, 0, 65535 ), 16 )
 		end
 		net.Broadcast()
 	end

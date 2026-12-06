@@ -36,4 +36,22 @@ assert(src:find("drawCaptureStatus( lp, w, h, scale, myTeam )", 1, true),
 assert(src:find("surface.DrawPoly", 1, true), "the zone letter uses the diamond tile")
 assert(src:find("draw.NoTexture", 1, true), "the diamond is drawn untextured")
 
+local zoneTarget = functionFrom("gamemode/cl_hud.lua",
+	"local function zoneTarget",
+	"-- capture ticking:",
+	"return zoneTarget")
+
+CON.CaptureHud = {
+	list = {
+		{ pos = { x = 1000, y = 2000, z = 400 }, radius = 300, letter = "B", owner = 0, contested = false, capturing = 1, progress = 0.5 },
+	},
+}
+
+local insidePly = { GetPos = function() return { x = 1150, y = 2000, z = 0 } end }
+local outsidePly = { GetPos = function() return { x = 1500, y = 2000, z = 0 } end }
+
+local hit = zoneTarget(insidePly)
+assert(hit and hit.letter == "B", "zoneTarget must match snapshot entry within 2D radius even when z differs")
+assert(zoneTarget(outsidePly) == nil, "zoneTarget must return nil outside radius + margin")
+
 print("Capture status panel states and visibility passed")
