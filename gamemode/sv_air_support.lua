@@ -12,6 +12,14 @@ local FLY_IN_SPEED = 900
 local FLY_IN_MAX_TIME = 15
 local STATION_HEIGHT = 900
 local ARRIVAL_DIST = 120
+-- A smoke call marks where the caller wants support, but the fight can be
+-- across the map. Once the gunship has an enemy, close the horizontal gap so
+-- its cannon is not firing through buildings at extreme range.
+local FOLLOW_DIST = 600
+local FOLLOW_INTERVAL = 1.0
+local FOLLOW_GOAL_EPS = 256
+-- Do not try to follow an enemy into a room the gunship cannot fit through.
+local FOLLOW_MIN_CEILING = 500
 local HULL_MINS = Vector( -140, -140, -80 )
 local HULL_MAXS = Vector( 140, 140, 80 )
 
@@ -52,6 +60,12 @@ local function flatDistance( a, b )
 	return math.sqrt( dx * dx + dy * dy + dz * dz )
 end
 
+local function horizontalDistance( a, b )
+	local dx = a.x - b.x
+	local dy = a.y - b.y
+	return math.sqrt( dx * dx + dy * dy )
+end
+
 local function traceCorridor( startPos, endPos )
 	if util and util.TraceHull and MASK_SOLID_BRUSHONLY then
 		return util.TraceHull( {
@@ -78,13 +92,8 @@ local function applyRelations( ent, teamId )
 	if CON.RelateNPCToVehicles then CON.RelateNPCToVehicles( ent, teamId, D_NT ) end
 end
 
-local function findFlyInRoute( caller, targetPos, maxDist )
-	maxDist = math.max( 1, math.min( FLY_IN_DIST, maxDist or FLY_IN_DIST ) )
+local function stationAbove( targetPos )
 	local stationPos = targetPos + Vector( 0, 0, STATION_HEIGHT )
-	if not ( util and ( util.TraceHull or util.TraceLine ) and MASK_SOLID_BRUSHONLY ) then
-		return stationPos, stationPos
-	end
-
 	-- Keep the station point below any roof or skybox ceiling.
 	local up = traceCorridor( targetPos + Vector( 0, 0, 96 ), stationPos + Vector( 0, 0, 160 ) )
 	if up and up.Hit and up.HitPos then
@@ -93,6 +102,15 @@ local function findFlyInRoute( caller, targetPos, maxDist )
 			targetPos.y,
 			math.max( targetPos.z + 220, up.HitPos.z - 160 )
 		)
+	end
+	return stationPos
+end
+
+local function findFlyInRoute( caller, targetPos, maxDist )
+	maxDist = math.max( 1, math.min( FLY_IN_DIST, maxDist or FLY_IN_DIST ) )
+	local stationPos = stationAbove( targetPos )
+	if not ( util and ( util.TraceHull or util.TraceLine ) and MASK_SOLID_BRUSHONLY ) then
+		return stationPos, stationPos
 	end
 
 	local baseYaw = math.rad( math.random( 0, 359 ) )
@@ -155,6 +173,36 @@ local function stepFlyIn( ent, curPos, targetPos, speed, dt )
 
 	ent:SetPos( nextPos )
 	return flatDistance( nextPos, targetPos ), false
+end
+
+-- The smoke marks where support was requested, not necessarily where the
+-- fight is. When the enemy is far from the station, re-anchor the gunship
+-- above the enemy so its rounds have a clear line instead of crossing the
+-- map through geometry. Only called-in gunships are in this list; map-placed
+-- gunships keep their native patrol.
+local function followEnemy( entry, ent, now )
+	if not entry.arrived or now < ( entry.nextFollowCheck or 0 ) then return end
+	entry.nextFollowCheck = now + FOLLOW_INTERVAL
+
+	local enemy = ent.GetEnemy and ent:GetEnemy() or nil
+	if not IsValid( enemy ) then return end
+	if enemy.IsPlayer and enemy:IsPlayer() and enemy:Team() == entry.team then return end
+	local enemyPos = enemy.GetPos and enemy:GetPos() or nil
+	if not enemyPos or not ent.GetPos then return end
+	if horizontalDistance( ent:GetPos(), enemyPos ) <= FOLLOW_DIST then return end
+
+	local goal = stationAbove( enemyPos )
+	-- A target under a low roof is not worth chasing; the gunship cannot get
+	-- a firing angle through the ceiling either.
+	if goal.z - enemyPos.z < FOLLOW_MIN_CEILING then return end
+	if entry.followGoal and flatDistance( entry.followGoal, goal ) <= FOLLOW_GOAL_EPS then return end
+
+	entry.followGoal = goal
+	entry.stationPos = goal
+	if ent.SetSaveValue then
+		pcall( ent.SetSaveValue, ent, "m_vecDesiredPosition", goal )
+	end
+	if ent.Fire then ent:Fire( "StartPatrol", "", 0 ) end
 end
 
 -- Fresh round: every gunship dies with the round (live report:
@@ -306,6 +354,8 @@ hook.Add( "Think", "contention_airsupport", function()
 					if ent.Fire then ent:Fire( "StartPatrol", "", 0 ) end
 				end
 			end
+
+			followEnemy( entry, ent, now )
 
 			if now >= entry.expires then
 				local fx = EffectData()

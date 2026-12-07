@@ -173,6 +173,27 @@ hooks.Think()
 assert( gunship.pos.x == posAtArrival.x and gunship.pos.y == posAtArrival.y,
 	"Lua stops overriding position once arrived on station" )
 
+-- A smoke call can be far from the fight. Re-anchor the called-in gunship
+-- above its current enemy instead of firing across the map through geometry.
+local followTarget = {
+	IsPlayer = function() return false end,
+	GetPos = function() return Vector( 2000, 0, 0 ) end,
+}
+gunship.GetEnemy = function() return followTarget end
+local patrolsBeforeFollow = #gunship.fires
+now = now + 1.1
+hooks.Think()
+assert( entry.followGoal and entry.followGoal.x == 2000 and entry.followGoal.z == 900,
+	"called-in gunship chooses a station above a distant enemy" )
+assert( gunship.saveValues.m_vecDesiredPosition == entry.followGoal,
+	"called-in gunship re-anchors its desired position on the enemy" )
+assert( #gunship.fires == patrolsBeforeFollow + 1 and gunship.fires[ #gunship.fires ][ 1 ] == "StartPatrol",
+	"called-in gunship resumes patrol at the new station" )
+now = now + 1.1
+hooks.Think()
+assert( #gunship.fires == patrolsBeforeFollow + 1,
+	"called-in gunship does not restart patrol for an unchanged goal" )
+
 -- Expiry removes the gunship cleanly.
 now = entry.expires
 hooks.Think()
