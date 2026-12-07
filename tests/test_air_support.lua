@@ -21,6 +21,8 @@ CHAN_VOICE = 2
 D_LI = 3
 D_HT = 1
 D_NT = 4
+DMG_BULLET = 2
+DMG_BLAST = 4
 
 local hooks = {}
 local timers = {}
@@ -65,6 +67,8 @@ ents = {
 			posHistory = {},
 			moveType = MOVETYPE_FLY,
 			IsNPC = function() return true end,
+			GetClass = function( self ) return self.cls end,
+			GetNWInt = function( self, key, default ) return self.nw[ key ] or default end,
 			SetPos = function( self, p ) self.pos = p; self.posHistory[ #self.posHistory + 1 ] = p end,
 			GetPos = function( self ) return self.pos end,
 			SetAngles = function( self, a ) self.ang = a end,
@@ -85,10 +89,12 @@ ents = {
 
 CON = {
 	TEAM_COMBINE = 1,
+	TEAM_RESISTANCE = 2,
 	GetConfig = function( key, fallback )
 		if key == "GunshipDuration" then return 90 end
 		return fallback
 	end,
+	IsCombatTeam = function( teamId ) return teamId == 1 or teamId == 2 end,
 	RelateNPCToPlayers = function( ent, teamId )
 		relationsCalled[ #relationsCalled + 1 ] = { ent, teamId }
 	end,
@@ -121,6 +127,7 @@ assert( #relationsCalled == 1 and relationsCalled[ 1 ][ 1 ] == gunship and relat
 assert( #vehicleRelationsCalled == 1 and vehicleRelationsCalled[ 1 ][ 3 ] == D_NT,
 	"vehicle relations apply immediately at spawn" )
 assert( gunship.clearedMemory, "enemy memory cleared at spawn" )
+assert( gunship:GetNWInt( "con_owner", 0 ) == CON.TEAM_COMBINE, "gunship carries its owner team" )
 assert( emitted[ 1 ] == "npc/combine_soldier/vo/overwatchrequestskyshield.wav", "caller requests skyshield" )
 assert( #simpleTimers == 1 and simpleTimers[ 1 ].delay == 2.0, "Overwatch response scheduled after caller line" )
 simpleTimers[ 1 ].fn()
@@ -206,5 +213,55 @@ end
 assert( smokeEntry.arrived and smokeArrivedAt and math.abs( smokeArrivedAt - 510 ) < 0.21,
 	"smoke call lands ten seconds after the call" )
 CON.AirSupport.Cleanup()
+
+-- Damage floor: campaign skill values deal only 3 damage per gunship round to
+-- players. Our gunships raise that to a usable floor, leave the engine's
+-- post-cap 1-damage rounds, friendly players, and map-placed gunships alone,
+-- and keep other damage types untouched.
+local damageHook = hooks.EntityTakeDamage
+assert( damageHook, "gunship damage floor hook is registered" )
+local function damageInfo( attacker, amount, damageType )
+	return {
+		damage = amount,
+		damageType = damageType or DMG_BULLET,
+		GetAttacker = function() return attacker end,
+		GetDamage = function( self ) return self.damage end,
+		SetDamage = function( self, value ) self.damage = value end,
+		IsDamageType = function( self, kind ) return self.damageType == kind end,
+	}
+end
+local enemyPlayer = { IsPlayer = function() return true end, Team = function() return CON.TEAM_RESISTANCE end }
+local friendlyPlayer = { IsPlayer = function() return true end, Team = function() return CON.TEAM_COMBINE end }
+local enemyNpc = { IsPlayer = function() return false end }
+local supportGunship = {
+	GetClass = function() return "npc_combinegunship" end,
+	GetNWInt = function( self, key, default )
+		if key == "con_owner" then return CON.TEAM_COMBINE end
+		return default
+	end,
+}
+local hit = damageInfo( supportGunship, 3 )
+damageHook( enemyPlayer, hit )
+assert( hit.damage == 12, "gunship cannon floors player damage at 12" )
+hit = damageInfo( supportGunship, 1 )
+damageHook( enemyPlayer, hit )
+assert( hit.damage == 1, "gunship cannon keeps the engine's post-cap 1-damage rounds" )
+hit = damageInfo( supportGunship, 3 )
+damageHook( friendlyPlayer, hit )
+assert( hit.damage == 3, "gunship cannon leaves friendly player damage alone" )
+hit = damageInfo( supportGunship, 10 )
+damageHook( enemyNpc, hit )
+assert( hit.damage == 40, "gunship cannon floors NPC damage at 40" )
+local mapGunship = { GetClass = function() return "npc_combinegunship" end, GetNWInt = function() return 0 end }
+hit = damageInfo( mapGunship, 3 )
+damageHook( enemyPlayer, hit )
+assert( hit.damage == 3, "map-placed gunships keep their campaign damage" )
+local helicopter = { GetClass = function() return "npc_helicopter" end, GetNWInt = function() return 1 end }
+hit = damageInfo( helicopter, 3 )
+damageHook( enemyPlayer, hit )
+assert( hit.damage == 3, "other NPC attackers keep their damage" )
+hit = damageInfo( supportGunship, 3, DMG_BLAST )
+damageHook( enemyPlayer, hit )
+assert( hit.damage == 3, "gunship blast damage keeps its engine value" )
 
 print( "Gunship fly-in, smoke landing delay, relations, voice lines, arrival timer and cleanup passed" )

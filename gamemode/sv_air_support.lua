@@ -200,8 +200,10 @@ local function deployGunship( caller, teamId, spawnPos, stationPos, flyingIn, cf
 
 	if IsValid( caller ) then
 		gunship:SetNWEntity( "con_caller", caller )
-		gunship:SetNWInt( "con_owner", teamId )
 	end
+	-- The owner is needed for damage attribution and the friendly-fire guard
+	-- even when the caller disconnects before the delayed smoke arrival.
+	gunship:SetNWInt( "con_owner", teamId )
 
 	local now = CurTime()
 	table.insert( CON.AirSupport.active, {
@@ -330,4 +332,34 @@ hook.Add( "PlayerSpawn", "contention_airsupport_relations", function( ply )
 			entry.ent:AddEntityRelationship( ply, ply:Team() == entry.team and D_LI or D_HT, 99 )
 		end
 	end
+end )
+
+-- The shipped Combine gunship cannon is tuned for the campaign, where the
+-- skill values deal only 3 damage per round to players (and the burst caps at
+-- five registered hits). A called-in support gunship that hits a target must
+-- threaten it, so our gunships guarantee a usable damage floor. The floor is
+-- scoped to gunships carrying a combat-team owner, so a map-placed gunship is
+-- untouched, and friendly players keep the engine's low damage. The engine's
+-- post-cap 1-damage rounds stay at 1, so a burst still cannot delete a
+-- full-health player outright.
+local GUNSHIP_PLAYER_DAMAGE = 12
+local GUNSHIP_NPC_DAMAGE = 40
+
+hook.Add( "EntityTakeDamage", "contention_airsupport_damage", function( target, dmginfo )
+	-- Only the cannon rounds need the floor. The belly blast and the
+	-- self-destruct explosions already carry their own engine damage.
+	if not dmginfo:IsDamageType( DMG_BULLET ) then return end
+	local attacker = dmginfo:GetAttacker()
+	if not IsValid( attacker ) or not attacker.GetClass
+		or attacker:GetClass() ~= "npc_combinegunship" then return end
+	local owner = attacker.GetNWInt and attacker:GetNWInt( "con_owner", 0 ) or 0
+	if not CON.IsCombatTeam( owner ) then return end
+	if target:IsPlayer() and target:Team() == owner then return end
+	local floor = target:IsPlayer() and GUNSHIP_PLAYER_DAMAGE or GUNSHIP_NPC_DAMAGE
+	local damage = dmginfo:GetDamage()
+	-- The engine drops cannon rounds to 1 damage after five registered hits
+	-- in a burst. Keep that cap, so a single burst cannot delete a full-health
+	-- player, and only lift the campaign's 3-damage player rounds.
+	if damage <= 1 or damage >= floor then return end
+	dmginfo:SetDamage( floor )
 end )
