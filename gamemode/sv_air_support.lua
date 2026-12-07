@@ -344,6 +344,10 @@ end )
 -- full-health player outright.
 local GUNSHIP_PLAYER_DAMAGE = 12
 local GUNSHIP_NPC_DAMAGE = 40
+-- The engine normally fills player damage from sk_npc_dmg_gunship_to_plr.
+-- Keep a small nonzero baseline so a server that did not load skill.cfg still
+-- produces a damage event the floor can lift.
+local GUNSHIP_PLAYER_BASE = 3
 
 local function gunshipOwner( ent )
 	if not IsValid( ent ) or not ent.GetClass
@@ -371,6 +375,16 @@ hook.Add( "EntityFireBullets", "contention_airsupport_aim", function( ent, data 
 	local dir = target - src
 	if dir:LengthSqr() < 1 then return end
 	data.Dir = dir:GetNormalized()
+	-- A server without the gunship skill values reports zero base damage, so
+	-- the floor hook never sees a damage event. Supply a small nonzero base;
+	-- the floor then applies the real per-victim value. Do not raise Damage to
+	-- the NPC floor here: it also overrides the player round. Leave the
+	-- engine's post-cap 1-damage player rounds alone.
+	local playerDamage = data.PlayerDamage or 0
+	if playerDamage ~= 1 then
+		data.PlayerDamage = math.max( playerDamage, GUNSHIP_PLAYER_BASE )
+	end
+	data.Damage = math.max( data.Damage or 0, GUNSHIP_PLAYER_BASE )
 end )
 
 hook.Add( "EntityTakeDamage", "contention_airsupport_damage", function( target, dmginfo )
@@ -385,7 +399,8 @@ hook.Add( "EntityTakeDamage", "contention_airsupport_damage", function( target, 
 	local damage = dmginfo:GetDamage()
 	-- The engine drops cannon rounds to 1 damage after five registered hits
 	-- in a burst. Keep that cap, so a single burst cannot delete a full-health
-	-- player, and only lift the campaign's 3-damage player rounds.
-	if damage <= 1 or damage >= floor then return end
+	-- player. Lift the campaign's 3-damage rounds, and also a missing skill
+	-- value that reports zero.
+	if damage == 1 or damage >= floor then return end
 	dmginfo:SetDamage( floor )
 end )

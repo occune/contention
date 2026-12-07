@@ -256,6 +256,12 @@ assert( hit.damage == 12, "gunship cannon floors player damage at 12" )
 hit = damageInfo( supportGunship, 1 )
 damageHook( enemyPlayer, hit )
 assert( hit.damage == 1, "gunship cannon keeps the engine's post-cap 1-damage rounds" )
+hit = damageInfo( supportGunship, 0 )
+damageHook( enemyPlayer, hit )
+assert( hit.damage == 12, "gunship cannon floors a missing player skill value" )
+hit = damageInfo( supportGunship, 0 )
+damageHook( enemyNpc, hit )
+assert( hit.damage == 40, "gunship cannon floors a missing NPC skill value" )
 hit = damageInfo( supportGunship, 3 )
 damageHook( friendlyPlayer, hit )
 assert( hit.damage == 3, "gunship cannon leaves friendly player damage alone" )
@@ -291,8 +297,8 @@ local aimGunship = {
 	end,
 	GetEnemy = function() return aimEnemy end,
 }
-local function fireData()
-	return { Src = Vector( 0, 0, 0 ), Dir = Vector( 0, 0, 1 ) }
+local function fireData( damage, playerDamage )
+	return { Src = Vector( 0, 0, 0 ), Dir = Vector( 0, 0, 1 ), Damage = damage, PlayerDamage = playerDamage }
 end
 local shot = fireData()
 aimHook( aimGunship, shot )
@@ -323,5 +329,16 @@ local mapAimGunship = {
 shot = fireData()
 aimHook( mapAimGunship, shot )
 assert( shot.Dir.z == 1, "map-placed gunships keep engine aim" )
+
+-- A server without skill.cfg reports zero base damage. The fire hook supplies
+-- a nonzero baseline so the floor can apply; post-cap 1-damage rounds survive.
+local zeroShot = fireData( 0, 0 )
+aimHook( aimGunship, zeroShot )
+assert( zeroShot.Damage == 3 and zeroShot.PlayerDamage == 3,
+	"called-in gunship rounds carry a nonzero fallback base damage" )
+local cappedShot = fireData( 0, 1 )
+aimHook( aimGunship, cappedShot )
+assert( cappedShot.Damage == 3 and cappedShot.PlayerDamage == 1,
+	"fallback keeps the engine's post-cap 1-damage rounds" )
 
 print( "Gunship fly-in, smoke landing delay, relations, voice lines, arrival timer, aim and cleanup passed" )
