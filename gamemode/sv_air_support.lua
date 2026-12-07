@@ -345,15 +345,41 @@ end )
 local GUNSHIP_PLAYER_DAMAGE = 12
 local GUNSHIP_NPC_DAMAGE = 40
 
+local function gunshipOwner( ent )
+	if not IsValid( ent ) or not ent.GetClass
+		or ent:GetClass() ~= "npc_combinegunship" then return nil end
+	local owner = ent.GetNWInt and ent:GetNWInt( "con_owner", 0 ) or 0
+	if not CON.IsCombatTeam( owner ) then return nil end
+	return owner
+end
+
+-- The engine fires each cannon round at m_vecAttackPosition, the trailing
+-- start of a stitching run that can sit up to 768 units from the enemy. That
+-- reads as a strafing pass in the campaign, but a called-in gunship bursting
+-- at a moving target chews the ground. Point our gunship rounds at the
+-- enemy's current center so the burst lands; the engine's five-hit cap still
+-- applies through the 1-damage rounds it marks after five registered hits.
+hook.Add( "EntityFireBullets", "contention_airsupport_aim", function( ent, data )
+	local owner = gunshipOwner( ent )
+	if not owner then return end
+	local enemy = ent.GetEnemy and ent:GetEnemy() or nil
+	if not IsValid( enemy ) then return end
+	-- Never redirect a confused gunship's rounds onto its own team.
+	if enemy.IsPlayer and enemy:IsPlayer() and enemy:Team() == owner then return end
+	local src, target = data.Src, enemy.WorldSpaceCenter and enemy:WorldSpaceCenter() or enemy:GetPos()
+	if not src or not target then return end
+	local dir = target - src
+	if dir:LengthSqr() < 1 then return end
+	data.Dir = dir:GetNormalized()
+end )
+
 hook.Add( "EntityTakeDamage", "contention_airsupport_damage", function( target, dmginfo )
 	-- Only the cannon rounds need the floor. The belly blast and the
 	-- self-destruct explosions already carry their own engine damage.
 	if not dmginfo:IsDamageType( DMG_BULLET ) then return end
 	local attacker = dmginfo:GetAttacker()
-	if not IsValid( attacker ) or not attacker.GetClass
-		or attacker:GetClass() ~= "npc_combinegunship" then return end
-	local owner = attacker.GetNWInt and attacker:GetNWInt( "con_owner", 0 ) or 0
-	if not CON.IsCombatTeam( owner ) then return end
+	local owner = gunshipOwner( attacker )
+	if not owner then return end
 	if target:IsPlayer() and target:Team() == owner then return end
 	local floor = target:IsPlayer() and GUNSHIP_PLAYER_DAMAGE or GUNSHIP_NPC_DAMAGE
 	local damage = dmginfo:GetDamage()

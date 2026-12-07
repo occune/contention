@@ -12,6 +12,16 @@ end
 function vectorMeta.__add( a, b )
 	return Vector( a.x + b.x, a.y + b.y, a.z + b.z )
 end
+function vectorMeta.__sub( a, b )
+	return Vector( a.x - b.x, a.y - b.y, a.z - b.z )
+end
+function vectorMeta:LengthSqr()
+	return self.x * self.x + self.y * self.y + self.z * self.z
+end
+function vectorMeta:GetNormalized()
+	local len = math.sqrt( self:LengthSqr() )
+	return Vector( self.x / len, self.y / len, self.z / len )
+end
 
 function Angle( p, y, r ) return { p = p, y = y, r = r } end
 MASK_SOLID_BRUSHONLY = 2
@@ -264,4 +274,54 @@ hit = damageInfo( supportGunship, 3, DMG_BLAST )
 damageHook( enemyPlayer, hit )
 assert( hit.damage == 3, "gunship blast damage keeps its engine value" )
 
-print( "Gunship fly-in, smoke landing delay, relations, voice lines, arrival timer and cleanup passed" )
+-- Aim correction: the engine fires at the stitching origin, which trails a
+-- moving enemy. Called-in gunships redirect each round at the enemy's center
+-- so the burst lands; map gunships and friendly targets keep engine aim.
+local aimHook = hooks.EntityFireBullets
+assert( aimHook, "gunship aim hook is registered" )
+local aimEnemy = {
+	IsPlayer = function() return false end,
+	WorldSpaceCenter = function() return Vector( 0, 100, 0 ) end,
+}
+local aimGunship = {
+	GetClass = function() return "npc_combinegunship" end,
+	GetNWInt = function( self, key, default )
+		if key == "con_owner" then return CON.TEAM_COMBINE end
+		return default
+	end,
+	GetEnemy = function() return aimEnemy end,
+}
+local function fireData()
+	return { Src = Vector( 0, 0, 0 ), Dir = Vector( 0, 0, 1 ) }
+end
+local shot = fireData()
+aimHook( aimGunship, shot )
+assert( math.abs( shot.Dir.y - 1 ) < 0.001 and math.abs( shot.Dir.z ) < 0.001,
+	"called-in gunship rounds aim at the enemy center" )
+local friendlyGunship = {
+	GetClass = function() return "npc_combinegunship" end,
+	GetNWInt = function( self, key, default )
+		if key == "con_owner" then return CON.TEAM_COMBINE end
+		return default
+	end,
+	GetEnemy = function()
+		return {
+			IsPlayer = function() return true end,
+			Team = function() return CON.TEAM_COMBINE end,
+			WorldSpaceCenter = function() return Vector( 0, 100, 0 ) end,
+		}
+	end,
+}
+shot = fireData()
+aimHook( friendlyGunship, shot )
+assert( shot.Dir.z == 1, "gunship keeps engine aim on a friendly target" )
+local mapAimGunship = {
+	GetClass = function() return "npc_combinegunship" end,
+	GetNWInt = function() return 0 end,
+	GetEnemy = function() return aimEnemy end,
+}
+shot = fireData()
+aimHook( mapAimGunship, shot )
+assert( shot.Dir.z == 1, "map-placed gunships keep engine aim" )
+
+print( "Gunship fly-in, smoke landing delay, relations, voice lines, arrival timer, aim and cleanup passed" )
