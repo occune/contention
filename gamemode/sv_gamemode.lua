@@ -112,6 +112,7 @@ function CON.StartRound()
         CON.Round = { state = 1, startedAt = CurTime(), winner = 0, overAt = 0 }
         SetGlobalInt( "con_round_state", 1 )
         SetGlobalFloat( "con_round_endat", CurTime() + CFG.RoundTime )
+        SetGlobalFloat( "con_round_countdown", 0 )
         SetGlobalInt( "con_round_winner", 0 )
         CON.ResetFlags()
 
@@ -186,14 +187,38 @@ function CON.TeamsReadyForRound()
         return true
 end
 
+-- The pre-round hold. Once both sides qualify, a full ten-second countdown
+-- runs before the round opens. A team dropping below the requirement cancels
+-- the countdown and returns the HUD to the waiting banner. The countdown end
+-- time is a global so every client can show the same counter and ticks.
+function CON.BeginRoundCountdown()
+        local length = math.max( CFG.RoundStartCountdown or 10, 0 )
+        if length <= 0 or ( CON.Round.countdownEnd or 0 ) > 0 then return false end
+        CON.Round.countdownEnd = CurTime() + length
+        SetGlobalFloat( "con_round_countdown", CON.Round.countdownEnd )
+        CON.ChatAll( string.format( "Both sides are full. The round starts in %d seconds.", length ) )
+        hook.Run( "ContentionRoundCountdown", length )
+        return true
+end
+
+function CON.CancelRoundCountdown()
+        if ( CON.Round.countdownEnd or 0 ) <= 0 then return false end
+        CON.Round.countdownEnd = 0
+        SetGlobalFloat( "con_round_countdown", 0 )
+        CON.ChatAll( "Round countdown cancelled - waiting for players again." )
+        return true
+end
+
 -- Waiting state: the round global stays 0 (warmup) - the HUD shows a
 -- WAITING FOR PLAYERS banner, capture stays idle and players may roam and
--- pick classes - while a 2s poll opens the round the moment both sides
--- qualify. Chat keeps everyone posted about the deficit.
+-- pick classes - while a 1s poll watches the population. When both sides
+-- qualify it arms the countdown, and it opens the round when the countdown
+-- expires. Chat keeps everyone posted about the deficit or a cancellation.
 function CON.WaitForRound()
-        CON.Round = { state = 0, startedAt = 0, winner = 0, overAt = 0 }
+        CON.Round = { state = 0, startedAt = 0, winner = 0, overAt = 0, countdownEnd = 0 }
         SetGlobalInt( "con_round_state", 0 )
         SetGlobalFloat( "con_round_endat", 0 )
+        SetGlobalFloat( "con_round_countdown", 0 )
         SetGlobalInt( "con_round_winner", 0 )
         CON.Tickets[ CON.TEAM_COMBINE ] = 0
         CON.Tickets[ CON.TEAM_RESISTANCE ] = 0
@@ -201,12 +226,26 @@ function CON.WaitForRound()
 
         local announced = 0
         timer.Remove( "contention_roundwait" )
-        timer.Create( "contention_roundwait", 2, 0, function()
+        timer.Create( "contention_roundwait", 1, 0, function()
                 if CON.Round.state ~= 0 then
                         timer.Remove( "contention_roundwait" )
                         return
                 end
-                if not CON.TeamsReadyForRound() then
+                local ready = CON.TeamsReadyForRound()
+                if ( CON.Round.countdownEnd or 0 ) > 0 then
+                        if not ready then
+                                CON.CancelRoundCountdown()
+                                announced = CurTime()
+                                return
+                        end
+                        if CurTime() < CON.Round.countdownEnd then return end
+                        CON.Round.countdownEnd = 0
+                        SetGlobalFloat( "con_round_countdown", 0 )
+                        timer.Remove( "contention_roundwait" )
+                        CON.StartRound()
+                        return
+                end
+                if not ready then
                         if CurTime() - announced > 20 then
                                 announced = CurTime()
                                 CON.ChatAll( string.format( "Waiting for players - Combine %d, Resistance %d. The round timer starts when both sides field %d.",
@@ -216,8 +255,11 @@ function CON.WaitForRound()
                         end
                         return
                 end
-                timer.Remove( "contention_roundwait" )
-                CON.StartRound()
+                if not CON.BeginRoundCountdown() then
+                        -- A zero-length configured countdown opens at once.
+                        timer.Remove( "contention_roundwait" )
+                        CON.StartRound()
+                end
         end )
 end
 

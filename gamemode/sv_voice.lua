@@ -34,6 +34,15 @@ local profiles = {
 		},
 		reload = { "npc/combine_soldier/vo/coverme.wav" },
 		turret = { "npc/combine_soldier/vo/teamdeployedandscanning.wav" },
+		-- Round-start rally: the chosen Combine soldier orders the push.
+		matchstart = {
+			"npc/combine_soldier/vo/movein.wav",
+			"npc/combine_soldier/vo/prepforcontact.wav",
+			"npc/combine_soldier/vo/weaponsoffsafeprepforcontact.wav",
+			"npc/combine_soldier/vo/goactiveintercept.wav",
+			"npc/combine_soldier/vo/readyweapons.wav",
+			"npc/combine_soldier/vo/fixsightlinesmovein.wav",
+		},
 		pod = {
 			"npc/combine_soldier/vo/unitisinbound.wav",
 			"npc/combine_soldier/vo/inbound.wav",
@@ -56,6 +65,19 @@ local profiles = {
 		throw = { "vo/npc/male01/headsup01.wav", "vo/npc/male01/headsup02.wav", "vo/npc/male01/getdown02.wav" },
 		reload = { "vo/npc/male01/gottareload01.wav", "vo/npc/male01/coverwhilereload01.wav", "vo/npc/male01/coverwhilereload02.wav" },
 		turret = { "vo/npc/male01/holddownspot01.wav", "vo/npc/male01/holddownspot02.wav" },
+		-- Round-start rally: the chosen Resistance fighter calls the advance.
+		matchstart = {
+			"vo/npc/male01/letsgo01.wav",
+			"vo/npc/male01/letsgo02.wav",
+			"vo/npc/male01/leadon01.wav",
+			"vo/npc/male01/leadon02.wav",
+			"vo/npc/male01/leadtheway01.wav",
+			"vo/npc/male01/leadtheway02.wav",
+			"vo/npc/male01/okimready01.wav",
+			"vo/npc/male01/okimready02.wav",
+			"vo/npc/male01/readywhenyouare01.wav",
+			"vo/npc/male01/readywhenyouare02.wav",
+		},
 	},
 	female = {
 		pain = { "vo/npc/female01/pain01.wav", "vo/npc/female01/pain02.wav", "vo/npc/female01/pain03.wav" },
@@ -68,6 +90,19 @@ local profiles = {
 		throw = { "vo/npc/female01/headsup01.wav", "vo/npc/female01/headsup02.wav", "vo/npc/female01/getdown02.wav" },
 		reload = { "vo/npc/female01/gottareload01.wav", "vo/npc/female01/coverwhilereload01.wav", "vo/npc/female01/coverwhilereload02.wav" },
 		turret = { "vo/npc/female01/holddownspot01.wav", "vo/npc/female01/holddownspot02.wav" },
+		-- Round-start rally: the chosen Resistance fighter calls the advance.
+		matchstart = {
+			"vo/npc/female01/letsgo01.wav",
+			"vo/npc/female01/letsgo02.wav",
+			"vo/npc/female01/leadon01.wav",
+			"vo/npc/female01/leadon02.wav",
+			"vo/npc/female01/leadtheway01.wav",
+			"vo/npc/female01/leadtheway02.wav",
+			"vo/npc/female01/okimready01.wav",
+			"vo/npc/female01/okimready02.wav",
+			"vo/npc/female01/readywhenyouare01.wav",
+			"vo/npc/female01/readywhenyouare02.wav",
+		},
 	},
 }
 local rules = {
@@ -109,6 +144,10 @@ local rules = {
 	-- speak during the warmup hold, where the gear is already usable.
 	turret = { chance = 1, cooldown = 8, warmup = true },
 	pod = { chance = 1, cooldown = 10, warmup = true },
+	-- Round-start rally: one random fighter per team calls the advance while
+	-- the countdown runs. The countdown arms it once, so the cooldown only
+	-- guards against a duplicate call in the same hold.
+	matchstart = { chance = 1, cooldown = 30, warmup = true },
 }
 
 -- The round condition lives in each rule inside `Voice.Try` below; this
@@ -390,6 +429,68 @@ end )
 -- `grenadeClasses` is the same set that the sighting scan uses: player
 -- grenades and SMG secondary rounds. Thrower resolution lives in
 -- `attributeThrower`, shared with the scan.
+-- Round-start broadcast ------------------------------------------------------
+-- The Combine Overwatch dispatcher addresses both sides when the countdown
+-- arms. These are the shipped radio-voice order lines that fit a match start;
+-- the line is emitted at sound level 0 (no attenuation) so every player hears
+-- the same broadcast. One random fighter per team follows with a positional
+-- rally line after the dispatcher has had time to speak.
+local overwatchCountdown = {
+	"npc/overwatch/radiovoice/allunitsapplyforwardpressure.wav",
+	"npc/overwatch/radiovoice/allteamsrespondcode3.wav",
+	"npc/overwatch/radiovoice/reinforcementteamscode3.wav",
+	"npc/overwatch/radiovoice/teamsreportstatus.wav",
+	"npc/overwatch/radiovoice/beginscanning10-0.wav",
+	"npc/overwatch/radiovoice/attention.wav",
+}
+
+local function teamSpeakers( teamId )
+	local candidates = {}
+	for _, ply in ipairs( player.GetAll() ) do
+		if ply:Team() == teamId and ply:Alive() and not ply:GetNWBool( "con_editing", false ) then
+			candidates[ #candidates + 1 ] = ply
+		end
+	end
+	return candidates
+end
+
+local function randomTeamSpeaker( teamId )
+	local candidates = teamSpeakers( teamId )
+	if #candidates == 0 then return nil end
+	return candidates[ math.random( #candidates ) ]
+end
+
+function Voice.Countdown()
+	if not enabled:GetBool() or volume:GetFloat() <= 0 then return end
+	local choices = {}
+	for _, path in ipairs( overwatchCountdown ) do
+		if isAvailable( path ) then choices[ #choices + 1 ] = path end
+	end
+	if #choices > 0 then
+		local announcer = randomTeamSpeaker( CON.TEAM_COMBINE ) or randomTeamSpeaker( CON.TEAM_RESISTANCE )
+		if announcer then
+			announcer:EmitSound( choices[ math.random( #choices ) ], 0, 100, volume:GetFloat(), CHAN_AUTO )
+		end
+	end
+	-- Give the dispatch broadcast a clear head start, then let one random
+	-- fighter on each side answer. Cancelled countdowns stay silent.
+	timer.Simple( 2, function()
+		if not enabled:GetBool() or volume:GetFloat() <= 0 then return end
+		if CON.Round.state ~= 0 or ( CON.Round.countdownEnd or 0 ) <= CurTime() then return end
+		for _, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
+			local candidates = teamSpeakers( teamId )
+			local first = math.random( math.max( #candidates, 1 ) )
+			for i = 0, #candidates - 1 do
+				if Voice.Try( candidates[ ( ( first + i - 1 ) % #candidates ) + 1 ], "matchstart" ) then break end
+			end
+		end
+	end )
+end
+
+hook.Add( "ContentionRoundCountdown", "contention_voice_countdown", function()
+	Voice.Countdown()
+end )
+
 hook.Add( "OnEntityCreated", "contention_voice_fragthrow", function( ent )
 	if not IsValid( ent ) or not grenadeClasses[ ent:GetClass() ] then return end
 	timer.Simple( 0, function()

@@ -284,6 +284,26 @@ timer.Create( "contention_capture_tick", 0.4, 0, function()
 	surface.PlaySound( "buttons/blip1.wav" )
 end )
 
+-- round-start ticking: one blip for each of the last five seconds before
+-- the round opens. The shared countdown end time keeps every client in sync.
+local countdownTickSecond = 0
+timer.Create( "contention_round_countdown_tick", 0.1, 0, function()
+	local endAt = GetGlobalFloat( "con_round_countdown", 0 )
+	if endAt <= 0 or GetGlobalInt( "con_round_state", 0 ) ~= 0 then
+		countdownTickSecond = 0
+		return
+	end
+	local remaining = math.ceil( endAt - CurTime() )
+	local firstTick = math.max( math.floor( CON.GetConfig( "RoundTickFrom", 5 ) ), 1 )
+	if remaining < 1 or remaining > firstTick then
+		countdownTickSecond = 0
+		return
+	end
+	if countdownTickSecond == remaining then return end
+	countdownTickSecond = remaining
+	surface.PlaySound( "buttons/blip1.wav" )
+end )
+
 -- Vehicle HUD uses only registered Contention hulls and their seat backlinks.
 -- The server records seat existence and occupancy on the hull. Hidden pods
 -- do not reliably show their drivers to clients.
@@ -987,16 +1007,23 @@ hook.Add( "HUDPaint", "contention_hud", function()
 
 	-- waiting-for-players banner (round global 0)
 	if roundState == 0 then
-		local need = GetGlobalInt( "con_wait_need", 10 )
-		local n1, n2 = 0, 0
-		for _, p in ipairs( player.GetAll() ) do
-			if p:Team() == CON.TEAM_COMBINE then n1 = n1 + 1 end
-			if p:Team() == CON.TEAM_RESISTANCE then n2 = n2 + 1 end
-		end
-		if n1 < need or n2 < need then
-			draw.SimpleText( "WAITING FOR PLAYERS", "DermaLarge", w / 2, math.max( h * 0.18, 130 ), Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
-			draw.SimpleText( string.format( "Combine %d/%d    Resistance %d/%d  -  round timer starts when both sides are filled",
-				n1, need, n2, need ), "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+		local countdownEnd = GetGlobalFloat( "con_round_countdown", 0 )
+		if countdownEnd > 0 then
+			local remaining = math.max( math.ceil( countdownEnd - CurTime() ), 0 )
+			draw.SimpleText( string.format( "ROUND STARTS IN %d", remaining ), "DermaLarge", w / 2, math.max( h * 0.18, 130 ), Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
+			draw.SimpleText( "Both sides are full - prepare to deploy", "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+		else
+			local need = GetGlobalInt( "con_wait_need", 10 )
+			local n1, n2 = 0, 0
+			for _, p in ipairs( player.GetAll() ) do
+				if p:Team() == CON.TEAM_COMBINE then n1 = n1 + 1 end
+				if p:Team() == CON.TEAM_RESISTANCE then n2 = n2 + 1 end
+			end
+			if n1 < need or n2 < need then
+				draw.SimpleText( "WAITING FOR PLAYERS", "DermaLarge", w / 2, math.max( h * 0.18, 130 ), Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
+				draw.SimpleText( string.format( "Combine %d/%d    Resistance %d/%d  -  round timer starts when both sides are filled",
+					n1, need, n2, need ), "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+			end
 		end
 	end
 

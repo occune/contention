@@ -18,12 +18,14 @@ CON.TeamNames = {
 	[CON.TEAM_RESISTANCE] = "Resistance",
 }
 
-CON.BUILD = 196 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
+CON.BUILD = 197 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
 
 CON.Config = {
 	-- Round / tickets
 	RoundTime = 1500, -- seconds; team with most tickets wins on expiry
 	MinPlayersPerTeam = 10, -- the round countdown waits until BOTH sides have this many players (humans + bots)
+	RoundStartCountdown = 10, -- seconds both sides stay full before the round opens
+	RoundTickFrom = 5, -- ticking starts this many seconds before the round opens
 	StartTickets = 250,
 	TicketsPerDeath = 1,
 	BleedInterval = 6, -- every N seconds while in the cap-losing position…

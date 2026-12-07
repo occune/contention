@@ -46,6 +46,8 @@ Bots select capture points and respawn automatically. They use navigation mesh r
 
 - `con_restart` is an admin override. It bypasses the player minimum and starts the round immediately.
 - The round timer waits for both teams. Each team must have at least 10 combat players. Humans and bots count. The requirement is clamped on small servers.
+- When both sides are full, a ten-second countdown starts. The HUD shows the remaining seconds. A short tick plays for each of the last five seconds.
+- If a team drops below the requirement during the countdown, the countdown is cancelled and the WAITING FOR PLAYERS banner returns.
 - While the timer is held, the HUD shows a WAITING FOR PLAYERS banner with the current counts. Capture is idle. You can roam, select a player class, and deploy.
 - Each team starts with tickets. Each death costs one ticket.
 - The mode enables speed-scaled fall damage at map startup (`mp_falldamage 1`). An admin can change it after startup.
@@ -67,6 +69,7 @@ Bots select capture points and respawn automatically. They use navigation mesh r
 
 - During active rounds, players and bots use nearby faction voice lines. The lines are positional. They cover combat, danger, support deployment, and capture events. Some events also play during the warmup hold.
 - Dialogue also supports teammate healing from stock medical kits and Contention medical kits.
+- When the round countdown starts, the Combine Overwatch dispatcher broadcasts an order line to both sides. One random fighter on each team answers with a nearby faction rally line.
 - These are existing mounted Half-Life 2 voice assets. The mode does not bundle new sounds. The mode skips missing assets.
 - Server controls: `con_voice_enabled` (default 1), `con_voice_frequency` (default 1, range 0-2), and `con_voice_volume` (default 0.8, range 0-1). Each control is server-side and saved. Set `con_voice_debug 1` to print why a line was refused.
 - Nearby players on either team can hear the spatial lines. The mode does not change microphone or voice-chat settings.

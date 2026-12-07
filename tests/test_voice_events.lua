@@ -138,4 +138,19 @@ assert( combineThrowLine( 4 ) == "npc/combine_soldier/vo/extractorislive.wav",
 
 math.random = function() return 1 end
 
+-- Round-start rally lines: the random fighter chosen for each team uses the
+-- faction clip that calls the advance.
+CON.Round.state = 0
+now = 500
+local combineStarter = makePlayer( CON.TEAM_COMBINE, "models/player/combine_soldier.mdl" )
+assert( CON.Voice.Try( combineStarter, "matchstart" ) == true, "combine round-start rally plays" )
+assert( spoken[ #spoken ].path == "npc/combine_soldier/vo/movein.wav",
+	"combine round-start rally calls the move-in clip" )
+now = 520
+local rebelStarter = makePlayer( CON.TEAM_RESISTANCE, "models/player/group03/male_02.mdl" )
+assert( CON.Voice.Try( rebelStarter, "matchstart" ) == true, "resistance round-start rally plays" )
+assert( spoken[ #spoken ].path == "vo/npc/male01/letsgo01.wav",
+	"resistance round-start rally calls the let's-go clip" )
+CON.Round.state = 1
+
 print( "Reload, turret, headcrab pod and grenade throw voice contexts passed" )
