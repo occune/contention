@@ -1,7 +1,7 @@
 -- The Combine Sniper projects Half-Life 2's blue sniper laser: npc_sniper's
 -- thin bluelaser1 beam to the aim point, with a blueblackflash dot where the
--- shot lands. In HL2 the beam leaves the scope's front lens, so first person
--- and the world model share the same scope emitter.
+-- shot lands. In HL2 the beam leaves the blue lens on the front of the rifle
+-- body, so first person and the world model share the same emitter.
 CLIENT = true
 SERVER = false
 function AddCSLuaFile() end
@@ -105,11 +105,11 @@ assert( SWEP.LaserBeamColor.r == 0 and SWEP.LaserBeamColor.g == 100
 	"the beam uses npc_sniper's 0 100 255 blue" )
 assert( SWEP.LaserBeamWidth > 0 and SWEP.LaserDotSize > 0,
 	"the laser needs a visible beam and dot" )
--- HL2's beam leaves the front of the scope, above the barrel, in both
--- first and third person.
-assert( SWEP.LaserMuzzle.x > -4 and SWEP.LaserMuzzle.x < 4
-	and SWEP.LaserMuzzle.z > 5 and SWEP.LaserMuzzle.z < 9,
-	"the beam starts at the scope's front face" )
+-- HL2's beam leaves the blue targeting lens on the rifle body, below the
+-- top scope, in both first and third person.
+assert( SWEP.LaserMuzzle.x > -4 and SWEP.LaserMuzzle.x < -1
+	and SWEP.LaserMuzzle.z > 2 and SWEP.LaserMuzzle.z < 4,
+	"the beam starts at the blue lens on the rifle body" )
 
 local eyePos = Vector( 100, 200, 300 )
 local eyeAng = Angle( 10, 30, 0 )
@@ -139,7 +139,7 @@ SWEP:ViewModelDrawn( vm )
 
 assert( beam, "a deployed sniper always draws its blue laser" )
 assert( nearVec( beam.start, expectedMuzzle ),
-	"the first-person beam starts at the scope's front face" )
+	"the first-person beam starts at the blue targeting lens" )
 assert( beam.mat == materials[ "effects/bluelaser1" ],
 	"the beam uses the npc_sniper bluelaser1 material" )
 assert( beam.width == SWEP.LaserBeamWidth, "the beam uses the configured width" )

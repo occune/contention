@@ -60,10 +60,10 @@ SWEP.CanZoom = true
 SWEP.LaserBeamMaterial = "effects/bluelaser1"
 SWEP.LaserDotMaterial = "effects/blueblackflash"
 SWEP.LaserBeamColor = { r = 0, g = 100, b = 255 }
--- HL2's beam leaves the blue lens at the front of the scope, not the
--- barrel. The scope face is the high cluster at local x 0..2, z ~6.3.
--- First person and the visible world model share the same emitter.
-SWEP.LaserMuzzle = { x = 1.5, y = 0, z = 6.3 }
+-- HL2's beam leaves the blue targeting lens on the front of the rifle
+-- body, below the top scope (local x ~-2.4, z ~2.9). First person and the
+-- visible world model share the same emitter.
+SWEP.LaserMuzzle = { x = -2.55, y = 0, z = 2.92 }
 SWEP.LaserRange = 8192
 SWEP.LaserBeamWidth = 1
 SWEP.LaserDotSize = 10
@@ -144,7 +144,7 @@ local WORLD_GRIP_FORWARD = 16
 local WORLD_GRIP_UP = 4
 
 -- The world model and its laser share this transform so the beam always
--- starts at the visible scope lens, including on other clients.
+-- starts at the visible blue targeting lens, including on other clients.
 function SWEP:GetWorldModelTransform( owner )
 	local aim = owner:EyeAngles()
 	local gripPos
