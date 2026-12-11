@@ -62,6 +62,13 @@ SWEP.LaserRange = 8192
 SWEP.LaserBeamWidth = 2
 SWEP.LaserDotSize = 10
 
+-- GMod's stock scope texture has a transparent elliptical lens. Stretch it
+-- horizontally so the lens is a circle, and scale it so the lens spans the
+-- screen height instead of leaving a postage-stamp view in the centre.
+SWEP.ScopeMaterial = "gmod/scope"
+SWEP.ScopeAspect = 1.25
+SWEP.ScopeScale = 1.83
+
 function SWEP:Deploy()
 	local base = self.BaseClass
 	if isfunction( base and base.Deploy ) then
@@ -187,23 +194,39 @@ function SWEP:ViewModelDrawn( vm )
 	end
 end
 
+local scopeTexture
+local SCOPE_LENS_RADIUS = 140 / 512
+
 function SWEP:DrawHUD()
 	if ( self.zoomLevel or 0 ) == 0 then return end
 
-	local w = ScrW()
-	local h = ScrH()
+	local w, h = ScrW(), ScrH()
+	local cx, cy = w / 2, h / 2
+	local scopeH = h * self.ScopeScale
+	local scopeW = scopeH * self.ScopeAspect
+	local radius = scopeH * SCOPE_LENS_RADIUS
+
+	-- Black out any screen area the scope texture does not cover, then let
+	-- the texture's transparent lens reveal the world.
 	surface.SetDrawColor( 0, 0, 0, 255 )
-	surface.DrawRect( 0, 0, w, h / 2 - h / 6 )
-	surface.DrawRect( 0, h / 2 + h / 6, w, h / 2 - h / 6 )
-	surface.DrawRect( 0, 0, w / 2 - h / 6, h )
-	surface.DrawRect( w / 2 + h / 6, 0, w / 2 - h / 6, h )
+	local bar = ( w - scopeW ) / 2
+	if bar > 0 then
+		surface.DrawRect( 0, 0, math.ceil( bar ), h )
+		surface.DrawRect( w - math.ceil( bar ), 0, math.ceil( bar ), h )
+	end
 
-	surface.DrawCircle( w / 2, h / 2, h / 6, 12, 12, 12 )
-	surface.DrawCircle( w / 2, h / 2, h / 6 - 1, 12, 12, 12 )
+	scopeTexture = scopeTexture or surface.GetTextureID( self.ScopeMaterial )
+	surface.SetTexture( scopeTexture )
+	surface.SetDrawColor( 0, 0, 0, 255 )
+	surface.DrawTexturedRect( cx - scopeW / 2, cy - scopeH / 2, scopeW, scopeH )
 
-	surface.SetDrawColor( 12, 12, 12, 190 )
-	surface.DrawLine( w / 2 - h / 6, h / 2, w / 2 + h / 6, h / 2 )
-	surface.DrawLine( w / 2, h / 2 - h / 6, w / 2, h / 2 + h / 6 )
+	surface.SetDrawColor( 8, 8, 8, 230 )
+	surface.DrawCircle( cx, cy, radius, 8, 8, 8, 230 )
+	surface.DrawLine( cx - radius, cy, cx - 12, cy )
+	surface.DrawLine( cx + 12, cy, cx + radius, cy )
+	surface.DrawLine( cx, cy - radius, cx, cy - 12 )
+	surface.DrawLine( cx, cy + 12, cx, cy + radius )
+	surface.DrawRect( cx - 1, cy - 1, 2, 2 )
 end
 
 end -- CLIENT

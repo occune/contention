@@ -108,7 +108,7 @@ Both teams use the same four player classes.
 | Assault | Contention submachine gun, stock medical kit, stimulant | Heals teammates. |
 | Support | Contention AR2 and ammunition pack. Resistance adds bugbait; Combine picks a gunship call or a headcrab shell. | Resupply, air support, or antlion support. |
 | Engineer | Contention submachine gun or Contention shotgun, welding tool, RPG, turret kit | Repairs vehicles and turrets. Fires rockets at vehicles. Deploys a turret. |
-| Sniper | Combine: Contention sniper rifle (zoom, blue laser sight). Resistance: crossbow. Respawn beacon kit. | Long-range fire and a temporary team spawn point. |
+| Sniper | Combine: Contention sniper rifle (circular scope, blue laser sight). Resistance: crossbow. Respawn beacon kit. | Long-range fire and a temporary team spawn point. |
 
 All player classes also carry a pistol and a fragmentation grenade. The Combine Engineer uses the Combine shotgunner player skin.
 
