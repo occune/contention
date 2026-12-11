@@ -416,12 +416,15 @@ local function drawRoundClock( w )
 end
 
 -- The round-start countdown banner. A dark rectangle keeps the timer and its
--- instruction readable over bright or busy map geometry.
-local function drawCountdownBanner( w, h, remaining )
+-- instruction readable over bright or busy map geometry. An admin restart can
+-- arm the countdown below the normal population, so only claim both sides are
+-- full when they actually are.
+local function drawCountdownBanner( w, h, remaining, full )
 	local titleY = math.max( h * 0.18, 130 )
 	local subtitleY = titleY + 30
 	local title = string.format( "ROUND STARTS IN %d", remaining )
-	local subtitle = "Both sides are full - prepare to deploy"
+	local subtitle = full and "Both sides are full - prepare to deploy"
+		or "Prepare to deploy"
 
 	surface.SetFont( "DermaLarge" )
 	local titleW = surface.GetTextSize( title )
@@ -1034,22 +1037,20 @@ hook.Add( "HUDPaint", "contention_hud", function()
 
 	-- waiting-for-players banner (round global 0)
 	if roundState == 0 then
+		local need = GetGlobalInt( "con_wait_need", 10 )
+		local n1, n2 = 0, 0
+		for _, p in ipairs( player.GetAll() ) do
+			if p:Team() == CON.TEAM_COMBINE then n1 = n1 + 1 end
+			if p:Team() == CON.TEAM_RESISTANCE then n2 = n2 + 1 end
+		end
 		local countdownEnd = GetGlobalFloat( "con_round_countdown", 0 )
 		if countdownEnd > 0 then
 			local remaining = math.max( math.ceil( countdownEnd - CurTime() ), 0 )
-			drawCountdownBanner( w, h, remaining )
-		else
-			local need = GetGlobalInt( "con_wait_need", 10 )
-			local n1, n2 = 0, 0
-			for _, p in ipairs( player.GetAll() ) do
-				if p:Team() == CON.TEAM_COMBINE then n1 = n1 + 1 end
-				if p:Team() == CON.TEAM_RESISTANCE then n2 = n2 + 1 end
-			end
-			if n1 < need or n2 < need then
-				draw.SimpleText( "WAITING FOR PLAYERS", "DermaLarge", w / 2, math.max( h * 0.18, 130 ), Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
-				draw.SimpleText( string.format( "Combine %d/%d    Resistance %d/%d  -  round timer starts when both sides are filled",
-					n1, need, n2, need ), "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
-			end
+			drawCountdownBanner( w, h, remaining, n1 >= need and n2 >= need )
+		elseif n1 < need or n2 < need then
+			draw.SimpleText( "WAITING FOR PLAYERS", "DermaLarge", w / 2, math.max( h * 0.18, 130 ), Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
+			draw.SimpleText( string.format( "Combine %d/%d    Resistance %d/%d  -  round timer starts when both sides are filled",
+				n1, need, n2, need ), "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
 		end
 	end
 

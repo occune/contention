@@ -2,7 +2,7 @@
 -- it while armed, and can be cancelled when a team drops below the minimum.
 local f = assert( io.open( 'gamemode/sv_gamemode.lua' ) )
 local s = f:read( '*a' ); f:close()
-local a = assert( s:find( 'function CON.BeginRoundCountdown()', 1, true ) )
+local a = assert( s:find( 'function CON.BeginRoundCountdown(', 1, true ) )
 local b = assert( s:find( 'function CON.WaitForRound(', a, true ) )
 
 local now = 50
@@ -40,6 +40,13 @@ assert( #messages == 2 and messages[ 2 ]:find( 'cancelled', 1, true ),
 assert( unlocks == 1, 'cancelling the countdown releases the movement lock' )
 assert( CON.CancelRoundCountdown() == false, 'an idle hold has nothing to cancel' )
 assert( unlocks == 1, 'an idle hold does not touch the movement lock' )
+
+-- An admin restart forces the same countdown without the population gate.
+now = 56
+assert( CON.BeginRoundCountdown( true ) == true, 'a forced countdown arms' )
+assert( #messages == 3 and messages[ 3 ]:find( 'Admin restart', 1, true ),
+	'a forced countdown names the admin restart' )
+assert( CON.CancelRoundCountdown() == true, 'a forced countdown can still be cancelled' )
 
 -- A zero-length configured countdown skips straight to the round: Begin
 -- returns false so the waiter opens the round instead of arming a timer.

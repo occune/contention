@@ -36,7 +36,7 @@ The mode does not create bots at round start. You must create them.
 ### Create Bots
 
 - **Editor:** Run `con_edit`. Open the **Bot spawner** section. Select the team and the count. Press **SPAWN BOTS**. The queue adds that many bots to the selected team. Press **DELETE ALL BOTS** to remove all bots on the server.
-- **Console:** `con_bots 3` creates three bots on each team. `con_bots 2 4` creates two Combine bots and four Resistance bots. `con_restart` restarts the round.
+- **Console:** `con_bots 3` creates three bots on each team. `con_bots 2 4` creates two Combine bots and four Resistance bots. `con_restart` restarts the round through the countdown.
 
 ### Bot Behavior
 
@@ -44,7 +44,7 @@ Bots select capture points and respawn automatically. They use navigation mesh r
 
 ## Round Flow
 
-- `con_restart` is an admin override. It bypasses the player minimum and starts the round immediately.
+- `con_restart` is an admin override. It bypasses the player minimum, but still runs the ten-second countdown and start presentation.
 - The round timer waits for both teams. Each team must have at least 10 combat players. Humans and bots count. The requirement is clamped on small servers.
 - When both sides are full, the match resets: tickets and capture points are restored, and live combatants respawn with their primary weapon selected.
 - A ten-second countdown then starts. The HUD shows the remaining seconds on a dark banner, and a short tick plays for each of the last five. Movement is locked while the countdown runs but the camera still turns: players play a cosmetic reload gesture, one fighter per team calls a rally line, and the Overwatch dispatcher broadcasts an order line to both sides.

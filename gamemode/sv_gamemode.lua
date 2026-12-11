@@ -263,12 +263,16 @@ end
 -- runs before the round opens. A team dropping below the requirement cancels
 -- the countdown and returns the HUD to the waiting banner. The countdown end
 -- time is a global so every client can show the same counter and ticks.
-function CON.BeginRoundCountdown()
+function CON.BeginRoundCountdown( forced )
         local length = math.max( CFG.RoundStartCountdown or 10, 0 )
         if length <= 0 or ( CON.Round.countdownEnd or 0 ) > 0 then return false end
         CON.Round.countdownEnd = CurTime() + length
         SetGlobalFloat( "con_round_countdown", CON.Round.countdownEnd )
-        CON.ChatAll( string.format( "Both sides are full. The round starts in %d seconds.", length ) )
+        if forced then
+                CON.ChatAll( string.format( "Admin restart. The round starts in %d seconds.", length ) )
+        else
+                CON.ChatAll( string.format( "Both sides are full. The round starts in %d seconds.", length ) )
+        end
         hook.Run( "ContentionRoundCountdown", length )
         return true
 end
@@ -287,7 +291,9 @@ end
 -- pick classes - while a 1s poll watches the population. When both sides
 -- qualify it arms the countdown, and it opens the round when the countdown
 -- expires. Chat keeps everyone posted about the deficit or a cancellation.
-function CON.WaitForRound()
+-- `force` runs the same countdown immediately without the population gate;
+-- con_restart uses it so an admin override still shows the start flow.
+function CON.WaitForRound( force )
         CON.Round = { state = 0, startedAt = 0, winner = 0, overAt = 0, countdownEnd = 0 }
         SetGlobalInt( "con_round_state", 0 )
         SetGlobalFloat( "con_round_endat", 0 )
@@ -300,14 +306,16 @@ function CON.WaitForRound()
         -- (for example when an admin restarts the wait during a countdown).
         CON.UnlockRoundStartPlayers()
 
+        local forced = force and true or false
         local announced = 0
-        timer.Remove( "contention_roundwait" )
-        timer.Create( "contention_roundwait", 1, 0, function()
+        local function poll()
                 if CON.Round.state ~= 0 then
                         timer.Remove( "contention_roundwait" )
                         return
                 end
-                local ready = CON.TeamsReadyForRound()
+                -- An admin restart keeps its countdown armed even when the
+                -- population is below the normal requirement.
+                local ready = forced or CON.TeamsReadyForRound()
                 if ( CON.Round.countdownEnd or 0 ) > 0 then
                         if not ready then
                                 CON.CancelRoundCountdown()
@@ -333,14 +341,18 @@ function CON.WaitForRound()
                         return
                 end
                 if not CON.Round.prepared then CON.PrepareRoundStart() end
-                if CON.BeginRoundCountdown() then
+                if CON.BeginRoundCountdown( forced ) then
                         CON.PlayRoundStartPresentation()
                 else
                         -- A zero-length configured countdown opens at once.
                         timer.Remove( "contention_roundwait" )
                         CON.StartRound( true )
                 end
-        end )
+        end
+
+        timer.Remove( "contention_roundwait" )
+        timer.Create( "contention_roundwait", 1, 0, poll )
+        if forced then poll() end
 end
 
 -- Chat helpers --------------------------------------------------------------
@@ -1189,11 +1201,10 @@ end
 -- Admin console commands ----------------------------------------------------
 concommand.Add( "con_restart", function( ply )
         if IsValid( ply ) and not ply:IsAdmin() then return end
-        -- admin override: strips the pending wait poll and opens right away,
-        -- bypassing the minimum-team rule on purpose
-        timer.Remove( "contention_roundwait" )
-        CON.StartRound()
-        CON.CenterNotifyAll( "Round restarted", 3 )
+        -- Admin override: skip the population wait but keep the ready-up
+        -- countdown and its start presentation.
+        CON.WaitForRound( true )
+        CON.CenterNotifyAll( "Round restarting", 3 )
 end )
 
 -- Fallback: overwritten by sv_bots when it loads.
