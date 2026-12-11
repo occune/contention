@@ -1,5 +1,5 @@
--- The Combine Sniper projects Half-Life 2's blue sniper laser: a
--- blueblacklargebeam from the barrel tip to the aim point, with a
+-- The Combine Sniper projects Half-Life 2's blue sniper laser: npc_sniper's
+-- thin bluelaser1 beam from the barrel tip to the aim point, with a
 -- blueblackflash dot where the shot lands.
 CLIENT = true
 SERVER = false
@@ -89,10 +89,13 @@ render = {
 SWEP = {}
 dofile( "gamemode/weapons/contention_sniper.lua" )
 
-assert( SWEP.LaserBeamMaterial == "effects/blueblacklargebeam",
-	"the sniper uses Half-Life 2's blue laser beam sprite" )
+assert( SWEP.LaserBeamMaterial == "effects/bluelaser1",
+	"the sniper uses npc_sniper's thin blue laser beam, not the Strider beam" )
 assert( SWEP.LaserDotMaterial == "effects/blueblackflash",
 	"the sniper uses Half-Life 2's blue laser dot sprite" )
+assert( SWEP.LaserBeamColor.r == 0 and SWEP.LaserBeamColor.g == 100
+	and SWEP.LaserBeamColor.b == 255,
+	"the beam uses npc_sniper's 0 100 255 blue" )
 assert( SWEP.LaserBeamWidth > 0 and SWEP.LaserDotSize > 0,
 	"the laser needs a visible beam and dot" )
 assert( SWEP.LaserMuzzle.x < 0 and SWEP.LaserMuzzle.x > -40,
@@ -126,9 +129,14 @@ SWEP:ViewModelDrawn( vm )
 
 assert( beam, "a deployed sniper always draws its blue laser" )
 assert( nearVec( beam.start, expectedMuzzle ), "the beam starts at the rifle muzzle" )
-assert( beam.mat == materials[ "effects/blueblacklargebeam" ],
-	"the beam uses the blueblacklargebeam sprite" )
+assert( beam.mat == materials[ "effects/bluelaser1" ],
+	"the beam uses the npc_sniper bluelaser1 material" )
 assert( beam.width == SWEP.LaserBeamWidth, "the beam uses the configured width" )
+assert( beam.color.r == SWEP.LaserBeamColor.r
+	and beam.color.g == SWEP.LaserBeamColor.g
+	and beam.color.b == SWEP.LaserBeamColor.b
+	and beam.color.a == 255,
+	"the beam is tinted npc_sniper blue" )
 assert( nearVec( beam.endPos, traceArgs.endpos ),
 	"the beam ends at the traced aim point" )
 assert( dot, "a hit draws the laser dot" )

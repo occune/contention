@@ -1,5 +1,7 @@
--- The sniper scope must show a large circular lens. The old HUD masked the
--- screen down to a small square, which left almost nothing visible at 2x.
+-- The sniper scope must leave a full circular lens visible. The old HUD
+-- masked the screen down to a small square; the stock GMod scope texture
+-- also failed to mask in game. DrawHUD now paints a ring of black quads
+-- around a lens that spans the smaller screen dimension.
 CLIENT = true
 SERVER = false
 function AddCSLuaFile() end
@@ -8,31 +10,28 @@ local screenW, screenH = 1600, 900
 function ScrW() return screenW end
 function ScrH() return screenH end
 
-local requested = {}
 local draws = {}
-local currentColor, currentTexture
+local currentColor
+local textureRequests = 0
+local noTextureCalls = 0
 surface = {
 	SetDrawColor = function( r, g, b, a )
 		currentColor = { r = r, g = g, b = b, a = a }
 	end,
-	GetTextureID = function( path )
-		requested[ path ] = ( requested[ path ] or 0 ) + 1
-		return path
+	GetTextureID = function()
+		textureRequests = textureRequests + 1
+		return "unused"
 	end,
-	SetTexture = function( tex ) currentTexture = tex end,
-	DrawRect = function( x, y, w, h )
-		draws[ #draws + 1 ] = { kind = "rect", x = x, y = y, w = w, h = h, color = currentColor }
-	end,
-	DrawTexturedRect = function( x, y, w, h )
+	SetTexture = function() end,
+	DrawPoly = function( verts )
 		draws[ #draws + 1 ] = {
-			kind = "textured",
-			x = x,
-			y = y,
-			w = w,
-			h = h,
-			texture = currentTexture,
+			kind = "poly",
+			verts = verts,
 			color = currentColor,
 		}
+	end,
+	DrawRect = function( x, y, w, h )
+		draws[ #draws + 1 ] = { kind = "rect", x = x, y = y, w = w, h = h, color = currentColor }
 	end,
 	DrawLine = function( x1, y1, x2, y2 )
 		draws[ #draws + 1 ] = {
@@ -54,6 +53,12 @@ surface = {
 		}
 	end,
 }
+draw = {
+	NoTexture = function()
+		noTextureCalls = noTextureCalls + 1
+		draws[ #draws + 1 ] = { kind = "notexture" }
+	end,
+}
 
 SWEP = {}
 dofile( "gamemode/weapons/contention_sniper.lua" )
@@ -61,89 +66,82 @@ dofile( "gamemode/weapons/contention_sniper.lua" )
 local function near( a, b )
 	return math.abs( a - b ) <= 1e-6
 end
+local function distance( x, y, cx, cy )
+	return math.sqrt( ( x - cx ) ^ 2 + ( y - cy ) ^ 2 )
+end
 
 -- Hip fire has no scope overlay.
 SWEP.zoomLevel = 0
 SWEP:DrawHUD()
-assert( #draws == 0 and next( requested ) == nil, "the scope only draws while zoomed" )
+assert( #draws == 0 and textureRequests == 0, "the scope only draws while zoomed" )
+
+local function checkScope()
+	local cx, cy = screenW / 2, screenH / 2
+	local lensRadius = math.min( screenW, screenH ) / 2
+	local corner = distance( 0, 0, cx, cy )
+
+	local polys, lines, ring, rect = 0, 0, false, false
+	local seenPoly, noTextureBeforePoly = false, false
+	for _, item in ipairs( draws ) do
+		if item.kind == "notexture" and not seenPoly then
+			noTextureBeforePoly = true
+		elseif item.kind == "poly" then
+			seenPoly = true
+			polys = polys + 1
+			assert( #item.verts == 4, "each scope mask segment is a quad" )
+			assert( item.color.r == 0 and item.color.g == 0 and item.color.b == 0
+				and item.color.a == 255,
+				"the scope mask is opaque black" )
+			-- Two vertices sit on the lens edge, two extend past the furthest
+			-- screen corner so no world is visible outside the lens.
+			assert( near( distance( item.verts[ 1 ].x, item.verts[ 1 ].y, cx, cy ), lensRadius ),
+				"the mask's inner edge follows the lens" )
+			assert( near( distance( item.verts[ 4 ].x, item.verts[ 4 ].y, cx, cy ), lensRadius ),
+				"the mask's inner edge closes the ring" )
+			assert( distance( item.verts[ 2 ].x, item.verts[ 2 ].y, cx, cy ) > corner,
+				"the mask reaches past the screen corner" )
+			assert( distance( item.verts[ 3 ].x, item.verts[ 3 ].y, cx, cy ) > corner,
+				"the mask reaches past the screen corner" )
+		elseif item.kind == "line" then
+			lines = lines + 1
+			assert( distance( item.x1, item.y1, cx, cy ) <= lensRadius + 1
+				and distance( item.x2, item.y2, cx, cy ) <= lensRadius + 1,
+				"reticle lines stay inside the lens" )
+		elseif item.kind == "circle" then
+			ring = true
+			assert( near( item.x, cx ) and near( item.y, cy ),
+				"the lens ring is centred" )
+			assert( near( item.radius, lensRadius ), "the ring matches the lens edge" )
+		elseif item.kind == "rect" then
+			rect = true
+			assert( item.w == 2 and item.h == 2 and near( item.x, cx - 1 ) and near( item.y, cy - 1 ),
+				"the reticle centre is a small dot" )
+		end
+	end
+	assert( polys >= 64, "the mask ring is smooth, not a coarse polygon" )
+	assert( noTextureBeforePoly, "the mask uses untextured draw colours" )
+	assert( lines == 4, "the scope has a four-arm reticle" )
+	assert( ring, "the scope has a lens ring" )
+	assert( rect, "the scope has a centre dot" )
+	return lensRadius
+end
 
 -- The first zoom level must fill the screen with a circular lens.
 SWEP.zoomLevel = 1
 SWEP:DrawHUD()
-assert( requested[ "gmod/scope" ] == 1, "the scope uses GMod's stock scope texture" )
+checkScope()
+assert( textureRequests == 0, "the scope no longer depends on a scope texture" )
 
-local textured
-for _, draw in ipairs( draws ) do
-	if draw.kind == "textured" then
-		textured = draw
-		break
-	end
-end
-assert( textured, "the scope texture is drawn" )
-assert( textured.texture == "gmod/scope", "the texture is GMod's scope mask" )
-assert( near( textured.w / textured.h, SWEP.ScopeAspect ),
-	"the texture is stretched so its elliptical lens becomes circular" )
-assert( textured.h > screenH, "the scope fills more than the screen height" )
-assert( near( textured.x + textured.w / 2, screenW / 2 )
-	and near( textured.y + textured.h / 2, screenH / 2 ),
-	"the scope is centred" )
-
--- The transparent lens should span the screen height, so the scope shows a
--- full-size view instead of the old small square.
-local lensRadius = textured.h * ( 140 / 512 )
-assert( math.abs( lensRadius * 2 - screenH ) <= 1,
-	"the circular lens spans the screen height" )
-
--- At 16:9 the stretched texture is wider than the screen, so no side bars
--- are needed.
-local function findSideBars()
-	local left, right
-	for _, draw in ipairs( draws ) do
-		if draw.kind == "rect" and draw.h == screenH then
-			if draw.x == 0 then left = draw end
-			if draw.x + draw.w >= screenW then right = draw end
-		end
-	end
-	return left, right
-end
-local leftBar, rightBar = findSideBars()
-assert( not leftBar and not rightBar, "the scope texture covers a 16:9 screen" )
-
--- On an ultrawide screen the texture is narrower than the monitor; the
--- leftover columns must be black and meet the texture edges.
+-- Ultrawide and tall aspect ratios keep the same circular lens. The mask
+-- must still reach the corners when the other dimension is larger.
 screenW, screenH = 2560, 1080
 draws = {}
 SWEP:DrawHUD()
-textured = nil
-for _, draw in ipairs( draws ) do
-	if draw.kind == "textured" then textured = draw end
-end
-leftBar, rightBar = findSideBars()
-assert( leftBar and rightBar, "black bars cover the sides of an ultrawide screen" )
-assert( leftBar.w >= ( screenW - textured.w ) / 2 - 1,
-	"the left bar reaches the scope texture" )
-assert( rightBar.w >= ( screenW - textured.w ) / 2 - 1,
-	"the right bar reaches the scope texture" )
+checkScope()
 
--- The reticle must stay inside the visible lens.
-lensRadius = textured.h * ( 140 / 512 )
-local lines, ring = 0, false
-for _, draw in ipairs( draws ) do
-	if draw.kind == "line" then
-		lines = lines + 1
-		assert( math.abs( draw.x1 - screenW / 2 ) <= lensRadius + 1
-			and math.abs( draw.x2 - screenW / 2 ) <= lensRadius + 1
-			and math.abs( draw.y1 - screenH / 2 ) <= lensRadius + 1
-			and math.abs( draw.y2 - screenH / 2 ) <= lensRadius + 1,
-			"reticle lines stay inside the lens" )
-	elseif draw.kind == "circle" then
-		ring = true
-		assert( near( draw.x, screenW / 2 ) and near( draw.y, screenH / 2 ),
-			"the lens ring is centred" )
-		assert( near( draw.radius, lensRadius ), "the ring matches the lens edge" )
-	end
-end
-assert( lines == 4, "the scope has a four-arm reticle" )
-assert( ring, "the scope has a lens ring" )
+screenW, screenH = 1080, 1920
+draws = {}
+SWEP:DrawHUD()
+checkScope()
 
 print( "Combine sniper scope lens passed" )

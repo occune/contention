@@ -51,23 +51,30 @@ SWEP.ContentionReserve = 36
 
 SWEP.CanZoom = true
 
--- Half-Life 2's Overwatch sniper paints a blue laser from the rifle to the
--- target. The rifle has no muzzle attachment, so the beam starts at the
--- barrel tip measured from the model's centred origin along its local -X
--- axis. The dot uses the same sprites as the Half-Life 2 sniper.
-SWEP.LaserBeamMaterial = "effects/blueblacklargebeam"
+-- Half-Life 2's Overwatch sniper paints a thin blue laser from the rifle to
+-- the target. npc_sniper uses effects/bluelaser1 with a 0 100 255 beam
+-- colour; effects/blueblacklargebeam is the Strider's much wider cannon
+-- beam, not the sniper's sight. The rifle has no muzzle attachment, so the
+-- beam starts at the barrel tip measured from the model's centred origin
+-- along its local -X axis.
+SWEP.LaserBeamMaterial = "effects/bluelaser1"
 SWEP.LaserDotMaterial = "effects/blueblackflash"
+SWEP.LaserBeamColor = { r = 0, g = 100, b = 255 }
 SWEP.LaserMuzzle = { x = -31, y = 0, z = 1.35 }
 SWEP.LaserRange = 8192
-SWEP.LaserBeamWidth = 2
+SWEP.LaserBeamWidth = 1
 SWEP.LaserDotSize = 10
 
--- GMod's stock scope texture has a transparent elliptical lens. Stretch it
--- horizontally so the lens is a circle, and scale it so the lens spans the
--- screen height instead of leaving a postage-stamp view in the centre.
-SWEP.ScopeMaterial = "gmod/scope"
-SWEP.ScopeAspect = 1.25
-SWEP.ScopeScale = 1.83
+-- Draw the scope mask directly instead of relying on the stock scope
+-- texture, whose texture ID and elliptical lens do not render consistently.
+-- The lens is a circle that spans the smaller screen dimension.
+local SCOPE_SEGMENTS = 128
+local scopeRing = {}
+for i = 0, SCOPE_SEGMENTS - 1 do
+	local a1 = ( i / SCOPE_SEGMENTS ) * math.pi * 2
+	local a2 = ( ( i + 1 ) / SCOPE_SEGMENTS ) * math.pi * 2
+	scopeRing[ i + 1 ] = { math.cos( a1 ), math.sin( a1 ), math.cos( a2 ), math.sin( a2 ) }
+end
 
 function SWEP:Deploy()
 	local base = self.BaseClass
@@ -186,39 +193,35 @@ function SWEP:ViewModelDrawn( vm )
 
 	laserBeamMat = laserBeamMat or Material( self.LaserBeamMaterial )
 	laserDotMat = laserDotMat or Material( self.LaserDotMaterial )
+	local beamColor = self.LaserBeamColor
 	render.SetMaterial( laserBeamMat )
-	render.DrawBeam( muzzle, trace.HitPos, self.LaserBeamWidth, 0, 1, Color( 255, 255, 255, 255 ) )
+	render.DrawBeam( muzzle, trace.HitPos, self.LaserBeamWidth, 0, 1,
+		Color( beamColor.r, beamColor.g, beamColor.b, 255 ) )
 	if trace.Hit then
 		render.SetMaterial( laserDotMat )
 		render.DrawSprite( trace.HitPos, self.LaserDotSize, self.LaserDotSize, Color( 255, 255, 255, 255 ) )
 	end
 end
 
-local scopeTexture
-local SCOPE_LENS_RADIUS = 140 / 512
-
 function SWEP:DrawHUD()
 	if ( self.zoomLevel or 0 ) == 0 then return end
 
 	local w, h = ScrW(), ScrH()
 	local cx, cy = w / 2, h / 2
-	local scopeH = h * self.ScopeScale
-	local scopeW = scopeH * self.ScopeAspect
-	local radius = scopeH * SCOPE_LENS_RADIUS
+	local radius = math.min( w, h ) / 2
+	local outer = math.max( w, h ) * 1.5
 
-	-- Black out any screen area the scope texture does not cover, then let
-	-- the texture's transparent lens reveal the world.
+	-- A ring of black quads leaves only the circular lens visible.
 	surface.SetDrawColor( 0, 0, 0, 255 )
-	local bar = ( w - scopeW ) / 2
-	if bar > 0 then
-		surface.DrawRect( 0, 0, math.ceil( bar ), h )
-		surface.DrawRect( w - math.ceil( bar ), 0, math.ceil( bar ), h )
+	draw.NoTexture()
+	for _, seg in ipairs( scopeRing ) do
+		surface.DrawPoly( {
+			{ x = cx + seg[ 1 ] * radius, y = cy + seg[ 2 ] * radius },
+			{ x = cx + seg[ 1 ] * outer, y = cy + seg[ 2 ] * outer },
+			{ x = cx + seg[ 3 ] * outer, y = cy + seg[ 4 ] * outer },
+			{ x = cx + seg[ 3 ] * radius, y = cy + seg[ 4 ] * radius },
+		} )
 	end
-
-	scopeTexture = scopeTexture or surface.GetTextureID( self.ScopeMaterial )
-	surface.SetTexture( scopeTexture )
-	surface.SetDrawColor( 0, 0, 0, 255 )
-	surface.DrawTexturedRect( cx - scopeW / 2, cy - scopeH / 2, scopeW, scopeH )
 
 	surface.SetDrawColor( 8, 8, 8, 230 )
 	surface.DrawCircle( cx, cy, radius, 8, 8, 8, 230 )
