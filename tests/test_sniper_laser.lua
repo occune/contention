@@ -1,7 +1,7 @@
 -- The Combine Sniper projects Half-Life 2's blue sniper laser: npc_sniper's
 -- thin bluelaser1 beam to the aim point, with a blueblackflash dot where the
--- shot lands. In first person HL2's beam leaves the scope's front lens; the
--- world model keeps its barrel-tip emitter for other players.
+-- shot lands. In HL2 the beam leaves the scope's front lens, so first person
+-- and the world model share the same scope emitter.
 CLIENT = true
 SERVER = false
 function AddCSLuaFile() end
@@ -105,12 +105,11 @@ assert( SWEP.LaserBeamColor.r == 0 and SWEP.LaserBeamColor.g == 100
 	"the beam uses npc_sniper's 0 100 255 blue" )
 assert( SWEP.LaserBeamWidth > 0 and SWEP.LaserDotSize > 0,
 	"the laser needs a visible beam and dot" )
-assert( SWEP.LaserMuzzle.x < 0 and SWEP.LaserMuzzle.x > -40,
-	"the third-person muzzle sits at the barrel tip" )
--- HL2's first-person beam leaves the front of the scope, above the barrel.
-assert( SWEP.FirstPersonLaserMuzzle.x > -4 and SWEP.FirstPersonLaserMuzzle.x < 4
-	and SWEP.FirstPersonLaserMuzzle.z > 5 and SWEP.FirstPersonLaserMuzzle.z < 9,
-	"the first-person beam starts at the scope's front face" )
+-- HL2's beam leaves the front of the scope, above the barrel, in both
+-- first and third person.
+assert( SWEP.LaserMuzzle.x > -4 and SWEP.LaserMuzzle.x < 4
+	and SWEP.LaserMuzzle.z > 5 and SWEP.LaserMuzzle.z < 9,
+	"the beam starts at the scope's front face" )
 
 local eyePos = Vector( 100, 200, 300 )
 local eyeAng = Angle( 10, 30, 0 )
@@ -129,7 +128,7 @@ local vm = {
 	GetAngles = function() return vmAng end,
 }
 
-local viewMuzzle = SWEP.FirstPersonLaserMuzzle
+local viewMuzzle = SWEP.LaserMuzzle
 local expectedMuzzle = vmPos + vmAng:Forward() * viewMuzzle.x
 	+ vmAng:Right() * viewMuzzle.y + vmAng:Up() * viewMuzzle.z
 assert( nearVec( SWEP:GetLaserMuzzle( vm ), expectedMuzzle ),
