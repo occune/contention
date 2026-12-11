@@ -52,6 +52,7 @@ local spawnStart=assert(src:find('local pos, ang, spawnSource = CON.ChooseSpawnP
 local spawnEnd=assert(src:find('\nend',spawnStart,true))
 local place=assert(loadstring('return function(ply)\n'..src:sub(spawnStart,spawnEnd-1)..'\nend'))()
 function b:SetPos(v) self.pos=v end; function b:SetAngles() end; function b:SetEyeAngles() end
+CON.FreezeForRoundStart=function() return false end
 angle_zero={}; CON.ChooseSpawnPos=function() return {x=1},angle_zero,beacon end
 place(b); assert(a.stats.con_score==228 and b.pos.x==1,'successful placement awards beacon owner')
 CON.ChooseSpawnPos=function() return nil,nil,beacon end

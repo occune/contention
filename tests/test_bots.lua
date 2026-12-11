@@ -95,6 +95,29 @@ north.team=2; state.target=north
 trace=function(t) if t.mask==MASK_SOLID_BRUSHONLY then return {Hit=true,HitNormal=Vector(-1,0,0)} end return {Hit=false} end
 CON.Bots.Drive(bot,cmd); assert(math.abs(cmd.forward)>1 and math.abs(cmd.side)>1, 'wall slide should alter world movement')
 
+-- Round-start countdown: human input is frozen by FL_FROZEN, but fake
+-- clients still receive a user command, so the movement axes and jump input
+-- must be cleared after Drive.
+bot.IsBot = function() return true end
+local savedDrive = CON.Bots.Drive
+CON.Bots.Drive = function( _, c )
+	c:SetForwardMove( 300 )
+	c:SetSideMove( 200 )
+	c:SetButtons( bit.bor( c:GetButtons(), IN_JUMP ) )
+end
+CON.RoundStartMovementLocked = function() return true end
+local lockedCmd = command()
+GM.StartCommand( GM, bot, lockedCmd )
+assert( lockedCmd.forward == 0 and lockedCmd.side == 0, 'round-start lock clears bot movement' )
+assert( bit.band( lockedCmd.buttons, IN_JUMP ) == 0, 'round-start lock clears bot jump input' )
+CON.RoundStartMovementLocked = function() return false end
+local freeCmd = command()
+GM.StartCommand( GM, bot, freeCmd )
+assert( freeCmd.forward == 300 and freeCmd.side == 200, 'bot movement resumes after the countdown' )
+CON.Bots.Drive = savedDrive
+CON.RoundStartMovementLocked = nil
+bot.IsBot = nil
+
 -- Simulate both command and periodic path rebuilds, without moving.
 trace=function() return {Hit=true,HitNormal=Vector(-1,0,0)} end
 bot.onground=true; state.target=nil; state.goalEnt={}; state.stuckGoal=nil; state.stuckCount=0; now=0

@@ -1,6 +1,6 @@
 -- Round-start lifecycle and spawn sequencing using the actual round function.
 local f=assert(io.open('gamemode/sv_gamemode.lua')); local s=f:read('*a'); f:close()
-local a=assert(s:find('function CON.PrepareRoundStart()',1,true)); local b=assert(s:find('function CON.EndRound(',a,true))
+local a=assert(s:find('-- Round-start movement lock',1,true)); local b=assert(s:find('function CON.EndRound(',a,true))
 local now=10; function CurTime() return now end
 local order={}; local function record(x) order[#order+1]=x end
 CFG={StartTickets=250,RoundTime=1500}; CON={TEAM_COMBINE=1,TEAM_RESISTANCE=2,Tickets={},Round={},

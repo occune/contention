@@ -1302,6 +1302,12 @@ function GM:StartCommand( ply, cmd )
 	if ply:IsBot() then
 		local profileStarted = botProfileClock()
 		CON.Bots.Drive( ply, cmd )
+		if CON.RoundStartMovementLocked and CON.RoundStartMovementLocked() then
+			-- FL_FROZEN covers human input. Fake clients still receive a user
+			-- command, so clear the movement axes and jump input explicitly.
+			cmd:ClearMovement()
+			cmd:SetButtons( bit.band( cmd:GetButtons(), bit.bnot( IN_JUMP ) ) )
+		end
 		recordBotProfile( "drive", profileStarted )
 	end
 end
