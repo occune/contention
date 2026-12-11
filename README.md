@@ -108,11 +108,11 @@ Both teams use the same four player classes.
 | Assault | Contention submachine gun, stock medical kit, stimulant | Heals teammates. |
 | Support | Contention AR2 and ammunition pack. Resistance adds bugbait; Combine picks a gunship call or a headcrab shell. | Resupply, air support, or antlion support. |
 | Engineer | Contention submachine gun or Contention shotgun, welding tool, RPG, turret kit | Repairs vehicles and turrets. Fires rockets at vehicles. Deploys a turret. |
-| Sniper | Combine: Contention sniper rifle (zoom). Resistance: crossbow. Respawn beacon kit. | Long-range fire and a temporary team spawn point. |
+| Sniper | Combine: Contention sniper rifle (zoom, blue laser sight). Resistance: crossbow. Respawn beacon kit. | Long-range fire and a temporary team spawn point. |
 
 All player classes also carry a pistol and a fragmentation grenade. The Combine Engineer uses the Combine shotgunner player skin.
 
-The turret kit, ammunition pack, and respawn beacon kit use the stock Half-Life 2 SLAM holding pose. The beacon is carried as a citizen radio and the ammunition pack as a supply crate. The deployed beacon also uses the citizen radio model. The Combine Sniper uses the HL2 Combine sniper world model in both the world and first person; the Resistance Sniper's crossbow sits in the primary weapon slot.
+The turret kit, ammunition pack, and respawn beacon kit use the stock Half-Life 2 SLAM holding pose. The beacon is carried as a citizen radio and the ammunition pack as a supply crate. The deployed beacon also uses the citizen radio model. The Combine Sniper uses the HL2 Combine sniper world model in both the world and first person, and projects HL2's blue sniper laser from the barrel to the aim point; the Resistance Sniper's crossbow sits in the primary weapon slot.
 
 ### Battle Points and Elite Classes
 

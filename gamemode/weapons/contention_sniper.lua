@@ -51,6 +51,17 @@ SWEP.ContentionReserve = 36
 
 SWEP.CanZoom = true
 
+-- Half-Life 2's Overwatch sniper paints a blue laser from the rifle to the
+-- target. The rifle has no muzzle attachment, so the beam starts at the
+-- barrel tip measured from the model's centred origin along its local -X
+-- axis. The dot uses the same sprites as the Half-Life 2 sniper.
+SWEP.LaserBeamMaterial = "effects/blueblacklargebeam"
+SWEP.LaserDotMaterial = "effects/blueblackflash"
+SWEP.LaserMuzzle = { x = -31, y = 0, z = 1.35 }
+SWEP.LaserRange = 8192
+SWEP.LaserBeamWidth = 2
+SWEP.LaserDotSize = 10
+
 function SWEP:Deploy()
 	local base = self.BaseClass
 	if isfunction( base and base.Deploy ) then
@@ -134,6 +145,47 @@ function SWEP:DrawWorldModel( flags )
 end
 
 SWEP.DrawWorldModelTranslucent = SWEP.DrawWorldModel
+
+local laserBeamMat
+local laserDotMat
+
+-- The viewmodel render matrix is still active in ViewModelDrawn, so the
+-- muzzle and the world trace endpoint project together with the rifle.
+function SWEP:GetLaserMuzzle( vm )
+	if not IsValid( vm ) then return end
+	local pos = vm:GetPos()
+	local ang = vm:GetAngles()
+	local muzzle = self.LaserMuzzle
+	return pos + ang:Forward() * muzzle.x + ang:Right() * muzzle.y + ang:Up() * muzzle.z
+end
+
+function SWEP:GetLaserTrace()
+	local ply = self:GetOwner()
+	if not IsValid( ply ) then return end
+	local start = ply:GetShootPos()
+	return util.TraceLine( {
+		start = start,
+		endpos = start + ply:GetAimVector() * self.LaserRange,
+		filter = ply,
+		mask = MASK_SHOT,
+	} )
+end
+
+function SWEP:ViewModelDrawn( vm )
+	local muzzle = self:GetLaserMuzzle( vm )
+	if not muzzle then return end
+	local trace = self:GetLaserTrace()
+	if not trace then return end
+
+	laserBeamMat = laserBeamMat or Material( self.LaserBeamMaterial )
+	laserDotMat = laserDotMat or Material( self.LaserDotMaterial )
+	render.SetMaterial( laserBeamMat )
+	render.DrawBeam( muzzle, trace.HitPos, self.LaserBeamWidth, 0, 1, Color( 255, 255, 255, 255 ) )
+	if trace.Hit then
+		render.SetMaterial( laserDotMat )
+		render.DrawSprite( trace.HitPos, self.LaserDotSize, self.LaserDotSize, Color( 255, 255, 255, 255 ) )
+	end
+end
 
 function SWEP:DrawHUD()
 	if ( self.zoomLevel or 0 ) == 0 then return end
