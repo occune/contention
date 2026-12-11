@@ -415,6 +415,33 @@ local function drawRoundClock( w )
 		"big", w / 2, 86 * s, Color( 241, 247, 251, 245 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
 end
 
+-- The round-start countdown banner. A dark rectangle keeps the timer and its
+-- instruction readable over bright or busy map geometry.
+local function drawCountdownBanner( w, h, remaining )
+	local titleY = math.max( h * 0.18, 130 )
+	local subtitleY = titleY + 30
+	local title = string.format( "ROUND STARTS IN %d", remaining )
+	local subtitle = "Both sides are full - prepare to deploy"
+
+	surface.SetFont( "DermaLarge" )
+	local titleW = surface.GetTextSize( title )
+	surface.SetFont( "DermaDefault" )
+	local subtitleW, subtitleH = surface.GetTextSize( subtitle )
+
+	local padX, padY = 26, 14
+	local boxW = math.max( titleW, subtitleW ) + padX * 2
+	local boxH = ( subtitleY + subtitleH + padY ) - ( titleY - padY )
+	local boxX, boxY = w / 2 - boxW / 2, titleY - padY
+
+	surface.SetDrawColor( 6, 11, 16, 190 )
+	surface.DrawRect( boxX, boxY, boxW, boxH )
+	surface.SetDrawColor( 255, 190, 90, 120 )
+	surface.DrawOutlinedRect( boxX, boxY, boxW, boxH )
+
+	draw.SimpleText( title, "DermaLarge", w / 2, titleY, Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
+	draw.SimpleText( subtitle, "DermaDefault", w / 2, subtitleY, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+end
+
 -- Local tactical map: north-up, centred on the player. The scale matches the
 -- mockup's 50 m / 40 px bar, so the full map covers roughly 335 m across.
 local MAP_UNITS_PER_PIXEL = 52.49 * 50 / 40
@@ -1010,8 +1037,7 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		local countdownEnd = GetGlobalFloat( "con_round_countdown", 0 )
 		if countdownEnd > 0 then
 			local remaining = math.max( math.ceil( countdownEnd - CurTime() ), 0 )
-			draw.SimpleText( string.format( "ROUND STARTS IN %d", remaining ), "DermaLarge", w / 2, math.max( h * 0.18, 130 ), Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
-			draw.SimpleText( "Both sides are full - prepare to deploy", "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+			drawCountdownBanner( w, h, remaining )
 		else
 			local need = GetGlobalInt( "con_wait_need", 10 )
 			local n1, n2 = 0, 0

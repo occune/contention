@@ -95,9 +95,22 @@ north.team=2; state.target=north
 trace=function(t) if t.mask==MASK_SOLID_BRUSHONLY then return {Hit=true,HitNormal=Vector(-1,0,0)} end return {Hit=false} end
 CON.Bots.Drive(bot,cmd); assert(math.abs(cmd.forward)>1 and math.abs(cmd.side)>1, 'wall slide should alter world movement')
 
--- Round-start countdown: human input is frozen by FL_FROZEN, but fake
--- clients still receive a user command, so the movement axes and jump input
--- must be cleared after Drive.
+-- Round-start countdown: the movement lock is look-only for humans and a
+-- command gate for fake clients. The real Drive must not read the forced
+-- standstill as a path failure and abandon the bot's objective.
+local lockState = { path = { Vector( 1000, 0, 0 ) }, pathAt = 1, pathJumps = {},
+	aimAng = Angle( 0, 0, 0 ), stuckCount = 2, stuckSince = now, stuckYaw = 0,
+	stuckAnchor = Vector( 0, 0, 0 ), goalEnt = {} }
+CON.Bots.bots[ bot ] = lockState
+CON.RoundStartMovementLocked = function() return true end
+local lockCmd = command()
+CON.Bots.Drive( bot, lockCmd )
+assert( lockState.stuckCount == 0 and lockState.stuckSince == nil,
+	'countdown hold clears stale stall tracking' )
+assert( lockCmd.forward == 0 and lockCmd.side == 0 and lockCmd.buttons == 0,
+	'countdown hold emits no bot command' )
+CON.Bots.bots[ bot ] = state
+
 bot.IsBot = function() return true end
 local savedDrive = CON.Bots.Drive
 CON.Bots.Drive = function( _, c )
@@ -105,7 +118,6 @@ CON.Bots.Drive = function( _, c )
 	c:SetSideMove( 200 )
 	c:SetButtons( bit.bor( c:GetButtons(), IN_JUMP ) )
 end
-CON.RoundStartMovementLocked = function() return true end
 local lockedCmd = command()
 GM.StartCommand( GM, bot, lockedCmd )
 assert( lockedCmd.forward == 0 and lockedCmd.side == 0, 'round-start lock clears bot movement' )
@@ -114,6 +126,24 @@ CON.RoundStartMovementLocked = function() return false end
 local freeCmd = command()
 GM.StartCommand( GM, bot, freeCmd )
 assert( freeCmd.forward == 300 and freeCmd.side == 200, 'bot movement resumes after the countdown' )
+
+-- The same gate clears a human command during the hold; the human camera is
+-- freed by the move-type lock in sv_gamemode, not by input at this layer.
+local human = actor( 1, Vector( 0, 0, 0 ) )
+human.IsBot = function() return false end
+CON.RoundStartMovementLocked = function() return true end
+local humanCmd = command()
+humanCmd:SetForwardMove( 250 )
+humanCmd:SetSideMove( -25 )
+humanCmd:SetButtons( bit.bor( IN_JUMP, IN_ATTACK ) )
+GM.StartCommand( GM, human, humanCmd )
+assert( humanCmd.forward == 0 and humanCmd.side == 0, 'round-start lock clears human movement' )
+assert( humanCmd.buttons == 0, 'round-start lock clears human input buttons' )
+CON.RoundStartMovementLocked = function() return false end
+local humanFree = command()
+humanFree:SetForwardMove( 250 )
+GM.StartCommand( GM, human, humanFree )
+assert( humanFree.forward == 250, 'human movement resumes after the countdown' )
 CON.Bots.Drive = savedDrive
 CON.RoundStartMovementLocked = nil
 bot.IsBot = nil

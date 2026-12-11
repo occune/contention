@@ -105,37 +105,46 @@ end
 
 -- Round-start movement lock ------------------------------------------------
 -- The countdown is a ready-up beat, not live play: combatants stand still
--- while the reload and voice presentation runs. Track only the players this
--- lock froze so an editor session or an admin freeze is never cleared by
--- accident.
-local roundStartFrozen = setmetatable( {}, { __mode = "k" } )
+-- while the reload and voice presentation runs. Humans keep a live camera
+-- because this lock parks the move type instead of setting FL_FROZEN. Track
+-- only the players this lock changed so an editor session or an admin freeze
+-- is never cleared by accident.
+--
+-- Bots never receive FL_FROZEN. Fake clients still run their user command, so
+-- the command gate in GM:StartCommand keeps them planted; a bot that was
+-- never frozen cannot stay frozen after the countdown.
+local roundStartLocked = setmetatable( {}, { __mode = "k" } )
 
 function CON.RoundStartMovementLocked()
         return CON.Round.state == 0 and CON.Round.prepared
                 and ( CON.Round.countdownEnd or 0 ) > CurTime()
 end
 
-function CON.FreezeForRoundStart( ply )
+function CON.LockForRoundStart( ply )
         if not IsValid( ply ) or not CON.RoundStartMovementLocked() then return false end
         if not CON.IsCombatTeam( ply:Team() ) or not ply:Alive() then return false end
         if ply:GetNWBool( "con_editing", false ) then return false end
-        roundStartFrozen[ ply ] = true
-        ply:Freeze( true )
-        -- Freeze blocks new input but does not cancel momentum already in the
-        -- hull. Player:SetVelocity is additive, so send back the horizontal
-        -- velocity; vertical motion stays so an airborne player still falls.
+        -- Cancel momentum already in the hull so the release does not sling
+        -- the player forward. Player:SetVelocity is additive, so send back
+        -- only the horizontal velocity.
         local vel = ply:GetVelocity()
         ply:SetVelocity( -Vector( vel.x, vel.y, 0 ) )
+        if ply:IsBot() then return false end
+        if roundStartLocked[ ply ] == nil then
+                roundStartLocked[ ply ] = ply:GetMoveType()
+        end
+        ply:SetMoveType( MOVETYPE_NONE )
         return true
 end
 
-function CON.UnfreezeRoundStartPlayers()
-        for ply in pairs( roundStartFrozen ) do
-                roundStartFrozen[ ply ] = nil
-                -- A player who started an editor session during the countdown
-                -- is owned by that session now; its own release unfreezes them.
-                if IsValid( ply ) and not ply:GetNWBool( "con_editing", false ) then
-                        ply:Freeze( false )
+function CON.UnlockRoundStartPlayers()
+        for ply, moveType in pairs( roundStartLocked ) do
+                roundStartLocked[ ply ] = nil
+                -- A dead or editing player is owned by another state now; its
+                -- own respawn or editor release restores movement.
+                if IsValid( ply ) and ply:Alive()
+                        and not ply:GetNWBool( "con_editing", false ) then
+                        ply:SetMoveType( moveType or MOVETYPE_WALK )
                 end
         end
 end
@@ -184,7 +193,7 @@ function CON.StartRound( prepared )
         SetGlobalFloat( "con_round_endat", CurTime() + CFG.RoundTime )
         SetGlobalFloat( "con_round_countdown", 0 )
         SetGlobalInt( "con_round_winner", 0 )
-        CON.UnfreezeRoundStartPlayers()
+        CON.UnlockRoundStartPlayers()
 
         if prepared then
                 -- Bots cannot click deploy. The reset already ran before the
@@ -268,7 +277,7 @@ function CON.CancelRoundCountdown()
         if ( CON.Round.countdownEnd or 0 ) <= 0 then return false end
         CON.Round.countdownEnd = 0
         SetGlobalFloat( "con_round_countdown", 0 )
-        CON.UnfreezeRoundStartPlayers()
+        CON.UnlockRoundStartPlayers()
         CON.ChatAll( "Round countdown cancelled - waiting for players again." )
         return true
 end
@@ -289,7 +298,7 @@ function CON.WaitForRound()
         CON.UpdateTicketGlobals()
         -- Re-entering the waiting hold always releases a stale ready-up lock
         -- (for example when an admin restarts the wait during a countdown).
-        CON.UnfreezeRoundStartPlayers()
+        CON.UnlockRoundStartPlayers()
 
         local announced = 0
         timer.Remove( "contention_roundwait" )
@@ -605,7 +614,7 @@ function CON.PlayRoundStartPresentation()
                 if IsValid( ply ) and ply:Alive() and CON.IsCombatTeam( ply:Team() )
                         and not ply:GetNWBool( "con_editing", false ) then
                         CON.SelectPrimaryWeapon( ply )
-                        CON.FreezeForRoundStart( ply )
+                        CON.LockForRoundStart( ply )
                         players[ #players + 1 ] = ply
                 end
         end
@@ -815,8 +824,8 @@ function GM:PlayerSpawn( ply )
         ply.conSpawnChosen = nil
 
         -- A player who deploys during the countdown joins the ready-up hold
-        -- frozen with everyone else.
-        CON.FreezeForRoundStart( ply )
+        -- with everyone else.
+        CON.LockForRoundStart( ply )
         hook.Run( "ContentionPlayerSpawned", ply )
 end
 

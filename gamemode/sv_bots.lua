@@ -976,6 +976,16 @@ function CON.Bots.Drive( ply, cmd )
 	local state = CON.Bots.bots[ ply ]
 	cmd:ClearButtons()
 	cmd:ClearMovement()
+	if CON.RoundStartMovementLocked and CON.RoundStartMovementLocked() then
+		-- The countdown parks bots deliberately. Their zero speed is not a
+		-- path failure, so the stuck handler must not abandon objectives or
+		-- the bots open the round avoiding their capture points.
+		if state then
+			state.stuckSince, state.stuckYaw, state.stuckAnchor = nil, nil, nil
+			state.stuckCount = 0
+		end
+		return
+	end
 	if not state or not ply:Alive() then return end
 
 	-- Vehicle riding and boarding own the command while they are active.
@@ -1302,13 +1312,14 @@ function GM:StartCommand( ply, cmd )
 	if ply:IsBot() then
 		local profileStarted = botProfileClock()
 		CON.Bots.Drive( ply, cmd )
-		if CON.RoundStartMovementLocked and CON.RoundStartMovementLocked() then
-			-- FL_FROZEN covers human input. Fake clients still receive a user
-			-- command, so clear the movement axes and jump input explicitly.
-			cmd:ClearMovement()
-			cmd:SetButtons( bit.band( cmd:GetButtons(), bit.bnot( IN_JUMP ) ) )
-		end
 		recordBotProfile( "drive", profileStarted )
+	end
+	if CON.RoundStartMovementLocked and CON.RoundStartMovementLocked() then
+		-- The ready-up hold is look-only for everyone: humans are parked by
+		-- move type, bots by the command gate, and nobody fires during the
+		-- countdown.
+		cmd:ClearMovement()
+		cmd:ClearButtons()
 	end
 end
 

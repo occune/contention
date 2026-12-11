@@ -10,11 +10,11 @@ function CurTime() return now end
 local globals = {}
 function SetGlobalFloat( key, value ) globals[ key ] = value end
 CFG = { RoundStartCountdown = 10 }
-local messages, events, unfreezes = {}, {}, 0
+local messages, events, unlocks = {}, {}, 0
 CON = {
 	Round = { state = 0 },
 	ChatAll = function( msg ) messages[ #messages + 1 ] = msg end,
-	UnfreezeRoundStartPlayers = function() unfreezes = unfreezes + 1 end,
+	UnlockRoundStartPlayers = function() unlocks = unlocks + 1 end,
 }
 hook = { Run = function( name, length ) events[ #events + 1 ] = { name, length } end }
 
@@ -37,9 +37,9 @@ assert( globals.con_round_countdown == 0 and CON.Round.countdownEnd == 0,
 	'cancelling clears both the global and the round state' )
 assert( #messages == 2 and messages[ 2 ]:find( 'cancelled', 1, true ),
 	'chat announces the cancellation' )
-assert( unfreezes == 1, 'cancelling the countdown releases the movement lock' )
+assert( unlocks == 1, 'cancelling the countdown releases the movement lock' )
 assert( CON.CancelRoundCountdown() == false, 'an idle hold has nothing to cancel' )
-assert( unfreezes == 1, 'an idle hold does not touch the movement lock' )
+assert( unlocks == 1, 'an idle hold does not touch the movement lock' )
 
 -- A zero-length configured countdown skips straight to the round: Begin
 -- returns false so the waiter opens the round instead of arming a timer.
