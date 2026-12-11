@@ -103,15 +103,18 @@ function CON.CleanupDynamic()
         end
 end
 
-function CON.StartRound()
+-- Reset the match into the pre-round hold without opening it. The countdown
+-- runs after this reset so every live combatant is already on the fresh
+-- loadout with the primary in hand while the start presentation plays.
+function CON.PrepareRoundStart()
         bleedAccum = 0
         CON.CleanupDynamic()
         CON.Tickets[ CON.TEAM_COMBINE ] = CFG.StartTickets
         CON.Tickets[ CON.TEAM_RESISTANCE ] = CFG.StartTickets
         CON.UpdateTicketGlobals()
-        CON.Round = { state = 1, startedAt = CurTime(), winner = 0, overAt = 0 }
-        SetGlobalInt( "con_round_state", 1 )
-        SetGlobalFloat( "con_round_endat", CurTime() + CFG.RoundTime )
+        CON.Round = { state = 0, startedAt = 0, winner = 0, overAt = 0, countdownEnd = 0, prepared = true }
+        SetGlobalInt( "con_round_state", 0 )
+        SetGlobalFloat( "con_round_endat", 0 )
         SetGlobalFloat( "con_round_countdown", 0 )
         SetGlobalInt( "con_round_winner", 0 )
         CON.ResetFlags()
@@ -134,6 +137,28 @@ function CON.StartRound()
                 -- Battle Points and elite selections belong to one round.
                 if CON.ClearEliteState then CON.ClearEliteState( ply, true ) end
                 if CON.IsCombatTeam( ply:Team() ) and ( ply:IsBot() or ( ply:Alive() and not ply.conAwaitFirstDeploy ) ) then ply:Spawn() end
+        end
+end
+
+function CON.StartRound( prepared )
+        if not prepared then CON.PrepareRoundStart() end
+        CON.Round = { state = 1, startedAt = CurTime(), winner = 0, overAt = 0 }
+        SetGlobalInt( "con_round_state", 1 )
+        SetGlobalFloat( "con_round_endat", CurTime() + CFG.RoundTime )
+        SetGlobalFloat( "con_round_countdown", 0 )
+        SetGlobalInt( "con_round_winner", 0 )
+
+        if prepared then
+                -- Bots cannot click deploy. The reset already ran before the
+                -- countdown, so a bot that died during it would otherwise
+                -- open the round as a corpse. The old reset respawned every
+                -- bot at open; keep that guarantee for the dead ones without
+                -- teleporting the bots that survived.
+                for _, ply in ipairs( player.GetAll() ) do
+                        if ply:IsBot() and not ply:Alive() and CON.IsCombatTeam( ply:Team() ) then
+                                ply:Spawn()
+                        end
+                end
         end
 
         CON.ChatAll( "Conquest started! Capture and hold control points to bleed the enemy tickets." )
@@ -242,7 +267,8 @@ function CON.WaitForRound()
                         CON.Round.countdownEnd = 0
                         SetGlobalFloat( "con_round_countdown", 0 )
                         timer.Remove( "contention_roundwait" )
-                        CON.StartRound()
+                        -- The match was already reset before the countdown.
+                        CON.StartRound( true )
                         return
                 end
                 if not ready then
@@ -255,10 +281,13 @@ function CON.WaitForRound()
                         end
                         return
                 end
-                if not CON.BeginRoundCountdown() then
+                if not CON.Round.prepared then CON.PrepareRoundStart() end
+                if CON.BeginRoundCountdown() then
+                        CON.PlayRoundStartPresentation()
+                else
                         -- A zero-length configured countdown opens at once.
                         timer.Remove( "contention_roundwait" )
-                        CON.StartRound()
+                        CON.StartRound( true )
                 end
         end )
 end
@@ -495,6 +524,53 @@ function CON.GiveLoadout( ply )
         end
 
         if primary then ply:SelectWeapon( primary ) end
+end
+
+-- Put the acting primary back in the player's hands. This is the same order
+-- GiveLoadout uses (chosen engineer primary or selected faction gadget first),
+-- so a player who was holding a sidearm during warmup starts the countdown
+-- with the weapon they will actually fight with.
+function CON.SelectPrimaryWeapon( ply )
+        if not IsValid( ply ) or not ply:Alive() then return false end
+        local classId = CON.GetEffectiveClassId( ply )
+        for _, wepClass in ipairs( CON.OrderLoadout( classId, ply:Team(), ply.conPrim, ply.conSupportGadget ) ) do
+                local wep = ply.GetWeapon and ply:GetWeapon( wepClass ) or nil
+                if IsValid( wep ) then
+                        ply:SelectWeapon( wepClass )
+                        return true
+                end
+        end
+        return false
+end
+
+-- The countdown presentation: primary in hand, then one cosmetic reload
+-- gesture. The gesture is third-person only and uses the active weapon's
+-- hold type, so it is purely visual. The presentation hook after the reload
+-- beat lets sv_voice.lua cue the match-start lines in the intended order.
+local roundStartSerial = 0
+function CON.PlayRoundStartPresentation()
+        roundStartSerial = roundStartSerial + 1
+        local serial = roundStartSerial
+        local players = {}
+        for _, ply in ipairs( player.GetAll() ) do
+                if IsValid( ply ) and ply:Alive() and CON.IsCombatTeam( ply:Team() )
+                        and not ply:GetNWBool( "con_editing", false ) then
+                        CON.SelectPrimaryWeapon( ply )
+                        players[ #players + 1 ] = ply
+                end
+        end
+        if not ( timer and timer.Simple ) then return end
+        timer.Simple( 0.5, function()
+                if serial ~= roundStartSerial or CON.Round.state ~= 0 then return end
+                if ( CON.Round.countdownEnd or 0 ) <= CurTime() then return end
+                for _, ply in ipairs( players ) do
+                        if IsValid( ply ) and ply:Alive() and not ply:GetNWBool( "con_editing", false )
+                                and CON.ReloadAnim then
+                                CON.ReloadAnim( ply )
+                        end
+                end
+                hook.Run( "ContentionRoundStartPresentation" )
+        end )
 end
 
 -- Shared NPC-to-vehicle relation rule. The turret, the air support, and the

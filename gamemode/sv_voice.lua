@@ -487,7 +487,9 @@ function Voice.Countdown()
 	end )
 end
 
-hook.Add( "ContentionRoundCountdown", "contention_voice_countdown", function()
+-- The countdown presentation runs after the primary-in-hand and cosmetic
+-- reload beat, so the dispatch broadcast follows the reload animation.
+hook.Add( "ContentionRoundStartPresentation", "contention_voice_countdown", function()
 	Voice.Countdown()
 end )
 
