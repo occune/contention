@@ -1,6 +1,7 @@
 -- The Combine Sniper projects Half-Life 2's blue sniper laser: npc_sniper's
--- thin bluelaser1 beam from the barrel tip to the aim point, with a
--- blueblackflash dot where the shot lands.
+-- thin bluelaser1 beam to the aim point, with a blueblackflash dot where the
+-- shot lands. In first person HL2's beam leaves the scope's front lens; the
+-- world model keeps its barrel-tip emitter for other players.
 CLIENT = true
 SERVER = false
 function AddCSLuaFile() end
@@ -56,6 +57,9 @@ function Material( path )
 end
 function Color( r, g, b, a ) return { r = r, g = g, b = b, a = a } end
 
+local now = 0
+function CurTime() return now end
+
 local traceArgs
 util = {
 	TraceLine = function( args )
@@ -102,7 +106,11 @@ assert( SWEP.LaserBeamColor.r == 0 and SWEP.LaserBeamColor.g == 100
 assert( SWEP.LaserBeamWidth > 0 and SWEP.LaserDotSize > 0,
 	"the laser needs a visible beam and dot" )
 assert( SWEP.LaserMuzzle.x < 0 and SWEP.LaserMuzzle.x > -40,
-	"the muzzle sits at the rifle's front, not its centre" )
+	"the third-person muzzle sits at the barrel tip" )
+-- HL2's first-person beam leaves the front of the scope, above the barrel.
+assert( SWEP.FirstPersonLaserMuzzle.x > -4 and SWEP.FirstPersonLaserMuzzle.x < 4
+	and SWEP.FirstPersonLaserMuzzle.z > 5 and SWEP.FirstPersonLaserMuzzle.z < 9,
+	"the first-person beam starts at the scope's front face" )
 
 local eyePos = Vector( 100, 200, 300 )
 local eyeAng = Angle( 10, 30, 0 )
@@ -121,17 +129,18 @@ local vm = {
 	GetAngles = function() return vmAng end,
 }
 
-local muzzle = SWEP.LaserMuzzle
-local expectedMuzzle = vmPos + vmAng:Forward() * muzzle.x
-	+ vmAng:Right() * muzzle.y + vmAng:Up() * muzzle.z
+local viewMuzzle = SWEP.FirstPersonLaserMuzzle
+local expectedMuzzle = vmPos + vmAng:Forward() * viewMuzzle.x
+	+ vmAng:Right() * viewMuzzle.y + vmAng:Up() * viewMuzzle.z
 assert( nearVec( SWEP:GetLaserMuzzle( vm ), expectedMuzzle ),
-	"the laser muzzle follows the viewmodel transform" )
+	"the first-person beam follows the viewmodel transform" )
 
 SWEP.zoomLevel = 0
 SWEP:ViewModelDrawn( vm )
 
 assert( beam, "a deployed sniper always draws its blue laser" )
-assert( nearVec( beam.start, expectedMuzzle ), "the beam starts at the rifle muzzle" )
+assert( nearVec( beam.start, expectedMuzzle ),
+	"the first-person beam starts at the scope's front face" )
 assert( beam.mat == materials[ "effects/bluelaser1" ],
 	"the beam uses the npc_sniper bluelaser1 material" )
 assert( beam.width == SWEP.LaserBeamWidth, "the beam uses the configured width" )
@@ -176,7 +185,37 @@ SWEP:ViewModelDrawn( vm )
 assert( not beam and not dot, "no owner means no laser" )
 SWEP.GetOwner = oldGetOwner
 
--- The scope hides the first-person beam: at a narrow FOV a muzzle-to-target
+-- Releasing the last zoom level starts the FOV return. Drawing the beam
+-- while the lens is still narrow flashbangs the screen, so it stays hidden
+-- until the transition finishes.
+now = 100
+SWEP.BaseClass = { SecondaryAttack = function() end }
+ply.SetFOV = function( _, fov ) ply.fov = fov end
+ply.EmitSound = function() end
+SWEP.zoomLevel = 2
+SWEP:SecondaryAttack()
+assert( SWEP.zoomLevel == 0 and ply.fov == 0,
+	"the last zoom step returns to the normal FOV" )
+assert( near( SWEP.laserResumeAt, now + 0.25 ),
+	"zooming out delays the first-person laser" )
+beam, dot = nil, nil
+SWEP:ViewModelDrawn( vm )
+assert( not beam and not dot, "the beam is hidden while the FOV returns" )
+now = now + 0.26
+SWEP:ViewModelDrawn( vm )
+assert( beam and dot, "the beam returns after the FOV transition" )
+
+-- Reloading while scoped also returns the FOV, so it takes the same guard.
+now = 200
+SWEP.BaseClass.Reload = function() end
+SWEP.zoomLevel = 1
+SWEP:Reload()
+assert( SWEP.zoomLevel == 0 and ply.fov == 0,
+	"reloading drops the scope back to the normal FOV" )
+assert( near( SWEP.laserResumeAt, now + 0.25 ),
+	"reloading while scoped delays the first-person laser" )
+
+-- The scope hides the first-person beam: at a narrow FOV a scope-to-target
 -- beam crosses the whole lens and washes it out.
 SWEP.zoomLevel = 1
 beam, dot = nil, nil
@@ -208,8 +247,9 @@ remoteOwner.GetActiveWeapon = function() return remote end
 
 local worldPos = handPos + remoteAng:Forward() * 16 + remoteAng:Up() * 4
 local worldAng = Angle( -remoteAng.p, remoteAng.y + 180, -remoteAng.r )
-local expectedWorldMuzzle = worldPos + worldAng:Forward() * muzzle.x
-	+ worldAng:Right() * muzzle.y + worldAng:Up() * muzzle.z
+local worldMuzzle = SWEP.LaserMuzzle
+local expectedWorldMuzzle = worldPos + worldAng:Forward() * worldMuzzle.x
+	+ worldAng:Right() * worldMuzzle.y + worldAng:Up() * worldMuzzle.z
 assert( nearVec( remote:GetWorldLaserMuzzle( remoteOwner ), expectedWorldMuzzle ),
 	"the third-person laser starts at the world-model muzzle" )
 

@@ -54,16 +54,25 @@ SWEP.CanZoom = true
 -- Half-Life 2's Overwatch sniper paints a thin blue laser from the rifle to
 -- the target. npc_sniper uses effects/bluelaser1 with a 0 100 255 beam
 -- colour; effects/blueblacklargebeam is the Strider's much wider cannon
--- beam, not the sniper's sight. The rifle has no muzzle attachment, so the
--- beam starts at the barrel tip measured from the model's centred origin
--- along its local -X axis.
+-- beam, not the sniper's sight. The rifle has no muzzle attachment, so these
+-- offsets are measured from the model's centred origin. Local +X points from
+-- the muzzle to the stock.
 SWEP.LaserBeamMaterial = "effects/bluelaser1"
 SWEP.LaserDotMaterial = "effects/blueblackflash"
 SWEP.LaserBeamColor = { r = 0, g = 100, b = 255 }
+-- Other clients see the beam leave the world model's barrel tip.
 SWEP.LaserMuzzle = { x = -31, y = 0, z = 1.35 }
+-- In first person HL2's beam leaves the front of the scope, not the barrel.
+-- The scope face is the high cluster at local x 0..2, z ~6.3.
+SWEP.FirstPersonLaserMuzzle = { x = 1.5, y = 0, z = 6.3 }
 SWEP.LaserRange = 8192
 SWEP.LaserBeamWidth = 1
 SWEP.LaserDotSize = 10
+
+-- The FOV change takes up to 0.2 s. Re-drawing the first-person beam while
+-- the lens is still narrow turns the additive beam into a full-screen flash,
+-- so keep it hidden through the whole transition after a zoom-out.
+local LASER_RESUME_DELAY = 0.25
 
 -- Draw the scope mask directly instead of relying on the stock scope
 -- texture, whose texture ID and elliptical lens do not render consistently.
@@ -82,6 +91,7 @@ function SWEP:Deploy()
 		base.Deploy( self )
 	end
 	self.zoomLevel = 0
+	self.laserResumeAt = CurTime() + LASER_RESUME_DELAY
 	return true
 end
 
@@ -95,7 +105,9 @@ end
 
 function SWEP:Reload()
 	local ply = self:GetOwner()
+	local wasZoomed = ( self.zoomLevel or 0 ) > 0
 	self.zoomLevel = 0
+	if wasZoomed then self.laserResumeAt = CurTime() + LASER_RESUME_DELAY end
 	if IsValid( ply ) then ply:SetFOV( 0, 0.2 ) end
 	self.BaseClass.Reload( self )
 end
@@ -106,6 +118,7 @@ function SWEP:SecondaryAttack()
 	if not IsValid( ply ) then return end
 	local oldZoom = self.zoomLevel or 0
 	self.zoomLevel = ( oldZoom + 1 ) % 3
+	self.laserResumeAt = CurTime() + LASER_RESUME_DELAY
 	local fovs = { 0, 40, 18 }
 	ply:SetFOV( fovs[ self.zoomLevel + 1 ], 0.18 )
 	local zoomSound = ( self.zoomLevel == 0 or self.zoomLevel < oldZoom )
@@ -170,12 +183,12 @@ local laserBeamMat
 local laserDotMat
 
 -- The viewmodel render matrix is still active in ViewModelDrawn, so the
--- muzzle and the world trace endpoint project together with the rifle.
+-- scope emitter and the world trace endpoint project together with the rifle.
 function SWEP:GetLaserMuzzle( vm )
 	if not IsValid( vm ) then return end
 	local pos = vm:GetPos()
 	local ang = vm:GetAngles()
-	local muzzle = self.LaserMuzzle
+	local muzzle = self.FirstPersonLaserMuzzle
 	return pos + ang:Forward() * muzzle.x + ang:Right() * muzzle.y + ang:Up() * muzzle.z
 end
 
@@ -223,9 +236,11 @@ function SWEP:DrawThirdPersonLaser()
 end
 
 function SWEP:ViewModelDrawn( vm )
-	-- While scoped, a beam drawn from the viewmodel muzzle passes through
-	-- the entire lens and washes out the view. The reticle is the aim aid.
+	-- While scoped, a beam drawn from the viewmodel passes through the
+	-- entire lens and washes out the view. Keep it hidden until the FOV has
+	-- fully returned after a zoom-out for the same reason.
 	if ( self.zoomLevel or 0 ) > 0 then return end
+	if ( self.laserResumeAt or 0 ) > CurTime() then return end
 
 	local muzzle = self:GetLaserMuzzle( vm )
 	if not muzzle then return end
