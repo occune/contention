@@ -239,9 +239,19 @@ end
 
 -- Minimum team population -----------------------------------------------------
 -- The round countdown (RoundTime) must not start until BOTH teams have at
--- least MinPlayersPerTeam combat players - humans and bots count alike, since
--- NextBot bots occupy real player slots. The requirement is clamped to what
--- the server can actually hold so a small-slot server is never locked out.
+-- least con_quota combat players - humans and bots count alike, since NextBot
+-- bots occupy real player slots. The requirement is clamped to what the
+-- server can actually hold so a small-slot server is never locked out.
+local roundQuota = CreateConVar( "con_quota", tostring( CFG.MinPlayersPerTeam or 10 ),
+        FCVAR_ARCHIVE + FCVAR_NOTIFY,
+        "Combat players each team needs before the round countdown starts", 1, 64 )
+
+function CON.GetRoundQuota()
+        local requested = math.max( roundQuota:GetInt(), 1 )
+        local capacity = math.max( 1, math.floor( ( game.MaxPlayers() - 2 ) / 2 ) )
+        return math.min( requested, capacity )
+end
+
 function CON.CountCombatTeam( teamId )
         local n = 0
         for _, ply in ipairs( player.GetAll() ) do
@@ -251,7 +261,7 @@ function CON.CountCombatTeam( teamId )
 end
 
 function CON.TeamsReadyForRound()
-        local need = math.min( CFG.MinPlayersPerTeam or 10, math.max( 1, math.floor( ( game.MaxPlayers() - 2 ) / 2 ) ) )
+        local need = CON.GetRoundQuota()
         SetGlobalInt( "con_wait_need", need )
         for _, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
                 if CON.CountCombatTeam( teamId ) < need then return false end

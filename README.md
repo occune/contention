@@ -45,7 +45,7 @@ Bots select capture points and respawn automatically. They use navigation mesh r
 ## Round Flow
 
 - `con_restart` is an admin override. It bypasses the player minimum, but still runs the ten-second countdown and start presentation.
-- The round timer waits for both teams. Each team must have at least 10 combat players. Humans and bots count. The requirement is clamped on small servers.
+- The round timer waits for both teams. Each team must have at least `con_quota` combat players (10 by default). Humans and bots count. Change the server setting at any time; the same count applies to both teams. The requirement is clamped on small servers.
 - When both sides are full, the match resets: tickets and capture points are restored, and live combatants respawn with their primary weapon selected.
 - A ten-second countdown then starts. The HUD shows the remaining seconds on a dark banner, and a short tick plays for each of the last five. Movement and weapon input are locked while the countdown runs but the camera still turns: players play a cosmetic reload gesture, one fighter per team calls a rally line, and the Overwatch dispatcher broadcasts an order line to both sides so every player hears it.
 - If a team drops below the requirement during the countdown, the countdown is cancelled, movement unlocks, and the WAITING FOR PLAYERS banner returns.
