@@ -5,6 +5,7 @@
 CLIENT = true
 SERVER = false
 function AddCSLuaFile() end
+hook = { Add = function() end }
 
 local screenW, screenH = 1600, 900
 function ScrW() return screenW end

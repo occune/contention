@@ -6,6 +6,7 @@
 CLIENT = true
 function AddCSLuaFile() end
 function IsValid( ent ) return ent ~= nil end
+hook = { Add = function() end }
 
 local vec = {}
 vec.__index = vec

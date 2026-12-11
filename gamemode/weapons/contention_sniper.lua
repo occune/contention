@@ -131,13 +131,9 @@ if CLIENT then
 local WORLD_GRIP_FORWARD = 16
 local WORLD_GRIP_UP = 4
 
-function SWEP:DrawWorldModel( flags )
-	local owner = self:GetOwner()
-	if not IsValid( owner ) then
-		self:DrawModel( flags )
-		return
-	end
-
+-- The world model and its laser share this transform so the beam always
+-- starts at the visible rifle muzzle, including on other clients.
+function SWEP:GetWorldModelTransform( owner )
 	local aim = owner:EyeAngles()
 	local gripPos
 	local attachment = owner:LookupAttachment( "anim_attachment_RH" )
@@ -150,7 +146,17 @@ function SWEP:DrawWorldModel( flags )
 	end
 
 	local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * WORLD_GRIP_UP
-	local ang = Angle( -aim.p, aim.y + 180, -aim.r )
+	return pos, Angle( -aim.p, aim.y + 180, -aim.r )
+end
+
+function SWEP:DrawWorldModel( flags )
+	local owner = self:GetOwner()
+	if not IsValid( owner ) then
+		self:DrawModel( flags )
+		return
+	end
+
+	local pos, ang = self:GetWorldModelTransform( owner )
 	self:SetRenderOrigin( pos )
 	self:SetRenderAngles( ang )
 	self:DrawModel( flags )
@@ -173,6 +179,12 @@ function SWEP:GetLaserMuzzle( vm )
 	return pos + ang:Forward() * muzzle.x + ang:Right() * muzzle.y + ang:Up() * muzzle.z
 end
 
+function SWEP:GetWorldLaserMuzzle( owner )
+	local pos, ang = self:GetWorldModelTransform( owner )
+	local muzzle = self.LaserMuzzle
+	return pos + ang:Forward() * muzzle.x + ang:Right() * muzzle.y + ang:Up() * muzzle.z
+end
+
 function SWEP:GetLaserTrace()
 	local ply = self:GetOwner()
 	if not IsValid( ply ) then return end
@@ -185,23 +197,56 @@ function SWEP:GetLaserTrace()
 	} )
 end
 
+local function drawLaser( wep, muzzle, trace )
+	laserBeamMat = laserBeamMat or Material( wep.LaserBeamMaterial )
+	laserDotMat = laserDotMat or Material( wep.LaserDotMaterial )
+	local beamColor = wep.LaserBeamColor
+	render.SetMaterial( laserBeamMat )
+	render.DrawBeam( muzzle, trace.HitPos, wep.LaserBeamWidth, 0, 1,
+		Color( beamColor.r, beamColor.g, beamColor.b, 255 ) )
+	if trace.Hit then
+		render.SetMaterial( laserDotMat )
+		render.DrawSprite( trace.HitPos, wep.LaserDotSize, wep.LaserDotSize, Color( 255, 255, 255, 255 ) )
+	end
+end
+
+-- Other clients draw the beam from the visible world-model muzzle. The
+-- owning client uses ViewModelDrawn in first person, so this skips the
+-- local player unless they are in third person.
+function SWEP:DrawThirdPersonLaser()
+	local ply = self:GetOwner()
+	if not IsValid( ply ) then return end
+	local muzzle = self:GetWorldLaserMuzzle( ply )
+	local trace = self:GetLaserTrace()
+	if not muzzle or not trace then return end
+	drawLaser( self, muzzle, trace )
+end
+
 function SWEP:ViewModelDrawn( vm )
+	-- While scoped, a beam drawn from the viewmodel muzzle passes through
+	-- the entire lens and washes out the view. The reticle is the aim aid.
+	if ( self.zoomLevel or 0 ) > 0 then return end
+
 	local muzzle = self:GetLaserMuzzle( vm )
 	if not muzzle then return end
 	local trace = self:GetLaserTrace()
 	if not trace then return end
-
-	laserBeamMat = laserBeamMat or Material( self.LaserBeamMaterial )
-	laserDotMat = laserDotMat or Material( self.LaserDotMaterial )
-	local beamColor = self.LaserBeamColor
-	render.SetMaterial( laserBeamMat )
-	render.DrawBeam( muzzle, trace.HitPos, self.LaserBeamWidth, 0, 1,
-		Color( beamColor.r, beamColor.g, beamColor.b, 255 ) )
-	if trace.Hit then
-		render.SetMaterial( laserDotMat )
-		render.DrawSprite( trace.HitPos, self.LaserDotSize, self.LaserDotSize, Color( 255, 255, 255, 255 ) )
-	end
+	drawLaser( self, muzzle, trace )
 end
+
+hook.Add( "PostDrawTranslucentRenderables", "contention_sniper_lasers", function( bDepth, bSkybox )
+	if bDepth or bSkybox then return end
+	local lp = LocalPlayer()
+	local localThirdPerson = IsValid( lp ) and lp:ShouldDrawLocalPlayer()
+	for _, ply in ipairs( player.GetAll() ) do
+		if IsValid( ply ) and ply:Alive() and ( ply ~= lp or localThirdPerson ) then
+			local wep = ply:GetActiveWeapon()
+			if IsValid( wep ) and wep.DrawThirdPersonLaser then
+				wep:DrawThirdPersonLaser()
+			end
+		end
+	end
+end )
 
 function SWEP:DrawHUD()
 	if ( self.zoomLevel or 0 ) == 0 then return end

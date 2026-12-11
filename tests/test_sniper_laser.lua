@@ -7,6 +7,9 @@ function AddCSLuaFile() end
 function IsValid( ent ) return ent ~= nil end
 MASK_SHOT = 1
 
+local renderHooks = {}
+hook = { Add = function( name, id, fn ) renderHooks[ name .. "/" .. id ] = fn end }
+
 local vec = {}
 vec.__index = vec
 function vec.__add( a, b ) return setmetatable( { x = a.x + b.x, y = a.y + b.y, z = a.z + b.z }, vec ) end
@@ -172,5 +175,83 @@ SWEP.GetOwner = function() return nil end
 SWEP:ViewModelDrawn( vm )
 assert( not beam and not dot, "no owner means no laser" )
 SWEP.GetOwner = oldGetOwner
+
+-- The scope hides the first-person beam: at a narrow FOV a muzzle-to-target
+-- beam crosses the whole lens and washes it out.
+SWEP.zoomLevel = 1
+beam, dot = nil, nil
+SWEP:ViewModelDrawn( vm )
+assert( not beam and not dot, "the scoped view hides the first-person laser" )
+SWEP.zoomLevel = 0
+
+-- Every client draws a remote sniper's beam from its visible world-model
+-- muzzle, not just the owner's viewmodel.
+local handPos = Vector( 90, 210, 290 )
+local remoteEyePos = Vector( 100, 200, 300 )
+local remoteAng = Angle( -15, 70, 3 )
+local remoteAim = remoteAng:Forward()
+local remoteOwner = {
+	GetShootPos = function() return remoteEyePos end,
+	EyePos = function() return remoteEyePos end,
+	EyeAngles = function() return remoteAng end,
+	GetAimVector = function() return remoteAim end,
+	LookupAttachment = function( _, name )
+		assert( name == "anim_attachment_RH", "the world laser uses the right hand" )
+		return 1
+	end,
+	GetAttachment = function() return { Pos = handPos, Ang = remoteAng } end,
+	Alive = function() return true end,
+}
+local remote = setmetatable( { owner = remoteOwner }, { __index = SWEP } )
+remote.GetOwner = function() return remoteOwner end
+remoteOwner.GetActiveWeapon = function() return remote end
+
+local worldPos = handPos + remoteAng:Forward() * 16 + remoteAng:Up() * 4
+local worldAng = Angle( -remoteAng.p, remoteAng.y + 180, -remoteAng.r )
+local expectedWorldMuzzle = worldPos + worldAng:Forward() * muzzle.x
+	+ worldAng:Right() * muzzle.y + worldAng:Up() * muzzle.z
+assert( nearVec( remote:GetWorldLaserMuzzle( remoteOwner ), expectedWorldMuzzle ),
+	"the third-person laser starts at the world-model muzzle" )
+
+beam, dot = nil, nil
+remote:DrawThirdPersonLaser()
+assert( beam, "a remote sniper draws its laser in third person" )
+assert( nearVec( beam.start, expectedWorldMuzzle ),
+	"the remote beam starts at the visible rifle muzzle" )
+assert( beam.mat == materials[ "effects/bluelaser1" ],
+	"the remote beam uses the npc_sniper material" )
+assert( nearVec( beam.endPos, traceArgs.endpos ),
+	"the remote beam ends at its owner's aim point" )
+assert( dot and nearVec( dot.pos, traceArgs.endpos ),
+	"the remote laser draws its impact dot" )
+assert( traceArgs.filter == remoteOwner,
+	"the remote laser ignores the sniper it belongs to" )
+
+-- The render hook covers other players and avoids doubling the local
+-- player's first-person beam. Third person still gets the world-model beam.
+local localPly = { ShouldDrawLocalPlayer = function() return false end }
+function LocalPlayer() return localPly end
+player = { GetAll = function() return { remoteOwner } end }
+local drawSniperLasers = assert(
+	renderHooks[ "PostDrawTranslucentRenderables/contention_sniper_lasers" ],
+	"the sniper registers a third-person laser renderer" )
+
+beam, dot = nil, nil
+drawSniperLasers( false, false )
+assert( beam and dot, "other clients see a remote sniper's laser" )
+
+beam, dot = nil, nil
+localPly = remoteOwner
+remoteOwner.ShouldDrawLocalPlayer = function() return false end
+drawSniperLasers( false, false )
+assert( not beam and not dot, "the local first-person beam is not drawn twice" )
+
+remoteOwner.ShouldDrawLocalPlayer = function() return true end
+drawSniperLasers( false, false )
+assert( beam and dot, "the local laser still draws in third person" )
+
+beam, dot = nil, nil
+drawSniperLasers( true, false )
+assert( not beam and not dot, "depth passes skip the third-person laser" )
 
 print( "Combine sniper blue laser sight passed" )
