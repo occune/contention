@@ -30,7 +30,17 @@ hook = { Add = function() end }
 player = { GetAll = function() return {} end }
 ents = { FindInSphere = function() return {} end }
 file = { Exists = function() return true end }
-util = { TraceLine = function() return { Hit = false } end }
+util = {
+	TraceLine = function() return { Hit = false } end,
+	AddNetworkString = function() end,
+}
+local broadcasts = {}
+local pendingMessage = nil
+net = {
+	Start = function( name ) pendingMessage = { name = name } end,
+	WriteString = function( value ) pendingMessage.path = value end,
+	Broadcast = function() broadcasts[ #broadcasts + 1 ] = pendingMessage end,
+}
 
 CON = {
 	TEAM_COMBINE = 1,
@@ -153,4 +163,36 @@ assert( spoken[ #spoken ].path == "vo/npc/male01/letsgo01.wav",
 	"resistance round-start rally calls the let's-go clip" )
 CON.Round.state = 1
 
-print( "Reload, turret, headcrab pod and grenade throw voice contexts passed" )
+-- The countdown dispatcher must address both teams. A positional emit from one
+-- team's announcer was inaudible for the other side (Resistance heard nothing),
+-- so the dispatcher uses the same team-agnostic broadcast as air support.
+-- The per-team rally lines still follow after the dispatcher has spoken.
+local countdownTimers = {}
+timer.Simple = function( delay, fn )
+	countdownTimers[ #countdownTimers + 1 ] = { delay = delay, fn = fn }
+end
+player.GetAll = function() return { combine, rebel } end
+CON.Round = { state = 0, countdownEnd = 700 }
+now = 600
+local beforeSpeech = #spoken
+local beforeBroadcasts = #broadcasts
+CON.Voice.Countdown()
+assert( #broadcasts == beforeBroadcasts + 1, "the countdown dispatcher broadcasts once" )
+assert( broadcasts[ #broadcasts ].name == "con_overwatch_vo",
+	"the dispatcher uses the shared Overwatch voice message" )
+assert( broadcasts[ #broadcasts ].path == "npc/overwatch/radiovoice/allunitsapplyforwardpressure.wav",
+	"the dispatcher selects a shipped radio-voice order" )
+assert( #spoken == beforeSpeech, "the dispatcher is not emitted from one team's player" )
+
+assert( #countdownTimers == 1 and countdownTimers[ 1 ].delay == 2,
+	"the rally lines wait for the dispatcher to finish" )
+countdownTimers[ 1 ].fn()
+assert( #spoken == beforeSpeech + 2, "one fighter per team answers the dispatcher" )
+assert( spoken[ beforeSpeech + 1 ].speaker == combine
+	and spoken[ beforeSpeech + 1 ].path == "npc/combine_soldier/vo/movein.wav",
+	"the Combine fighter calls the advance" )
+assert( spoken[ beforeSpeech + 2 ].speaker == rebel
+	and spoken[ beforeSpeech + 2 ].path == "vo/npc/male01/letsgo01.wav",
+	"the Resistance fighter calls the advance too" )
+
+print( "Reload, turret, headcrab pod, grenade throw and countdown voice contexts passed" )

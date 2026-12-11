@@ -304,6 +304,18 @@ timer.Create( "contention_round_countdown_tick", 0.1, 0, function()
 	surface.PlaySound( "buttons/blip1.wav" )
 end )
 
+-- The server's ready-up lock clears human commands, but weapon prediction
+-- still runs on the client. Mirror the gate here so firing and reloading do
+-- not play ahead of the server and leave the viewmodel waiting on a reload
+-- that never started. View angles stay untouched, so free look still works.
+hook.Add( "CreateMove", "contention_roundstart_lock", function( cmd )
+	if GetGlobalInt( "con_round_state", 0 ) ~= 0 then return end
+	local endAt = GetGlobalFloat( "con_round_countdown", 0 )
+	if endAt <= 0 or endAt <= CurTime() then return end
+	cmd:ClearButtons()
+	cmd:ClearMovement()
+end )
+
 -- Vehicle HUD uses only registered Contention hulls and their seat backlinks.
 -- The server records seat existence and occupancy on the hull. Hidden pods
 -- do not reliably show their drivers to clients.

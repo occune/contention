@@ -128,15 +128,6 @@ function SWEP:PrimaryAttack()
 		end
 	end
 
-	local ignoreVeh = nil
-	if ply.InVehicle and ply:InVehicle() and ply.GetVehicle then
-		local seat = ply:GetVehicle()
-		if IsValid( seat ) then
-			local body = seat.GetNWEntity and seat:GetNWEntity( "con_vehicle" ) or nil
-			ignoreVeh = IsValid( body ) and body or seat
-		end
-	end
-
 	ply:FireBullets( {
 		Num = self.Primary.NumShots,
 		Src = ply:GetShootPos(),

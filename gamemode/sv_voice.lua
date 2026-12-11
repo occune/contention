@@ -432,9 +432,10 @@ end )
 -- Round-start broadcast ------------------------------------------------------
 -- The Combine Overwatch dispatcher addresses both sides when the countdown
 -- arms. These are the shipped radio-voice order lines that fit a match start;
--- the line is emitted at sound level 0 (no attenuation) so every player hears
--- the same broadcast. One random fighter per team follows with a positional
--- rally line after the dispatcher has had time to speak.
+-- the line goes through the client 2D sound path so every player hears the
+-- same broadcast even when the selected announcer is far away. One random
+-- fighter per team follows with a positional rally line after the dispatcher
+-- has had time to speak.
 local overwatchCountdown = {
 	"npc/overwatch/radiovoice/allunitsapplyforwardpressure.wav",
 	"npc/overwatch/radiovoice/allteamsrespondcode3.wav",
@@ -443,6 +444,18 @@ local overwatchCountdown = {
 	"npc/overwatch/radiovoice/beginscanning10-0.wav",
 	"npc/overwatch/radiovoice/attention.wav",
 }
+
+if util and util.AddNetworkString then
+	util.AddNetworkString( "con_overwatch_vo" )
+end
+
+local function broadcastOverwatch( path )
+	if not ( net and net.Start and net.WriteString and net.Broadcast ) then return false end
+	net.Start( "con_overwatch_vo" )
+	net.WriteString( path )
+	net.Broadcast()
+	return true
+end
 
 local function teamSpeakers( teamId )
 	local candidates = {}
@@ -462,13 +475,18 @@ end
 
 function Voice.Countdown()
 	if not enabled:GetBool() or volume:GetFloat() <= 0 then return end
-	local choices = {}
-	for _, path in ipairs( overwatchCountdown ) do
-		if isAvailable( path ) then choices[ #choices + 1 ] = path end
-	end
-	if #choices > 0 then
+	local path = overwatchCountdown[ math.random( #overwatchCountdown ) ]
+	-- Broadcast to both teams instead of emitting from a nearby speaker:
+	-- positional playback only reached players close to the announcer. The
+	-- client receiver verifies the file, so a dedicated server that cannot
+	-- mount the Half-Life 2 sound archive still reaches clients that can.
+	if not broadcastOverwatch( path ) then
+		local choices = {}
+		for _, candidate in ipairs( overwatchCountdown ) do
+			if isAvailable( candidate ) then choices[ #choices + 1 ] = candidate end
+		end
 		local announcer = randomTeamSpeaker( CON.TEAM_COMBINE ) or randomTeamSpeaker( CON.TEAM_RESISTANCE )
-		if announcer then
+		if announcer and #choices > 0 then
 			announcer:EmitSound( choices[ math.random( #choices ) ], 0, 100, volume:GetFloat(), CHAN_AUTO )
 		end
 	end
