@@ -51,17 +51,4 @@ f:close()
 assert( source:find( '["weapon_crossbow"] = 10', 1, true ),
 	"the crossbow is allowed by the stock loadout pickup path" )
 
--- The stock crossbow is an engine weapon locked to the launcher bucket, so
--- the Resistance Sniper uses a Contention SWEP on weapon key 1 instead.
-local crossbow = loadSwep( "gamemode/weapons/contention_crossbow.lua" )
-assert( crossbow.Slot == 0 and crossbow.SlotPos == 1,
-	"the crossbow is a primary weapon" )
-assert( crossbow.HoldType == "crossbow",
-	"the crossbow uses the HL2 crossbow hold pose" )
-assert( crossbow.ViewModel == "models/weapons/c_crossbow.mdl"
-	and crossbow.WorldModel == "models/weapons/w_crossbow.mdl",
-	"the crossbow keeps the HL2 view and world models" )
-assert( crossbow.Primary.Ammo == "XBowBolt" and crossbow.Primary.ClipSize == 1,
-	"the crossbow keeps the stock bolt ammunition and single-shot clip" )
-
-print( "Held sniper, crossbow slot, crate, radio and SLAM hold pose contracts passed" )
+print( "Held sniper, stock crossbow pickup, crate, radio and SLAM hold pose contracts passed" )

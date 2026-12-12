@@ -17,7 +17,7 @@ CON = {}
 dofile('gamemode/sh_register.lua')
 assert(weaponClasses.contention_headcrab_shell, 'fallback registers headcrab shell')
 assert(weaponClasses.contention_antlion_pheromone, 'fallback registers antlion pheromone')
-assert(weaponClasses.contention_crossbow, 'fallback registers the slot-1 crossbow')
+assert(not weaponClasses.contention_crossbow, 'the stock crossbow is not a Contention class')
 assert(entities.contention_veh_apc and entities.contention_veh_heli, 'fallback registers vehicle classes')
 
 -- The fallback is the discovery-failure path, so it must name every class

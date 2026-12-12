@@ -6,7 +6,7 @@ dofile( "gamemode/sh_classes.lua" )
 
 local factionOnly = {
 	[CON.TEAM_COMBINE] = { contention_gunship_smoke = true, contention_headcrab_shell = true, contention_sniper = true },
-	[CON.TEAM_RESISTANCE] = { contention_antlion_pheromone = true, contention_crossbow = true },
+	[CON.TEAM_RESISTANCE] = { contention_antlion_pheromone = true, weapon_crossbow = true },
 }
 
 local function commonLoadout( classId, teamId )
@@ -57,10 +57,10 @@ assert( table.HasValue( supportResistance, "contention_antlion_pheromone" ) and 
 
 local sniperCombine = CON.GetLoadout( "sniper", CON.TEAM_COMBINE )
 local sniperResistance = CON.GetLoadout( "sniper", CON.TEAM_RESISTANCE )
-assert( table.HasValue( sniperCombine, "contention_sniper" ) and not table.HasValue( sniperCombine, "contention_crossbow" ),
+assert( table.HasValue( sniperCombine, "contention_sniper" ) and not table.HasValue( sniperCombine, "weapon_crossbow" ),
 	"Combine Sniper carries the Contention rifle" )
-assert( table.HasValue( sniperResistance, "contention_crossbow" ) and not table.HasValue( sniperResistance, "contention_sniper" ),
-	"Resistance Sniper carries the slot-1 crossbow" )
+assert( table.HasValue( sniperResistance, "weapon_crossbow" ) and not table.HasValue( sniperResistance, "contention_sniper" ),
+	"Resistance Sniper carries HL2's stock crossbow" )
 assert( table.HasValue( sniperCombine, "contention_beacon_kit" ) and table.HasValue( sniperResistance, "contention_beacon_kit" ),
 	"both Snipers carry the respawn beacon kit" )
 

@@ -118,14 +118,6 @@ local rpg = functionBody( 'gamemode/weapons/contention_rpg.lua',
 assert( rpg:find( 'CON.ShootAnim( ply )', 1, true ),
 	'the RPG firing path must fire the third-person gesture' )
 
--- The slot-1 crossbow also owns its bolt-firing path.
-local crossbow = functionBody( 'gamemode/weapons/contention_crossbow.lua',
-	'function SWEP:PrimaryAttack()', '-- The stock crossbow reloads itself' )
-assert( crossbow:find( 'CON.ShootAnim( ply )', 1, true ),
-	'the crossbow firing path must fire the third-person gesture' )
-assert( crossbow:find( 'ents.Create( "crossbow_bolt" )', 1, true ),
-	'the crossbow must fire the stock bolt entity' )
-
 -- These guns inherit PrimaryAttack; they must not grow a silent override.
 for _, path in ipairs( {
 	'gamemode/weapons/contention_smg.lua',

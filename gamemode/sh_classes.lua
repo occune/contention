@@ -85,7 +85,7 @@ CON.Classes = {
 		},
 		loadout = {
 			[CON.TEAM_COMBINE] = { "contention_sniper", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_crossbow", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "weapon_crossbow", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
 		},
 	},
 }

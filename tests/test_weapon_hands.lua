@@ -3,7 +3,7 @@
 -- world model is the first-person model and has no hand bones.
 local files={
  'contention_base','contention_smg','contention_ar2','contention_shotgun','contention_sniper',
- 'contention_crossbow','contention_rpg','contention_welder','contention_stim','contention_medkit','contention_ammo_kit',
+ 'contention_rpg','contention_welder','contention_stim','contention_medkit','contention_ammo_kit',
  'contention_antlion_pheromone','contention_gunship_smoke','contention_headcrab_shell',
  'contention_turret_kit','contention_beacon_kit',
 }

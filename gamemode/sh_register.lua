@@ -115,7 +115,6 @@ local groups = {
 			"contention_ar2.lua",
 			"contention_base.lua",
 			"contention_beacon_kit.lua",
-			"contention_crossbow.lua",
 			"contention_gunship_smoke.lua",
 			"contention_headcrab_shell.lua",
 			"contention_medkit.lua",

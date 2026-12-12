@@ -69,7 +69,7 @@ end
 local names = {
 	contention_smg = "SMG", contention_ar2 = "AR2", contention_shotgun = "Shotgun",
 	contention_sniper = "Sniper", contention_rpg = "RPG", weapon_pistol = "Pistol",
-	contention_crossbow = "Crossbow", weapon_crossbow = "Crossbow", crossbow_bolt = "Crossbow", weapon_frag = "Grenade",
+	weapon_crossbow = "Crossbow", crossbow_bolt = "Crossbow", weapon_frag = "Grenade",
 	npc_grenade_frag = "Grenade", rpg_missile = "RPG",
 	contention_veh_apc = "APC", prop_vehicle_apc = "APC", contention_veh_heli = "Helicopter",
 	prop_vehicle_jeep = "Jeep", npc_turret_floor = "Turret", npc_combinegunship = "Gunship",

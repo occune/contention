@@ -799,9 +799,8 @@ local function weaponSlotPos( wep )
 	return pos or 0
 end
 
--- Primary, secondary, gadget 1, gadget 2, grenade. Sorting the full carried
--- list by the engine slot keeps every chip in a fixed position while the
--- active weapon changes.
+-- Engine slot order still sorts pickups that are not part of the class
+-- loadout; the loadout itself defines the HUD key order below.
 local function sortCarriedWeapons( list )
 	table.sort( list, function( a, b )
 		local sa, sb = weaponSlot( a ), weaponSlot( b )
@@ -812,16 +811,61 @@ local function sortCarriedWeapons( list )
 	end )
 end
 
--- The stock picker is hidden, and the engine skips its own slot, scroll and
--- last-weapon commands while CHudWeaponSelection is hidden. Reproduce those
--- bindings so switching still works and the chips stay the only weapon UI.
-local function carriedList( ply )
+local function carriedWeapons( ply )
 	local list = {}
 	for _, wep in ipairs( ply:GetWeapons() ) do
 		if IsValid( wep ) then list[ #list + 1 ] = wep end
 	end
-	sortCarriedWeapons( list )
 	return list
+end
+
+local function playerClassId( ply )
+	if not IsValid( ply ) then return "assault" end
+	local elite = ply.GetNWString and ply:GetNWString( "con_elite", "" )
+	if elite and elite ~= "" then return elite end
+	local classId = ply.GetNWString and ply:GetNWString( "con_class", "" )
+	if classId and classId ~= "" then return classId end
+	return "assault"
+end
+
+-- The stock crossbow is locked to the engine's launcher bucket, so key
+-- numbers cannot come from GetSlot. Follow the class loadout instead:
+-- primary, pistol, gadgets, grenade. Anything picked up outside the loadout
+-- keeps engine slot order after it.
+local function orderedCarriedWeapons( ply )
+	local list = carriedWeapons( ply )
+	local byClass = {}
+	for _, wep in ipairs( list ) do
+		byClass[ wep:GetClass() ] = wep
+	end
+	local ordered, used = {}, {}
+	if CON and CON.OrderLoadout and ply.GetNWString then
+		local teamId = ( ply.Team and ply:Team() ) or 0
+		local chosen = ply:GetNWString( "con_prim", "" )
+		local gadget = ply:GetNWString( "con_support_gadget", "" )
+		for _, class in ipairs( CON.OrderLoadout( playerClassId( ply ), teamId, chosen, gadget ) ) do
+			local wep = byClass[ class ]
+			if wep and not used[ wep ] then
+				used[ wep ] = true
+				ordered[ #ordered + 1 ] = wep
+			end
+		end
+	end
+	local rest = {}
+	for _, wep in ipairs( list ) do
+		if not used[ wep ] then rest[ #rest + 1 ] = wep end
+	end
+	sortCarriedWeapons( rest )
+	for _, wep in ipairs( rest ) do ordered[ #ordered + 1 ] = wep end
+	return ordered
+end
+
+local function weaponKeyFor( list, wep )
+	if not IsValid( wep ) then return nil end
+	for i, other in ipairs( list ) do
+		if other == wep then return i end
+	end
+	return nil
 end
 
 -- Player:SelectWeapon is server-only; client selection goes through the
@@ -830,30 +874,89 @@ local function selectWeapon( wep )
 	if IsValid( wep ) then input.SelectWeapon( wep ) end
 end
 
--- Tapping the same slot key cycles through its weapons; the first press
--- picks the lowest SlotPos. A slot with one weapon is a no-op.
-local function selectCarriedSlot( ply, slot )
-	local list = {}
-	for _, wep in ipairs( ply:GetWeapons() ) do
-		if IsValid( wep ) and weaponSlot( wep ) == slot then
-			list[ #list + 1 ] = wep
-		end
-	end
-	sortCarriedWeapons( list )
-	if #list == 0 then return end
+-- HL2's stock picker is hidden, and hud_fastswitch 0 expects a selection
+-- menu. This picker follows the same loadout order as the chips.
+local WEAPON_PICKER_HOLD = 1.6
+local weaponPicker = { open = false, index = 1, key = 0, expires = 0 }
 
-	local active = ply:GetActiveWeapon()
-	local index
-	for i, wep in ipairs( list ) do
-		if wep == active then index = i break end
-	end
-	if index and #list == 1 then return end
-	local target = list[ index and ( index % #list + 1 ) or 1 ]
+local function fastSwitchEnabled()
+	local cv = GetConVar and GetConVar( "hud_fastswitch" )
+	return cv ~= nil and cv:GetBool() and true or false
+end
+
+local function closeWeaponPicker()
+	weaponPicker.open = false
+	weaponPicker.index = 1
+	weaponPicker.key = 0
+	weaponPicker.expires = 0
+end
+
+local function selectCarriedKey( ply, key )
+	local list = orderedCarriedWeapons( ply )
+	local target = list[ key ]
+	if IsValid( target ) then selectWeapon( target ) end
+end
+
+local function confirmWeaponPicker( ply )
+	if not weaponPicker.open then return false end
+	local list = orderedCarriedWeapons( ply )
+	local target = list[ weaponPicker.index ]
+	closeWeaponPicker()
 	selectWeapon( target )
+	return IsValid( target )
+end
+
+local function openWeaponPicker( ply, key )
+	local list = orderedCarriedWeapons( ply )
+	if key < 1 or key > #list then return false end
+	weaponPicker.open = true
+	weaponPicker.index = key
+	weaponPicker.key = key
+	weaponPicker.expires = CurTime() + WEAPON_PICKER_HOLD
+	return true
+end
+
+local function pressWeaponKey( ply, key )
+	if fastSwitchEnabled() then
+		closeWeaponPicker()
+		selectCarriedKey( ply, key )
+		return
+	end
+	-- A second press of the same key confirms the highlighted weapon. A
+	-- different key moves the highlight instead, so the picker can browse.
+	if weaponPicker.open and weaponPicker.key == key then
+		confirmWeaponPicker( ply )
+	else
+		openWeaponPicker( ply, key )
+	end
+end
+
+local function moveWeaponPicker( ply, step )
+	local list = orderedCarriedWeapons( ply )
+	if #list == 0 then return end
+	local wasOpen = weaponPicker.open
+	weaponPicker.open = true
+	if not wasOpen then weaponPicker.index = step > 0 and 0 or 1 end
+	weaponPicker.index = ( ( weaponPicker.index - 1 + step ) % #list ) + 1
+	weaponPicker.key = weaponPicker.index
+	weaponPicker.expires = CurTime() + WEAPON_PICKER_HOLD
+end
+
+local function updateWeaponPicker( ply )
+	if not weaponPicker.open then return end
+	if fastSwitchEnabled() or not IsValid( ply ) then
+		closeWeaponPicker()
+		return
+	end
+	if ply.Alive and not ply:Alive() then
+		closeWeaponPicker()
+		return
+	end
+	if CurTime() > weaponPicker.expires then closeWeaponPicker() end
 end
 
 local function cycleCarried( ply, step )
-	local list = carriedList( ply )
+	local list = orderedCarriedWeapons( ply )
 	if #list < 2 then return end
 	local active = ply:GetActiveWeapon()
 	local index
@@ -882,23 +985,38 @@ end
 hook.Add( "PlayerBindPress", "contention_weapon_switching", function( ply, bind, pressed )
 	if not pressed or not IsValid( ply ) then return end
 
+	-- With hud_fastswitch 0, the picker is open and a click confirms it
+	-- instead of firing the highlighted weapon.
+	if bind == "+attack" and weaponPicker.open then
+		confirmWeaponPicker( ply )
+		return true
+	end
+
 	local slot = string.match( bind, "^slot([1-9])$" )
 	if slot then
 		-- Contention's jeep, APC and helicopter use the number keys for
 		-- seats or pods; their server handlers own those presses.
 		local seatKeys = vehicleHudInfo and vehicleHudInfo( ply )
-		if not seatKeys and canSwitchWeapons( ply ) then
-			selectCarriedSlot( ply, tonumber( slot ) - 1 )
+		if seatKeys then
+			closeWeaponPicker()
+		elseif canSwitchWeapons( ply ) then
+			pressWeaponKey( ply, tonumber( slot ) )
 		end
 		return true
 	end
-	if bind == "invnext" then
-		if canSwitchWeapons( ply ) then cycleCarried( ply, 1 ) end
-		return true
-	elseif bind == "invprev" then
-		if canSwitchWeapons( ply ) then cycleCarried( ply, -1 ) end
+	if bind == "invnext" or bind == "invprev" then
+		if canSwitchWeapons( ply ) then
+			local step = bind == "invnext" and 1 or -1
+			if weaponPicker.open and not fastSwitchEnabled() then
+				moveWeaponPicker( ply, step )
+			else
+				closeWeaponPicker()
+				cycleCarried( ply, step )
+			end
+		end
 		return true
 	elseif bind == "lastinv" then
+		closeWeaponPicker()
 		if canSwitchWeapons( ply ) then lastCarried( ply ) end
 		return true
 	end
@@ -940,7 +1058,9 @@ local function drawPlayerPanel( lp, w, h, scale )
 
 	-- Weapon
 	local wep = lp:GetActiveWeapon()
-	local slot = weaponSlot( wep )
+	local carried = orderedCarriedWeapons( lp )
+	local slot = weaponKeyFor( carried, wep )
+	if not slot then slot = weaponSlot( wep ) + 1 end
 	local clip, reserve = weaponAmmo( lp, wep )
 	local weaponName = weaponLabel( wep )
 	if #weaponName > 18 then weaponName = string.sub( weaponName, 1, 18 ) end
@@ -951,7 +1071,7 @@ local function drawPlayerPanel( lp, w, h, scale )
 	surface.DrawRect( tileX, tileY, tileSize, tileSize )
 	surface.SetDrawColor( 101, 168, 255, 220 )
 	surface.DrawOutlinedRect( tileX, tileY, tileSize, tileSize )
-	hudText( tostring( slot + 1 ), "cond", tileX + tileSize / 2, tileY + tileSize / 2,
+	hudText( tostring( slot ), "cond", tileX + tileSize / 2, tileY + tileSize / 2,
 		Color( 143, 195, 255, 255 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 	hudText( weaponName, "weapon", contentX + 38 * scale, tileY + tileSize / 2,
 		Color( 242, 248, 252, 245 ), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
@@ -982,14 +1102,9 @@ local function drawPlayerPanel( lp, w, h, scale )
 			TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
 	end
 
-	-- Carried weapon chips. Sort the full list once and keep each weapon in
-	-- its slot; excluding the active weapon made the row reshuffle every time
-	-- the player switched. The active chip is highlighted in place.
-	local carried = {}
-	for _, other in ipairs( lp:GetWeapons() ) do
-		if IsValid( other ) then carried[ #carried + 1 ] = other end
-	end
-	sortCarriedWeapons( carried )
+	-- Carried weapon chips. The loadout order keeps each weapon in a fixed
+	-- position while the active weapon changes. The active chip is
+	-- highlighted in place.
 	local chipW, chipH, chipGap = 104 * scale, 24 * scale, 8 * scale
 	local chipsY = panelY + 162 * scale
 	for i = 1, 3 do
@@ -1003,10 +1118,9 @@ local function drawPlayerPanel( lp, w, h, scale )
 		if IsValid( other ) then
 			local textCol = active and Color( 223, 238, 255, 245 ) or Color( 169, 191, 208, 235 )
 			local countCol = active and Color( 143, 195, 255, 235 ) or Color( 132, 152, 168, 235 )
-			local otherSlot = weaponSlot( other ) + 1
 			surface.SetDrawColor( active and Color( 101, 168, 255, 190 ) or Color( 132, 152, 168, 120 ) )
 			surface.DrawOutlinedRect( chipX + 5 * scale, chipsY + 5 * scale, 14 * scale, 14 * scale )
-			hudText( tostring( otherSlot ), "tiny", chipX + 12 * scale, chipsY + 12 * scale,
+			hudText( tostring( i ), "tiny", chipX + 12 * scale, chipsY + 12 * scale,
 				textCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 			hudText( shortWeaponLabel( other ), "tiny", chipX + 24 * scale, chipsY + 7 * scale,
 				textCol )
@@ -1021,6 +1135,44 @@ local function drawPlayerPanel( lp, w, h, scale )
 	end
 end
 
+-- hud_fastswitch 0 picker. The highlighted row does not switch until the
+-- player clicks or presses the same key again; it closes on timeout.
+local function drawWeaponPicker( lp, w, h, scale )
+	if not weaponPicker.open then return end
+	local list = orderedCarriedWeapons( lp )
+	if #list == 0 then return end
+	local rowH, rowGap = 30 * scale, 4 * scale
+	local panelW = 300 * scale
+	local panelH = 54 * scale + #list * ( rowH + rowGap )
+	local x = w / 2 - panelW / 2
+	local y = h / 2 - panelH / 2
+	hudPanel( x, y, panelW, panelH, 14 * scale, "top",
+		Color( 7, 13, 19, 235 ), Color( 184, 210, 228, 70 ) )
+	hudText( "SELECT WEAPON", "small", x + 16 * scale, y + 14 * scale,
+		Color( 169, 196, 211, 235 ) )
+	hudText( "CLICK OR PRESS AGAIN", "tiny", x + panelW - 16 * scale, y + 16 * scale,
+		Color( 132, 152, 168, 220 ), TEXT_ALIGN_RIGHT )
+	for i, wep in ipairs( list ) do
+		local rowY = y + 42 * scale + ( i - 1 ) * ( rowH + rowGap )
+		local active = i == weaponPicker.index
+		surface.SetDrawColor( active and Color( 101, 168, 255, 44 ) or Color( 10, 19, 27, 210 ) )
+		surface.DrawRect( x + 12 * scale, rowY, panelW - 24 * scale, rowH )
+		surface.SetDrawColor( active and Color( 101, 168, 255, 210 ) or Color( 132, 152, 168, 54 ) )
+		surface.DrawOutlinedRect( x + 12 * scale, rowY, panelW - 24 * scale, rowH )
+		hudText( tostring( i ), "cond", x + 30 * scale, rowY + rowH / 2,
+			active and Color( 143, 195, 255, 255 ) or Color( 132, 152, 168, 235 ),
+			TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+		hudText( shortWeaponLabel( wep ), "small", x + 48 * scale, rowY + rowH / 2,
+			active and Color( 242, 248, 252, 245 ) or Color( 169, 191, 208, 235 ),
+			TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+		local clip, reserve = weaponAmmo( lp, wep )
+		local count = ( clip and clip >= 0 ) and clip or ( reserve or 0 )
+		hudText( tostring( count ), "small", x + panelW - 24 * scale, rowY + rowH / 2,
+			active and Color( 143, 195, 255, 235 ) or Color( 132, 152, 168, 235 ),
+			TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
+	end
+end
+
 hook.Add( "HUDPaint", "contention_hud", function()
 	local lp = LocalPlayer()
 	if not IsValid( lp ) then return end
@@ -1028,6 +1180,11 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	local scale = CON.HudScale()
 	ensureHudFonts( scale )
 	local editing = lp:GetNWBool( "con_editing", false )
+	if editing or not lp:Alive() or not canSwitchWeapons( lp ) then
+		closeWeaponPicker()
+	else
+		updateWeaponPicker( lp )
+	end
 
 	if debugWatermark:GetBool() then
 		local watermark = Color( 210, 220, 230, 155 )
@@ -1272,6 +1429,8 @@ hook.Add( "HUDPaint", "contention_hud", function()
 		and ( not lp:InVehicle() or ( vehicleKind == "jeep" and seatIndex == 2 ) ) then
 		drawPlayerPanel( lp, w, h, scale )
 	end
+
+	drawWeaponPicker( lp, w, h, scale )
 end )
 
 -- Weld tool HUD: while the engineer welds, waits out one of the tool's

@@ -1062,7 +1062,7 @@ function CON.Bots.Drive( ply, cmd )
 		if IsValid( wep ) then
 			-- snipers hold distance, shotguns close in
 			local wepClass = wep:GetClass()
-			if wepClass == "contention_sniper" or wepClass == "contention_crossbow"
+			if wepClass == "contention_sniper"
 				or wepClass == "weapon_crossbow" then maxRange = 2600 end
 		end
 		if dYaw < 12 and dPitch < 10 and eye:Distance( tPos ) < maxRange and canSee( ply, state.target, tPos ) then
