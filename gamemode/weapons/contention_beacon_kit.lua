@@ -65,6 +65,10 @@ function SWEP:PrimaryAttack()
 	beacon:Spawn()
 	beacon:SetupForPlayer( ply )
 
+	if CON.Bots and CON.Bots.SupportAction then
+		CON.Bots.SupportAction( ply, "beacon", beacon:GetPos() )
+	end
+
 	ply:EmitSound( "Weapon_PhysCannon.Pickup", 80 )
 	-- Known issue list 22: the plant broadcast was global (`CON.ChatAll` to
 	-- the whole server). The known issue text requires removal when the

@@ -24,7 +24,7 @@ COLLISION_GROUP_NONE = 0
 
 local timers = {}
 timer = {Simple = function(delay, fn) timers[#timers + 1] = {delay = delay, fn = fn} end}
-local launches, sounds = {}, {}
+local launches, sounds, supportActions = {}, {}, {}
 local config = {GunshipSmokeDuration = 30, GunshipSmokeLandingDelay = 10}
 CON = {
  TEAM_COMBINE = 1,
@@ -36,6 +36,11 @@ CON = {
   SpawnGunship = function(owner, pos, delay, skipCallerVoice)
    launches[#launches + 1] = {owner = owner, pos = pos, delay = delay, skipCallerVoice = skipCallerVoice}
    return {}
+  end,
+ },
+ Bots = {
+  SupportAction = function(owner, action, pos)
+   supportActions[#supportActions + 1] = {owner = owner, action = action, pos = pos}
   end,
  },
 }
@@ -105,9 +110,14 @@ assert(#launches == 1 and launches[1].owner == owner and launches[1].delay == 10
 assert(launches[1].skipCallerVoice == true, 'the throw already played the caller line, so the delayed call does not repeat it')
 assert(launches[1].pos.x == 10 and launches[1].pos.y == 20 and launches[1].pos.z == 33, 'gunship targets the marker')
 assert(sounds[1] == 'weapons/smokegrenade/sg_explode.wav', 'marker pops with the smoke grenade sound')
+assert(#supportActions == 1 and supportActions[1].owner == owner
+ and supportActions[1].action == 'gunship', 'settled smoke confirms the gunship call for the thrower')
+assert(supportActions[1].pos.x == 10 and supportActions[1].pos.y == 20 and supportActions[1].pos.z == 33,
+ 'gunship callout uses the settled marker position, not the throw position')
 
 smoke:PhysicsCollide({HitPos = Vector(0, 0, 0), HitNormal = Vector(0, 0, 1)}, nil)
 assert(#timers == 1, 'a second impact does not restart the marker')
+assert(#supportActions == 1, 'a second impact does not repeat the gunship confirmation')
 
 now = 131
 smoke:Think()

@@ -80,6 +80,9 @@ function SWEP:PrimaryAttack()
 	ply:SetNWInt( "con_turrets", ply:GetNWInt( "con_turrets", 0 ) + 1 )
 	ply:EmitSound( "Weapon_PhysCannon.Pickup", 80 )
 	if CON.VoiceEvent then CON.VoiceEvent( ply, "turret" ) end
+	if CON.Bots and CON.Bots.SupportAction then
+		CON.Bots.SupportAction( ply, "turret", turret:GetPos() )
+	end
 
 	ply:StripWeapon( "contention_turret_kit" )
 	CON.Chat( ply, "Turret deployed." )

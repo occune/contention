@@ -47,6 +47,10 @@ function SWEP:PrimaryAttack()
 	crate:Spawn()
 	crate:SetupForPlayer( ply )
 
+	if CON.Bots and CON.Bots.SupportAction then
+		CON.Bots.SupportAction( ply, "ammo", crate:GetPos() )
+	end
+
 	ply:EmitSound( "Weapon_PhysCannon.Pickup", 80 )
 	ply:StripWeapon( "contention_ammo_kit" )
 	CON.Chat( ply, "Ammunition pack deployed. Supplies are limited." )

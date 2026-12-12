@@ -843,6 +843,8 @@ function GM:PlayerSpawn( ply )
                 ply:SetEyeAngles( ang or angle_zero )
                 CON.ScoreBeaconSpawn( ply, spawnSource )
         end
+        -- Bots use this to avoid dropping supplies on their own spawn pad.
+        if pos then ply.conSpawnPos = pos end
         ply.conSpawnChosen = nil
 
         -- A player who deploys during the countdown joins the ready-up hold

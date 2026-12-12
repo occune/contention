@@ -58,6 +58,9 @@ function SWEP:PrimaryAttack()
 		self.conBugbaitInFlight = false
 		if not position or not IsValid( ply ) or ply:Team() ~= CON.TEAM_RESISTANCE then return end
 		if CON.AntlionSupport.Summon( ply, position ) then
+			if CON.Bots and CON.Bots.SupportAction then
+				CON.Bots.SupportAction( ply, "antlion", position )
+			end
 			ply:StripWeapon( "contention_antlion_pheromone" )
 		end
 	end

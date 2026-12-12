@@ -42,6 +42,9 @@ function SWEP:PrimaryAttack()
 	local shell = CON.Swarm.SpawnShell( ply, pos )
 	if IsValid( shell ) then
 		if CON.VoiceEvent then CON.VoiceEvent( ply, "pod" ) end
+		if CON.Bots and CON.Bots.SupportAction then
+			CON.Bots.SupportAction( ply, "headcrab", pos )
+		end
 		ply:StripWeapon( "contention_headcrab_shell" )
 	end
 end

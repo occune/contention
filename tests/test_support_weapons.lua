@@ -18,6 +18,7 @@ local target, launches, stripped = {}, {}, nil
 local shots = {}
 local voiced = {}
 local created = {}
+local supportActions = {}
 ents = {
  Create = function(cls)
   local ent = {cls = cls, nw = {}}
@@ -58,6 +59,11 @@ CON = {
  GetConfig = function(_, fallback) return fallback end,
  VoiceEvent = function(owner, context) voiced[#voiced + 1] = {owner, context}; return true end,
  ShootAnim = function(owner) shots[#shots + 1] = owner; return true end,
+ Bots = {
+  SupportAction = function(owner, action, pos)
+   supportActions[#supportActions + 1] = {owner = owner, action = action, pos = pos}
+  end,
+ },
 }
 local function loadWeapon(path)
  SWEP = {}; dofile(path)
@@ -85,8 +91,12 @@ stripped = nil
 shell:PrimaryAttack()
 assert(launches.shell[1] == ply and launches.shell[2] == target and stripped == 'contention_headcrab_shell')
 assert(#voiced == 2 and voiced[2][1] == ply and voiced[2][2] == 'pod', 'headcrab shell call announces the pod')
+assert(#supportActions == 1 and supportActions[1].owner == ply
+ and supportActions[1].action == 'headcrab' and supportActions[1].pos == target,
+ 'spawned headcrab shell confirms the call at the shared support target')
 created, launches, stripped, voiced = {}, {}, nil, {}
 CON.RequireTeam = function() return false end
 gunship:PrimaryAttack(); shell:PrimaryAttack()
 assert(#created == 0 and next(launches) == nil and stripped == nil and #voiced == 0, 'team gate prevents both launches')
+assert(#supportActions == 1, 'refused headcrab shell does not confirm a call')
 print('Gunship smoke and headcrab launch contracts passed')

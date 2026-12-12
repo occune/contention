@@ -74,6 +74,9 @@ function ENT:StartSmoke( pos )
 		local delay = CON.GetConfig( "GunshipSmokeLandingDelay", 10 )
 		-- The throw already played the caller's skyshield request.
 		CON.AirSupport.SpawnGunship( owner, pos, delay, true )
+		if CON.Bots and CON.Bots.SupportAction then
+			CON.Bots.SupportAction( owner, "gunship", pos )
+		end
 	end
 end
 

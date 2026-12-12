@@ -121,7 +121,26 @@ local function pointLabel( cp )
 	return name ~= "" and name or "the objective"
 end
 
-function CON.Bots.Callout( ply, category, message, squadOnly )
+-- Name a world point by the objective it belongs to. The support weapons
+-- report the position they actually used, so a callout cannot name one point
+-- while the smoke, shell or crate lands somewhere else.
+local function locationLabel( pos )
+	if not pos then return "at our position" end
+	local points = CON.GetCapturePoints and CON.GetCapturePoints() or {}
+	local best, bestDist = nil, nil
+	for _, cp in ipairs( points ) do
+		if IsValid( cp ) and cp.GetPos then
+			local dist = pos:Distance( cp:GetPos() )
+			if not bestDist or dist < bestDist then best, bestDist = cp, dist end
+		end
+	end
+	if not best then return "at our position" end
+	local radius = ( CON.GetConfig and CON.GetConfig( "CaptureRadius", 300 ) or 300 ) * 1.5
+	if bestDist <= radius then return "near " .. pointLabel( best ) end
+	return string.format( "%dm from %s", math.floor( bestDist / 52 + 0.5 ), pointLabel( best ) )
+end
+
+function CON.Bots.Callout( ply, category, message, squadOnly, force )
 	if not botCallouts:GetBool() then return false end
 	if not IsValid( ply ) or not ply:Alive() or not CON.IsCombatTeam( ply:Team() ) then return false end
 	if CON.Round and CON.Round.state == 2 then return false end
@@ -129,7 +148,7 @@ function CON.Bots.Callout( ply, category, message, squadOnly )
 	local now = CurTime()
 	local state = CON.Bots.bots[ ply ]
 	if state then
-		if now < ( state.nextCallout or 0 ) then return false end
+		if not force and now < ( state.nextCallout or 0 ) then return false end
 		state.calloutCats = state.calloutCats or {}
 		if now < ( state.calloutCats[ category ] or 0 ) then return false end
 	end
@@ -166,6 +185,33 @@ function CON.Bots.Callout( ply, category, message, squadOnly )
 		teamCalloutCooldown[ teamKey ] = now + 7
 	end
 	return delivered
+end
+
+-- The support weapons call this only after the action exists in the world:
+-- smoke has settled, the shell entity spawned, the crate was created. Bots
+-- therefore never announce a call-in that was refused or never fired.
+local SUPPORT_CALLOUTS = {
+	gunship = { category = "airstrike", squadOnly = false,
+		text = function( loc ) return "Gunship smoke down " .. loc .. " - air support inbound!" end },
+	headcrab = { category = "pod", squadOnly = false,
+		text = function( loc ) return "Headcrab shell inbound " .. loc .. "!" end },
+	antlion = { category = "antlions", squadOnly = false,
+		text = function( loc ) return "Bugbait thrown " .. loc .. " - antlions inbound!" end },
+	ammo = { category = "ammo", squadOnly = true,
+		text = function( loc ) return "Ammo crate deployed " .. loc .. "." end },
+	turret = { category = "turret", squadOnly = true,
+		text = function( loc ) return "Sentry turret deployed " .. loc .. "." end },
+	beacon = { category = "beacon", squadOnly = true,
+		text = function( loc ) return "Respawn beacon active " .. loc .. "." end },
+}
+
+function CON.Bots.SupportAction( ply, action, pos )
+	if not IsValid( ply ) or not CON.Bots.bots[ ply ] then return false end
+	local entry = SUPPORT_CALLOUTS[ action ]
+	if not entry then return false end
+	-- Support calls are event confirmations, not chatter: they do not wait
+	-- behind the ordinary contact/heal callout cooldown.
+	return CON.Bots.Callout( ply, entry.category, entry.text( locationLabel( pos ) ), entry.squadOnly, true )
 end
 
 local NAME_PREFIX = {
@@ -1357,6 +1403,43 @@ local function clearKitState( state )
 	state.kitAimPos = nil
 	state.kitMoveTarget = nil
 	state.kitUseSecondary = nil
+	state.kitConsumable = nil
+	state.kitThrowSpeed = nil
+end
+
+-- Gravity as the projectile will actually feel it. Tests and early boot may
+-- not have the engine convar, so fall back to Source's stock value.
+local function worldGravity()
+	if GetConVar then
+		local cv = GetConVar( "sv_gravity" )
+		if cv and cv.GetFloat then
+			local value = cv:GetFloat()
+			if value and value > 0 then return value end
+		end
+	end
+	return 600
+end
+
+-- Launch pitch that drops a projectile of `speed` on `target` using the low
+-- arc. Source pitch is positive downward, so the result is negated. Returns
+-- nil when the target is beyond the projectile's range.
+function CON.Bots.BallisticPitch( eye, target, speed, gravity )
+	if not eye or not target then return nil end
+	speed = speed or 900
+	gravity = gravity or worldGravity()
+	if speed <= 0 or gravity <= 0 then return nil end
+
+	local dx, dy = target.x - eye.x, target.y - eye.y
+	local dist = math.sqrt( dx * dx + dy * dy )
+	if dist < 1 then return nil end
+
+	local height = target.z - eye.z
+	local a = gravity * dist * dist / ( 2 * speed * speed )
+	local disc = dist * dist - 4 * a * ( height + a )
+	if disc < 0 then return nil end
+	local tanPitch = ( dist - math.sqrt( disc ) ) / ( 2 * a )
+	if tanPitch ~= tanPitch then return nil end
+	return math.max( -89, math.min( 89, -math.deg( math.atan( tanPitch ) ) ) )
 end
 
 local function startKitUse( ply, state, wepClass, action, duration, opts )
@@ -1370,6 +1453,8 @@ local function startKitUse( ply, state, wepClass, action, duration, opts )
 	state.kitAimPos = opts.aimPos
 	state.kitMoveTarget = opts.moveTarget
 	state.kitUseSecondary = opts.useSecondary or false
+	state.kitConsumable = opts.consumable or false
+	state.kitThrowSpeed = opts.throwSpeed
 	state.kitSwapAt = CurTime() + duration
 	return true
 end
@@ -1471,6 +1556,16 @@ function CON.Bots.UpdateGadgets( ply, state )
 	local target = state.target
 	local closeThreat = closeEnemyThreat( ply, target, 250 )
 
+	-- Consumable kits strip themselves only after the server accepted the
+	-- action. Stop holding the button as soon as that happens; the weapon
+	-- reports the real world position for the callout.
+	if state.fireKit and state.kitConsumable and state.kitWeapon
+		and not ( ply.HasWeapon and ply:HasWeapon( state.kitWeapon ) ) then
+		clearKitState( state )
+		selectBestCombatWeapon( ply, target )
+		return
+	end
+
 	-- Maintain active beam gadgets (medkit / welder) until target is restored or threat closes in.
 	if state.kitAction == "heal_beam" or state.kitAction == "weld_beam" then
 		local beamTarget = state.kitTarget
@@ -1571,44 +1666,57 @@ function CON.Bots.UpdateGadgets( ply, state )
 		and now >= ( ply.stimReadyAt or 0 ) then
 		local pushing = IsValid( cp ) and cp:GetNWInt( "con_owner", 0 ) ~= myTeam and cp:GetPos():Distance( pos ) < 1400
 		if hpFrac < 0.50 or IsValid( target ) or pushing then
-			if startKitUse( ply, state, "contention_stim", "stim", 0.55 ) then
+			if startKitUse( ply, state, "contention_stim", "stim", 0.9 ) then
 				return
 			end
 		end
 	end
 
-	-- 2. Support Faction Call-ins: Gunship Smoke, Headcrab Shell, Antlion Bugbait
+	-- 2. Support Faction Call-ins: Gunship Smoke, Headcrab Shell, Antlion Bugbait.
+	-- The weapon announces the action from the position it really used.
 	if IsValid( target ) or ( IsValid( cp ) and cp:GetNWInt( "con_owner", 0 ) ~= myTeam ) then
 		local strikePos = IsValid( target ) and targetPosition( target ) or cp:GetPos()
 		local strikeDist = pos:Distance( strikePos )
 
-		if ply:HasWeapon( "contention_gunship_smoke" ) and strikeDist >= 300 and strikeDist <= 1800 then
-			if startKitUse( ply, state, "contention_gunship_smoke", "throw_arc", 0.95, { aimPos = strikePos } ) then
-				CON.Bots.Callout( ply, "airstrike", "Calling gunship support near " .. pointLabel( cp ) .. "!", false )
+		-- The throw speed is 900 and source gravity is 600, so a flat throw
+		-- reaches about 1350 units. Keep the call inside that range and let
+		-- the shell cover the longer shots.
+		if ply:HasWeapon( "contention_gunship_smoke" ) and strikeDist >= 300 and strikeDist <= 1200 then
+			local smokePitch = CON.Bots.BallisticPitch( ply:EyePos(), strikePos, 900 )
+			if smokePitch and startKitUse( ply, state, "contention_gunship_smoke", "throw_arc", 2.0, {
+				aimPos = strikePos, consumable = true, throwSpeed = 900,
+			} ) then
 				return
 			end
 		end
 
 		if ply:HasWeapon( "contention_headcrab_shell" ) and strikeDist >= 350 and strikeDist <= 2600 then
-			if startKitUse( ply, state, "contention_headcrab_shell", "aim_strike", 0.95, { aimPos = strikePos } ) then
-				CON.Bots.Callout( ply, "pod", "Headcrab shell inbound on " .. pointLabel( cp ) .. "!", false )
+			if startKitUse( ply, state, "contention_headcrab_shell", "aim_strike", 2.0, {
+				aimPos = strikePos, consumable = true,
+			} ) then
 				return
 			end
 		end
 
-		if ply:HasWeapon( "contention_antlion_pheromone" ) and strikeDist >= 260 and strikeDist <= 1500 then
-			if startKitUse( ply, state, "contention_antlion_pheromone", "throw_arc", 0.95, { aimPos = strikePos } ) then
-				CON.Bots.Callout( ply, "antlions", "Throwing bugbait — antlions incoming at " .. pointLabel( cp ) .. "!", false )
+		if ply:HasWeapon( "contention_antlion_pheromone" ) and strikeDist >= 260 and strikeDist <= 1200 then
+			local baitPitch = CON.Bots.BallisticPitch( ply:EyePos(), strikePos, 900 )
+			if baitPitch and startKitUse( ply, state, "contention_antlion_pheromone", "throw_arc", 2.0, {
+				aimPos = strikePos, consumable = true, throwSpeed = 900,
+			} ) then
 				return
 			end
 		end
 	end
 
-	-- 3. Support Ammunition Crate near objectives or allies
-	if ply:HasWeapon( "contention_ammo_kit" ) and not closeThreat
+	-- 3. Support Ammunition Crate at the objective, never at the bot's own
+	-- spawn. The weapon reports the crate position for the callout.
+	local spawnPos = ply.conSpawnPos
+	local atSpawn = spawnPos and pos:Distance( spawnPos ) < 350
+	if ply:HasWeapon( "contention_ammo_kit" ) and not closeThreat and not atSpawn
 		and ( nearGoal or friendlyNearPosition( ply, pos, 450 ) or lowOnReserveAmmo( ply ) ) then
-		if startKitUse( ply, state, "contention_ammo_kit", "place_ground", 1.1, { aimPos = pos } ) then
-			CON.Bots.Callout( ply, "ammo", "Ammo crate deployed near " .. pointLabel( cp ) .. ".", true )
+		if startKitUse( ply, state, "contention_ammo_kit", "place_ground", 2.0, {
+			aimPos = pos, consumable = true,
+		} ) then
 			return
 		end
 	end
@@ -1626,8 +1734,9 @@ function CON.Bots.UpdateGadgets( ply, state )
 		end
 		if not nearbyT then
 			local facePos = IsValid( target ) and targetPosition( target ) or nil
-			if startKitUse( ply, state, "contention_turret_kit", "place_ground", 1.2, { aimPos = facePos } ) then
-				CON.Bots.Callout( ply, "turret", "Sentry turret deployed covering " .. pointLabel( cp ) .. ".", true )
+			if startKitUse( ply, state, "contention_turret_kit", "place_ground", 2.0, {
+				aimPos = facePos, consumable = true,
+			} ) then
 				return
 			end
 		end
@@ -1636,8 +1745,9 @@ function CON.Bots.UpdateGadgets( ply, state )
 	-- 5. Sniper Respawn Beacon near objectives or flanks
 	if ( nearGoal or ( IsValid( cp ) and cp:GetPos():Distance( pos ) < 850 ) ) and not closeThreat
 		and ply:HasWeapon( "contention_beacon_kit" ) and math.random( 2 ) == 1 then
-		if startKitUse( ply, state, "contention_beacon_kit", "place_ground", 1.2 ) then
-			CON.Bots.Callout( ply, "beacon", "Respawn beacon active near " .. pointLabel( cp ) .. ".", true )
+		if startKitUse( ply, state, "contention_beacon_kit", "place_ground", 2.0, {
+			consumable = true,
+		} ) then
 			return
 		end
 	end
@@ -1655,7 +1765,7 @@ function CON.Bots.UpdateGadgets( ply, state )
 		if nadeTarget then
 			local nadeDist = pos:Distance( nadeTarget )
 			if nadeDist >= 320 and nadeDist <= 1100 and not friendlyNearPosition( ply, nadeTarget, 240 ) then
-				if startKitUse( ply, state, "weapon_frag", "throw_arc", 0.9, { aimPos = nadeTarget } ) then
+				if startKitUse( ply, state, "weapon_frag", "throw_arc", 1.5, { aimPos = nadeTarget } ) then
 					return
 				end
 			end
@@ -1852,8 +1962,12 @@ function CON.Bots.Drive( ply, cmd )
 			state.aimAng = dirAng
 		elseif state.kitAction == "throw_arc" and state.kitAimPos then
 			local baseAng = ( state.kitAimPos - eye ):Angle()
-			local dist = eye:Distance( state.kitAimPos )
-			local arcPitch = -math.min( math.max( dist / 65, 6 ), 24 )
+			local arcPitch = state.kitThrowSpeed
+				and CON.Bots.BallisticPitch( eye, state.kitAimPos, state.kitThrowSpeed )
+			if not arcPitch then
+				local dist = eye:Distance( state.kitAimPos )
+				arcPitch = -math.min( math.max( dist / 65, 6 ), 24 )
+			end
 			dirAng = Angle( arcPitch, baseAng.yaw, 0 )
 			state.aimAng = dirAng
 		elseif state.kitAimPos then
@@ -1931,6 +2045,13 @@ function CON.Bots.Drive( ply, cmd )
 				advanceWaypoint()
 			end
 		end
+	end
+
+	-- Planting and throwing need a stable launch point. Beam gadgets still
+	-- approach their patient or repair target.
+	if state.fireKit and state.kitAction ~= "heal_beam" and state.kitAction ~= "weld_beam" then
+		moveTarget = nil
+		jumpLeg = false
 	end
 
 	-- Combat tactical movement (strafing, range spacing, low-HP retreat)
