@@ -68,10 +68,13 @@ SWEP.LaserRange = 8192
 SWEP.LaserBeamWidth = 1
 SWEP.LaserDotSize = 10
 
--- The FOV change takes up to 0.2 s. Re-drawing the first-person beam while
+-- Widening the FOV takes up to 0.2 s. Re-drawing the first-person beam while
 -- the lens is still narrow turns the additive beam into a full-screen flash,
--- so keep it hidden through the whole transition after a zoom-out.
+-- so keep it hidden through a zoom-out, reload or deploy. Narrowing into the
+-- scope keeps the beam visible.
 local LASER_RESUME_DELAY = 0.25
+local ZOOM_FOVS = { 0, 40, 18 }
+local DEFAULT_FOV = 90
 
 -- Draw the scope mask directly instead of relying on the stock scope
 -- texture, whose texture ID and elliptical lens do not render consistently.
@@ -117,9 +120,12 @@ function SWEP:SecondaryAttack()
 	if not IsValid( ply ) then return end
 	local oldZoom = self.zoomLevel or 0
 	self.zoomLevel = ( oldZoom + 1 ) % 3
-	self.laserResumeAt = CurTime() + LASER_RESUME_DELAY
-	local fovs = { 0, 40, 18 }
-	ply:SetFOV( fovs[ self.zoomLevel + 1 ], 0.18 )
+	-- Narrowing into the scope keeps the beam visible. Widening it sweeps
+	-- the viewmodel past the lens, so wait for that transition to finish.
+	if self.zoomLevel < oldZoom then
+		self.laserResumeAt = CurTime() + LASER_RESUME_DELAY
+	end
+	ply:SetFOV( ZOOM_FOVS[ self.zoomLevel + 1 ], 0.18 )
 	local zoomSound = ( self.zoomLevel == 0 or self.zoomLevel < oldZoom )
 		and "weapons/sniper/sniper_zoomout.wav"
 		or "weapons/sniper/sniper_zoomin.wav"
@@ -209,12 +215,12 @@ function SWEP:GetLaserTrace( aimDir )
 	} )
 end
 
-local function drawLaser( wep, muzzle, trace )
+local function drawLaser( wep, muzzle, trace, width )
 	laserBeamMat = laserBeamMat or Material( wep.LaserBeamMaterial )
 	laserDotMat = laserDotMat or Material( wep.LaserDotMaterial )
 	local beamColor = wep.LaserBeamColor
 	render.SetMaterial( laserBeamMat )
-	render.DrawBeam( muzzle, trace.HitPos, wep.LaserBeamWidth, 0, 1,
+	render.DrawBeam( muzzle, trace.HitPos, width or wep.LaserBeamWidth, 0, 1,
 		Color( beamColor.r, beamColor.g, beamColor.b, 255 ) )
 	if trace.Hit then
 		render.SetMaterial( laserDotMat )
@@ -235,10 +241,9 @@ function SWEP:DrawThirdPersonLaser()
 end
 
 function SWEP:ViewModelDrawn( vm )
-	-- While scoped, a beam drawn from the viewmodel passes through the
-	-- entire lens and washes out the view. Keep it hidden until the FOV has
-	-- fully returned after a zoom-out for the same reason.
-	if ( self.zoomLevel or 0 ) > 0 then return end
+	-- Widening the FOV after a zoom-out, reload or deploy sweeps the
+	-- viewmodel past the lens. Wait for that transition so the beam does not
+	-- flash across the screen; the scoped lens keeps the beam.
 	if ( self.laserResumeAt or 0 ) > CurTime() then return end
 
 	local muzzle = self:GetLaserMuzzle( vm )
@@ -249,7 +254,14 @@ function SWEP:ViewModelDrawn( vm )
 	local aimDir = vm:GetAngles():Forward() * -1
 	local trace = self:GetLaserTrace( aimDir )
 	if not trace then return end
-	drawLaser( self, muzzle, trace )
+	-- A world-space beam is magnified by the narrow scope FOV. Shrink it
+	-- with the zoom so it stays a thin pointer instead of filling the lens.
+	local width = self.LaserBeamWidth
+	local zoomFov = ZOOM_FOVS[ ( self.zoomLevel or 0 ) + 1 ]
+	if zoomFov and zoomFov > 0 then
+		width = width * ( zoomFov / DEFAULT_FOV )
+	end
+	drawLaser( self, muzzle, trace, width )
 end
 
 hook.Add( "PostDrawTranslucentRenderables", "contention_sniper_lasers", function( bDepth, bSkybox )

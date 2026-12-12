@@ -206,8 +206,8 @@ assert( not beam and not dot, "no owner means no laser" )
 SWEP.GetOwner = oldGetOwner
 
 -- Releasing the last zoom level starts the FOV return. Drawing the beam
--- while the lens is still narrow flashbangs the screen, so it stays hidden
--- until the transition finishes.
+-- while the FOV widens flashbangs the screen, so it stays hidden until the
+-- transition finishes.
 now = 100
 SWEP.BaseClass = { SecondaryAttack = function() end }
 ply.SetFOV = function( _, fov ) ply.fov = fov end
@@ -235,12 +235,33 @@ assert( SWEP.zoomLevel == 0 and ply.fov == 0,
 assert( near( SWEP.laserResumeAt, now + 0.25 ),
 	"reloading while scoped delays the first-person laser" )
 
--- The scope hides the first-person beam: at a narrow FOV a scope-to-target
--- beam crosses the whole lens and washes it out.
-SWEP.zoomLevel = 1
+-- The scope keeps the first-person beam: it runs from the blue lens to the
+-- aim point through the lens. A world-space beam is magnified by the narrow
+-- FOV, so the scoped beam narrows to stay a pointer instead of a wash.
+now = 300
+SWEP.zoomLevel = 2
 beam, dot = nil, nil
 SWEP:ViewModelDrawn( vm )
-assert( not beam and not dot, "the scoped view hides the first-person laser" )
+assert( beam and dot, "the scoped view keeps the first-person laser" )
+assert( near( beam.width, SWEP.LaserBeamWidth * 18 / 90 ),
+	"the fully scoped beam narrows with the zoom" )
+assert( nearVec( beam.start, expectedMuzzle ),
+	"the scoped beam still starts at the blue targeting lens" )
+
+-- Narrowing into the scope must not hide the beam. Only the FOV return
+-- after a zoom-out needs the flash guard.
+now = 400
+SWEP.zoomLevel = 0
+SWEP.laserResumeAt = 0
+SWEP:SecondaryAttack()
+assert( SWEP.zoomLevel == 1, "the first zoom step selects the wide scope" )
+assert( ( SWEP.laserResumeAt or 0 ) <= now,
+	"zooming in keeps the first-person laser visible" )
+beam, dot = nil, nil
+SWEP:ViewModelDrawn( vm )
+assert( beam and dot, "the beam stays visible while zooming in" )
+assert( near( beam.width, SWEP.LaserBeamWidth * 40 / 90 ),
+	"the wide scope narrows the beam less than full zoom" )
 SWEP.zoomLevel = 0
 
 -- Every client draws a remote sniper's beam from its visible world-model
