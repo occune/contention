@@ -122,7 +122,9 @@ local ply = {
 SWEP.GetOwner = function() return ply end
 
 local vmPos = Vector( 400, 500, 600 )
-local vmAng = Angle( -20, 120, -5 )
+-- The sniper draws its flipped world model as the viewmodel, so at rest its
+-- visual forward axis is the negation of the player's view angle.
+local vmAng = Angle( -eyeAng.p, eyeAng.y + 180, -eyeAng.r )
 local vm = {
 	GetPos = function() return vmPos end,
 	GetAngles = function() return vmAng end,
@@ -162,6 +164,25 @@ assert( nearVec( traceArgs.endpos, eyePos + aim * SWEP.LaserRange ),
 	"the laser traces along the full aim range" )
 assert( traceArgs.filter == ply and traceArgs.mask == MASK_SHOT,
 	"the laser ignores the shooter and stops on shot-blocking geometry" )
+
+-- View punch rotates the viewmodel, but the player's raw aim vector stays
+-- unpunched. Tracing the raw aim swings the beam below the crosshair after
+-- firing, so the first-person beam must follow the punched viewmodel.
+local punchedVmAng = Angle( vmAng.p - 4.5, vmAng.y, vmAng.r )
+local unpunchGetAngles = vm.GetAngles
+vm.GetAngles = function() return punchedVmAng end
+beam, dot = nil, nil
+SWEP:ViewModelDrawn( vm )
+local punchedDir = punchedVmAng:Forward() * -1
+local punchedMuzzle = vmPos + punchedVmAng:Forward() * viewMuzzle.x
+	+ punchedVmAng:Right() * viewMuzzle.y + punchedVmAng:Up() * viewMuzzle.z
+assert( nearVec( beam.start, punchedMuzzle ),
+	"the punched beam still starts at the blue targeting lens" )
+assert( nearVec( traceArgs.endpos, eyePos + punchedDir * SWEP.LaserRange ),
+	"the first-person laser traces along the punched viewmodel" )
+assert( not nearVec( traceArgs.endpos, eyePos + aim * SWEP.LaserRange ),
+	"recoil must not leave the first-person laser on the raw aim" )
+vm.GetAngles = unpunchGetAngles
 
 -- A miss still shows the beam, but nothing should be painted in the sky.
 local oldTrace = util.TraceLine

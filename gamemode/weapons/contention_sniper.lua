@@ -197,13 +197,13 @@ function SWEP:GetWorldLaserMuzzle( owner )
 	return pos + ang:Forward() * muzzle.x + ang:Right() * muzzle.y + ang:Up() * muzzle.z
 end
 
-function SWEP:GetLaserTrace()
+function SWEP:GetLaserTrace( aimDir )
 	local ply = self:GetOwner()
 	if not IsValid( ply ) then return end
 	local start = ply:GetShootPos()
 	return util.TraceLine( {
 		start = start,
-		endpos = start + ply:GetAimVector() * self.LaserRange,
+		endpos = start + ( aimDir or ply:GetAimVector() ) * self.LaserRange,
 		filter = ply,
 		mask = MASK_SHOT,
 	} )
@@ -243,7 +243,11 @@ function SWEP:ViewModelDrawn( vm )
 
 	local muzzle = self:GetLaserMuzzle( vm )
 	if not muzzle then return end
-	local trace = self:GetLaserTrace()
+	-- The viewmodel transform includes the recoil view punch, while the
+	-- player's raw aim vector does not. Trace along the punched rifle so the
+	-- beam stays on it instead of swinging below the crosshair.
+	local aimDir = vm:GetAngles():Forward() * -1
+	local trace = self:GetLaserTrace( aimDir )
 	if not trace then return end
 	drawLaser( self, muzzle, trace )
 end
