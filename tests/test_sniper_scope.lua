@@ -10,6 +10,9 @@ hook = { Add = function() end }
 local screenW, screenH = 1600, 900
 function ScrW() return screenW end
 function ScrH() return screenH end
+function CurTime() return 0 end
+function IsValid( ent ) return ent ~= nil end
+function LocalPlayer() return nil end
 
 local draws = {}
 local currentColor
@@ -63,6 +66,7 @@ draw = {
 
 SWEP = {}
 dofile( "gamemode/weapons/contention_sniper.lua" )
+SWEP.GetOwner = function() return nil end
 
 local function near( a, b )
 	return math.abs( a - b ) <= 1e-6

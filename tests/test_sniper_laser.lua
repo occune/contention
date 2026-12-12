@@ -17,6 +17,9 @@ function vec.__add( a, b ) return setmetatable( { x = a.x + b.x, y = a.y + b.y, 
 function vec.__sub( a, b ) return setmetatable( { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }, vec ) end
 function vec.__mul( a, s ) return setmetatable( { x = a.x * s, y = a.y * s, z = a.z * s }, vec ) end
 function Vector( x, y, z ) return setmetatable( { x = x, y = y, z = z }, vec ) end
+-- Screen projection mock: keep the world x/y so tests can check the HUD
+-- beam endpoints without a camera matrix.
+function vec:ToScreen() return { x = self.x, y = self.y, visible = true } end
 
 -- Source angle basis, so pitch, yaw and roll compose like the engine does.
 local angle = {}
@@ -93,6 +96,49 @@ render = {
 	end,
 }
 
+-- HUD mocks. The scoped laser is a 2D overlay, so tests record surface
+-- draws instead of render.DrawBeam calls.
+local hudLines, hudRects = {}, {}
+local surfaceMat
+local surfaceColor = { r = 255, g = 255, b = 255, a = 255 }
+surface = {
+	SetDrawColor = function( r, g, b, a )
+		surfaceColor = { r = r, g = g, b = b, a = a or 255 }
+	end,
+	SetMaterial = function( mat ) surfaceMat = mat end,
+	DrawLine = function( x1, y1, x2, y2 )
+		hudLines[ #hudLines + 1 ] = {
+			x1 = x1, y1 = y1, x2 = x2, y2 = y2,
+			r = surfaceColor.r, g = surfaceColor.g, b = surfaceColor.b, a = surfaceColor.a,
+		}
+	end,
+	DrawTexturedRect = function( x, y, w, h )
+		hudRects[ #hudRects + 1 ] = { x = x, y = y, w = w, h = h, mat = surfaceMat }
+	end,
+	DrawPoly = function() end,
+	DrawCircle = function() end,
+	DrawRect = function() end,
+}
+draw = { NoTexture = function() end }
+function ScrW() return 1600 end
+function ScrH() return 900 end
+
+local function clearHud()
+	hudLines, hudRects = {}, {}
+end
+local function hudBeamLine()
+	for _, line in ipairs( hudLines ) do
+		if line.r == 0 and line.g == 100 and line.b == 255 and line.a == 255 then
+			return line
+		end
+	end
+end
+local function hudDotRect()
+	for _, rect in ipairs( hudRects ) do
+		if rect.mat == materials[ "effects/blueblackflash" ] then return rect end
+	end
+end
+
 SWEP = {}
 dofile( "gamemode/weapons/contention_sniper.lua" )
 
@@ -118,8 +164,10 @@ local ply = {
 	GetShootPos = function() return eyePos end,
 	EyeAngles = function() return eyeAng end,
 	GetAimVector = function() return aim end,
+	ShouldDrawLocalPlayer = function() return false end,
 }
 SWEP.GetOwner = function() return ply end
+function LocalPlayer() return ply end
 
 local vmPos = Vector( 400, 500, 600 )
 -- The sniper draws its flipped world model as the viewmodel, so at rest its
@@ -205,9 +253,9 @@ SWEP:ViewModelDrawn( vm )
 assert( not beam and not dot, "no owner means no laser" )
 SWEP.GetOwner = oldGetOwner
 
--- Releasing the last zoom level starts the FOV return. Drawing the beam
--- while the FOV widens flashbangs the screen, so it stays hidden until the
--- transition finishes.
+-- Releasing the last zoom level starts the FOV return. Drawing the world
+-- beam while the FOV widens flashbangs the screen, so the HUD beam covers
+-- the transition instead of leaving the player without a laser.
 now = 100
 SWEP.BaseClass = { SecondaryAttack = function() end }
 ply.SetFOV = function( _, fov ) ply.fov = fov end
@@ -217,15 +265,33 @@ SWEP:SecondaryAttack()
 assert( SWEP.zoomLevel == 0 and ply.fov == 0,
 	"the last zoom step returns to the normal FOV" )
 assert( near( SWEP.laserResumeAt, now + 0.25 ),
-	"zooming out delays the first-person laser" )
+	"zooming out delays the world-space laser" )
 beam, dot = nil, nil
 SWEP:ViewModelDrawn( vm )
-assert( not beam and not dot, "the beam is hidden while the FOV returns" )
+assert( not beam and not dot, "the world beam waits while the FOV returns" )
+clearHud()
+SWEP:DrawHUD()
+local line = hudBeamLine()
+assert( line, "the HUD beam covers the FOV return" )
+local lens = SWEP.laserLensScreen
+local target = traceArgs.endpos:ToScreen()
+assert( near( line.x1, lens.x ) and near( line.y1, lens.y )
+	and near( line.x2, target.x ) and near( line.y2, target.y ),
+	"the HUD beam runs from the blue lens to the aim point" )
+local hudDot = hudDotRect()
+assert( hudDot, "the HUD beam keeps its impact dot" )
+assert( near( hudDot.w, 12 ) and near( hudDot.h, 12 ),
+	"the HUD dot has a fixed screen size" )
 now = now + 0.26
+beam, dot = nil, nil
 SWEP:ViewModelDrawn( vm )
-assert( beam and dot, "the beam returns after the FOV transition" )
+assert( beam and dot, "the world beam returns after the FOV transition" )
+clearHud()
+SWEP:DrawHUD()
+assert( not hudBeamLine() and not hudDotRect(),
+	"the HUD beam stops when the world beam returns" )
 
--- Reloading while scoped also returns the FOV, so it takes the same guard.
+-- Reloading while scoped also returns the FOV, so the HUD beam covers it.
 now = 200
 SWEP.BaseClass.Reload = function() end
 SWEP.zoomLevel = 1
@@ -233,23 +299,34 @@ SWEP:Reload()
 assert( SWEP.zoomLevel == 0 and ply.fov == 0,
 	"reloading drops the scope back to the normal FOV" )
 assert( near( SWEP.laserResumeAt, now + 0.25 ),
-	"reloading while scoped delays the first-person laser" )
+	"reloading while scoped delays the world-space laser" )
+clearHud()
+SWEP:DrawHUD()
+assert( hudBeamLine(), "the HUD beam covers the reload FOV return" )
 
--- The scope keeps the first-person beam: it runs from the blue lens to the
--- aim point through the lens. A world-space beam is magnified by the narrow
--- FOV, so the scoped beam narrows to stay a pointer instead of a wash.
+-- The scope uses the HUD beam: it runs from the blue lens to the aim point
+-- at a fixed screen size, so zooming cannot magnify the laser.
 now = 300
 SWEP.zoomLevel = 2
 beam, dot = nil, nil
 SWEP:ViewModelDrawn( vm )
-assert( beam and dot, "the scoped view keeps the first-person laser" )
-assert( near( beam.width, SWEP.LaserBeamWidth * 18 / 90 ),
-	"the fully scoped beam narrows with the zoom" )
-assert( nearVec( beam.start, expectedMuzzle ),
-	"the scoped beam still starts at the blue targeting lens" )
+assert( not beam and not dot,
+	"the scoped view does not draw the zoomed world beam" )
+clearHud()
+SWEP:DrawHUD()
+line = hudBeamLine()
+assert( line, "the scoped view keeps the first-person laser" )
+lens = SWEP.laserLensScreen
+target = traceArgs.endpos:ToScreen()
+assert( near( line.x1, lens.x ) and near( line.y1, lens.y )
+	and near( line.x2, target.x ) and near( line.y2, target.y ),
+	"the scoped beam still runs from the blue lens to the aim point" )
+hudDot = hudDotRect()
+assert( hudDot and near( hudDot.w, 12 ) and near( hudDot.h, 12 ),
+	"the scoped dot keeps its screen size at full zoom" )
 
 -- Narrowing into the scope must not hide the beam. Only the FOV return
--- after a zoom-out needs the flash guard.
+-- after a zoom-out needs the world-beam guard.
 now = 400
 SWEP.zoomLevel = 0
 SWEP.laserResumeAt = 0
@@ -259,10 +336,20 @@ assert( ( SWEP.laserResumeAt or 0 ) <= now,
 	"zooming in keeps the first-person laser visible" )
 beam, dot = nil, nil
 SWEP:ViewModelDrawn( vm )
-assert( beam and dot, "the beam stays visible while zooming in" )
-assert( near( beam.width, SWEP.LaserBeamWidth * 40 / 90 ),
-	"the wide scope narrows the beam less than full zoom" )
+assert( not beam and not dot, "the wide scope also uses the HUD beam" )
+clearHud()
+SWEP:DrawHUD()
+assert( hudBeamLine() and hudDotRect(),
+	"the HUD beam stays visible while zooming in" )
+
+-- Hipfire keeps the world-space beam and must not draw the HUD beam too.
+now = 500
 SWEP.zoomLevel = 0
+SWEP.laserResumeAt = 0
+clearHud()
+SWEP:DrawHUD()
+assert( not hudBeamLine() and not hudDotRect(),
+	"hipfire uses the world beam, not the HUD overlay" )
 
 -- Every client draws a remote sniper's beam from its visible world-model
 -- muzzle, not just the owner's viewmodel.

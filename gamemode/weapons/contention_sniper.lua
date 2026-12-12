@@ -68,13 +68,15 @@ SWEP.LaserRange = 8192
 SWEP.LaserBeamWidth = 1
 SWEP.LaserDotSize = 10
 
--- Widening the FOV takes up to 0.2 s. Re-drawing the first-person beam while
+-- Widening the FOV takes up to 0.2 s. Re-drawing the world-space beam while
 -- the lens is still narrow turns the additive beam into a full-screen flash,
--- so keep it hidden through a zoom-out, reload or deploy. Narrowing into the
--- scope keeps the beam visible.
+-- so keep that beam hidden through a zoom-out, reload or deploy. The screen-
+-- space beam below covers the transition, so the laser never disappears.
 local LASER_RESUME_DELAY = 0.25
 local ZOOM_FOVS = { 0, 40, 18 }
-local DEFAULT_FOV = 90
+-- The scoped beam is drawn in screen space so the zoom cannot magnify it.
+local HUD_BEAM_GLOW = 2
+local HUD_DOT_SIZE = 12
 
 -- Draw the scope mask directly instead of relying on the stock scope
 -- texture, whose texture ID and elliptical lens do not render consistently.
@@ -215,17 +217,37 @@ function SWEP:GetLaserTrace( aimDir )
 	} )
 end
 
-local function drawLaser( wep, muzzle, trace, width )
+local function drawLaser( wep, muzzle, trace )
 	laserBeamMat = laserBeamMat or Material( wep.LaserBeamMaterial )
 	laserDotMat = laserDotMat or Material( wep.LaserDotMaterial )
 	local beamColor = wep.LaserBeamColor
 	render.SetMaterial( laserBeamMat )
-	render.DrawBeam( muzzle, trace.HitPos, width or wep.LaserBeamWidth, 0, 1,
+	render.DrawBeam( muzzle, trace.HitPos, wep.LaserBeamWidth, 0, 1,
 		Color( beamColor.r, beamColor.g, beamColor.b, 255 ) )
 	if trace.Hit then
 		render.SetMaterial( laserDotMat )
 		render.DrawSprite( trace.HitPos, wep.LaserDotSize, wep.LaserDotSize, Color( 255, 255, 255, 255 ) )
 	end
+end
+
+-- The scoped beam is a HUD overlay: fixed pixel width and dot size, so the
+-- zoom cannot turn the laser into a blue wash across the lens.
+local function drawHudBeam( x1, y1, x2, y2, color )
+	local dx, dy = x2 - x1, y2 - y1
+	local length = math.sqrt( dx * dx + dy * dy )
+	if length < 1 then return end
+	local nx, ny = -dy / length, dx / length
+	for i = -HUD_BEAM_GLOW, HUD_BEAM_GLOW do
+		surface.SetDrawColor( color.r, color.g, color.b, i == 0 and 255 or 60 )
+		surface.DrawLine( x1 + nx * i, y1 + ny * i, x2 + nx * i, y2 + ny * i )
+	end
+end
+
+local function drawHudDot( wep, x, y )
+	laserDotMat = laserDotMat or Material( wep.LaserDotMaterial )
+	surface.SetMaterial( laserDotMat )
+	surface.SetDrawColor( 255, 255, 255, 255 )
+	surface.DrawTexturedRect( x - HUD_DOT_SIZE / 2, y - HUD_DOT_SIZE / 2, HUD_DOT_SIZE, HUD_DOT_SIZE )
 end
 
 -- Other clients draw the beam from the visible world-model muzzle. The
@@ -241,27 +263,46 @@ function SWEP:DrawThirdPersonLaser()
 end
 
 function SWEP:ViewModelDrawn( vm )
-	-- Widening the FOV after a zoom-out, reload or deploy sweeps the
-	-- viewmodel past the lens. Wait for that transition so the beam does not
-	-- flash across the screen; the scoped lens keeps the beam.
-	if ( self.laserResumeAt or 0 ) > CurTime() then return end
-
 	local muzzle = self:GetLaserMuzzle( vm )
 	if not muzzle then return end
+	-- The HUD beam follows the same lens and recoil direction as the world
+	-- beam. Project the lens now, while the viewmodel transform is active.
+	self.laserLensScreen = muzzle:ToScreen()
 	-- The viewmodel transform includes the recoil view punch, while the
 	-- player's raw aim vector does not. Trace along the punched rifle so the
 	-- beam stays on it instead of swinging below the crosshair.
-	local aimDir = vm:GetAngles():Forward() * -1
+	self.laserAimDir = vm:GetAngles():Forward() * -1
+
+	-- While scoped, a world-space beam is magnified by the narrow FOV and
+	-- fills the lens. DrawHUD draws a screen-space beam instead.
+	if ( self.zoomLevel or 0 ) > 0 then return end
+	-- Widening the FOV after a zoom-out, reload or deploy sweeps the
+	-- viewmodel past the lens. The HUD beam covers this gap.
+	if ( self.laserResumeAt or 0 ) > CurTime() then return end
+
+	local trace = self:GetLaserTrace( self.laserAimDir )
+	if not trace then return end
+	drawLaser( self, muzzle, trace )
+end
+
+-- The owning client draws the first-person beam in screen space while the
+-- scope is up, and while the world beam waits for a widening FOV.
+function SWEP:DrawFirstPersonLaserHUD()
+	local ply = self:GetOwner()
+	local lp = LocalPlayer()
+	if not IsValid( ply ) or not IsValid( lp ) then return end
+	if ply ~= lp or lp:ShouldDrawLocalPlayer() then return end
+
+	local lens = self.laserLensScreen
+	local aimDir = self.laserAimDir
+	if not lens or not lens.x or not lens.y or not aimDir then return end
 	local trace = self:GetLaserTrace( aimDir )
 	if not trace then return end
-	-- A world-space beam is magnified by the narrow scope FOV. Shrink it
-	-- with the zoom so it stays a thin pointer instead of filling the lens.
-	local width = self.LaserBeamWidth
-	local zoomFov = ZOOM_FOVS[ ( self.zoomLevel or 0 ) + 1 ]
-	if zoomFov and zoomFov > 0 then
-		width = width * ( zoomFov / DEFAULT_FOV )
-	end
-	drawLaser( self, muzzle, trace, width )
+	local target = trace.HitPos:ToScreen()
+	if not target or not target.x or not target.y then return end
+
+	drawHudBeam( lens.x, lens.y, target.x, target.y, self.LaserBeamColor )
+	if trace.Hit then drawHudDot( self, target.x, target.y ) end
 end
 
 hook.Add( "PostDrawTranslucentRenderables", "contention_sniper_lasers", function( bDepth, bSkybox )
@@ -279,7 +320,13 @@ hook.Add( "PostDrawTranslucentRenderables", "contention_sniper_lasers", function
 end )
 
 function SWEP:DrawHUD()
-	if ( self.zoomLevel or 0 ) == 0 then return end
+	local scoped = ( self.zoomLevel or 0 ) > 0
+	-- Draw before the scope mask so the black ring clips the beam, and keep
+	-- it up while the world beam waits for a widening FOV.
+	if scoped or ( self.laserResumeAt or 0 ) > CurTime() then
+		self:DrawFirstPersonLaserHUD()
+	end
+	if not scoped then return end
 
 	local w, h = ScrW(), ScrH()
 	local cx, cy = w / 2, h / 2
