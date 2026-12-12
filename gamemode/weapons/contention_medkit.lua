@@ -8,6 +8,7 @@ SWEP.Author = "contention"
 SWEP.Base = "weapon_base"
 SWEP.Category = "Contention Tools"
 SWEP.Spawnable = false
+SWEP.ContentionGadget = true
 SWEP.HoldType = "physgun"
 SWEP.ViewModel = "models/weapons/c_physcannon.mdl"
 SWEP.UseHands = true

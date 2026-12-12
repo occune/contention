@@ -7,6 +7,7 @@ SWEP.Author = "contention"
 SWEP.Base = "weapon_base"
 SWEP.Category = "Contention Tools"
 SWEP.Spawnable = false
+SWEP.ContentionGadget = true
 -- Weapon slot 4 (SWEP slots are zero-based): the turret gets its own key
 -- instead of cycling with the Engineer's welder/RPG, which stay in slot 3.
 SWEP.Slot = 3

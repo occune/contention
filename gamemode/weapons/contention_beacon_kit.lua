@@ -7,6 +7,7 @@ SWEP.Author = "contention"
 SWEP.Base = "weapon_base"
 SWEP.Category = "Contention Tools"
 SWEP.Spawnable = false
+SWEP.ContentionGadget = true
 SWEP.Slot = 2
 SWEP.SlotPos = 1
 -- HL2's SLAM hold pose with the hands from c_slam; the carried model is

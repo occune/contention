@@ -782,15 +782,11 @@ local function weaponAmmo( lp, wep )
 	return clip, reserve
 end
 
--- Kits, tools, and support equipment have no ammunition pool: their Primary
--- table is missing or uses the "none" sentinel. The HUD leaves their count
--- blank instead of showing a zero or "NO AMMO".
+-- Kits, tools, and support equipment mark the SWEP with ContentionGadget.
+-- weapon_base otherwise inherits a Pistol clip, so the ammunition type alone
+-- cannot tell them apart. The HUD leaves their count blank.
 local function isGadget( wep )
-	if not IsValid( wep ) then return false end
-	local primary = wep.Primary
-	if primary == nil then return true end
-	local ammo = primary.Ammo
-	return ammo == nil or ammo == "" or ammo == "none"
+	return IsValid( wep ) and wep.ContentionGadget == true
 end
 
 -- Weapon slot helpers. SWEP.Slot/SlotPos are registration fields; the live

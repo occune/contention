@@ -8,6 +8,7 @@ SWEP.Author = "contention"
 SWEP.Base = "weapon_base"
 SWEP.Category = "Contention Tools"
 SWEP.Spawnable = false
+SWEP.ContentionGadget = true
 SWEP.Slot = 2
 SWEP.SlotPos = 2
 SWEP.HoldType = "pistol"
