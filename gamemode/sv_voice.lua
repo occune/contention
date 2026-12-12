@@ -44,7 +44,9 @@ local profiles = {
 			"npc/combine_soldier/vo/fixsightlinesmovein.wav",
 		},
 		advance = {
-			"npc/combine_soldier/vo/flank.wav",
+			-- HL2 ships no "flank" line; sweeping in is the closest
+			-- shipped order for a push that works around the objective.
+			"npc/combine_soldier/vo/sweepingin.wav",
 			"npc/combine_soldier/vo/goactiveintercept.wav",
 			"npc/combine_soldier/vo/fixsightlinesmovein.wav",
 			"npc/combine_soldier/vo/movein.wav",
