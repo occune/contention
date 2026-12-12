@@ -18,7 +18,7 @@ CON.TeamNames = {
 	[CON.TEAM_RESISTANCE] = "Resistance",
 }
 
-CON.BUILD = 221 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
+CON.BUILD = 222 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
 
 CON.Config = {
 	-- Round / tickets
@@ -72,6 +72,10 @@ CON.Config = {
 	-- (sv_editor.lua). false blocks bot CREATION; existing bots and removals
 	-- are untouched.
 	BotAllowed = true,
+	-- Bots do not board or drive vehicles while this is false. The module
+	-- stays loaded and the server ejects a bot that is already seated, so the
+	-- switch also works mid-round.
+	BotVehicles = false,
 }
 
 CON.FlagNames = { "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett", "Kilo", "Lima", "Mike", "November", "Oscar", "Papa", "Quebec", "Romeo", "Sierra", "Tango", "Uniform", "Victor", "Whiskey", "Xray", "Yankee", "Zulu" } -- full NATO phonetic set; initials are unique (Xray spelled without the hyphen so the final-word letter parse stays honest)

@@ -269,4 +269,29 @@ assert( gunnerState.vehicle == nil and gunnerState.vehicleApproach == nil )
 CON.BotVehicles.Reset( apcGunner, apcGunnerState )
 assert( apcGunnerState.vehicle == nil and apcGunnerState.vehicleApproach == nil )
 
+-- Shipped config switch: disabled bot vehicles eject an already seated bot
+-- and abandon an approach. With no config API at load time the module stays
+-- enabled, so the earlier contracts run unchanged.
+assert( CON.BotVehicles.IsEnabled(), "missing config keeps bot vehicles enabled for contracts" )
+CON.GetConfig = function( key, fallback )
+	if key == "BotVehicles" then return false end
+	return fallback
+end
+local parkedVehicle = newVehicle( "jeep", CON.TEAM_COMBINE, Vector( 0, 0, 0 ) )
+parkedVehicle:SetNWEntity( "con_vehicle", parkedVehicle )
+CON.Vehicles.Live[ parkedVehicle ] = { hp = 1000, maximum = 1000 }
+local parkedBot = newBot( CON.TEAM_COMBINE, Vector( 0, 0, 0 ) )
+parkedBot:EnterVehicle( parkedVehicle )
+local parkedState = {
+	vehicle = { body = parkedVehicle, seat = parkedVehicle, role = "driver" },
+	vehicleApproach = parkedVehicle,
+}
+assert( CON.BotVehicles.Update( parkedBot, parkedState ) == false )
+assert( not parkedBot:InVehicle(), "disabled module ejects a seated bot" )
+assert( parkedState.vehicle == nil and parkedState.vehicleApproach == nil,
+	"disabled module clears the bot's vehicle state" )
+local approachState = { vehicleApproach = parkedVehicle, vehicleApproachUntil = now + 5 }
+assert( CON.BotVehicles.DriveApproach( parkedBot, newCommand(), approachState ) == false )
+assert( approachState.vehicleApproach == nil, "disabled module abandons a vehicle approach" )
+
 print( "Bot vehicle contracts passed" )

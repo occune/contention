@@ -25,7 +25,7 @@ Or use this command:
 
 A bot is a computer-controlled player. The mode creates each bot as a `Player` entity with `player.CreateNextBot`. The gamemode controls the bot through `GM:StartCommand`. The command sets view angles, WASD input, and attack or reload buttons. When a navigation mesh is available, the bot uses navigation mesh waypoint paths. Without a navigation mesh, the bot uses direct steering.
 
-Bots can board friendly or neutral live vehicles. A bot walks to a nearby vehicle when its goal is far away. The bot takes the first free seat. The driver or pilot steers toward the goal. A gunner fires the seat weapon. The bot leaves the vehicle when the vehicle is destroyed or stuck. It also leaves when the goal is close or the ride time limit expires. Bots do not board enemy vehicles or vehicles below 25 percent health. The bot walks to the vehicle by direct steering. It does not plan a navigation mesh route to the vehicle.
+Bots do not board or drive vehicles. Vehicle seats are player-only. The switch is `BotVehicles` in `gamemode/sh_config.lua`; it is off by default. Bots still attack enemy vehicles.
 
 Bots use player slots. For offline play, use a listen server. In the Garry's Mod menu, select **Start New Game**. Select a player count greater than 1. Use offline LAN play.
 
@@ -40,7 +40,7 @@ The mode does not create bots at round start. You must create them.
 
 ### Bot Behavior
 
-Bots select capture points and respawn automatically. They use navigation mesh routes when available and direct steering otherwise. When a squad holds an owned capture point, its bots spread around the capture zone instead of stacking on the center. A bot that cannot reach a point avoids it for a while, then tries again.
+Bots select capture points and respawn automatically. They use navigation mesh routes when available and direct steering otherwise. When a squad holds an owned capture point, its bots spread around the capture zone instead of stacking on the center. A bot that cannot reach a point avoids it for a while, then tries again. Bots engage enemy players, enemy vehicles, deployed enemy turrets, and hostile support NPCs, including headcrabs released by a headcrab canister.
 
 ## Round Flow
 
@@ -107,7 +107,7 @@ Both teams use the same four player classes.
 |---|---|---|
 | Assault | Contention submachine gun, stock medical kit, stimulant | Heals teammates. |
 | Support | Contention AR2 and ammunition pack. Resistance adds bugbait; Combine picks a gunship call or a headcrab shell. | Resupply, air support, or antlion support. |
-| Engineer | Contention submachine gun or Contention shotgun, welding tool, RPG, turret kit | Repairs vehicles and turrets. Fires rockets at vehicles. Deploys a turret. |
+| Engineer | Contention submachine gun or Contention shotgun, welding tool, RPG, turret kit | Repairs vehicles and turrets. Fires rockets at vehicles and gunships. Deploys a turret. |
 | Sniper | Combine: Contention sniper rifle (circular scope, blue laser sight). Resistance: crossbow. Respawn beacon kit. | Long-range fire and a temporary team spawn point. |
 
 All player classes also carry a pistol and a fragmentation grenade. The Combine Engineer uses the Combine shotgunner player skin.
@@ -158,7 +158,7 @@ Place vehicle spawn points in the editor. A destroyed vehicle respawns after a d
 
 An upright helicopter touchdown on the lower gear area tolerates faster vertical impacts than other hull contacts. Very hard landings, wall impacts, and tilted or inverted crashes can still cause significant damage.
 
-**Ownership:** The team panel of the marker is the vehicle owner. A marker with no team raises a neutral vehicle. A neutral vehicle has a white beam overhead. Any team can enter it. Bots can board a neutral vehicle. Turrets and gunships ignore it. A team marker raises that team's vehicle. Bots will attack enemy vehicles.
+**Ownership:** The team panel of the marker is the vehicle owner. A marker with no team raises a neutral vehicle. A neutral vehicle has a white beam overhead. Any team can enter it. Turrets and gunships ignore it. A team marker raises that team's vehicle. Bots attack enemy vehicles. A vehicle cannot run over and kill players on its driver's team.
 
 The jeep uses `scripts/vehicles/jeep.txt` when it is available and Garry's Mod's `jeep_test.txt` otherwise. The mode prints the selected script at load.
 

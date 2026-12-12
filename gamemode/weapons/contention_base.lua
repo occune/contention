@@ -110,7 +110,10 @@ function SWEP:PrimaryAttack()
 	-- (AimJitter = 0) so the reticle actually matches the bullet.
 	local jitter = self.Primary.AimJitter
 	if jitter == nil then jitter = 0.02 end
-	local aimDir = ply:GetAimVector()
+	-- The current punch is the crosshair offset on screen, so fire along it;
+	-- the new kick below then moves the reticle for the next round instead of
+	-- leaving the shot under it.
+	local aimDir = CON.AimWithViewPunch( ply )
 	if jitter > 0 then
 		aimDir = aimDir + Vector(
 			math.Rand( -jitter, jitter ),
@@ -149,7 +152,8 @@ function SWEP:PrimaryAttack()
 	end
 
 	-- Source adds the punch pitch to the view, and positive pitch looks
-	-- down; negate the configured magnitude so recoil kicks upward.
+	-- down; negate the configured magnitude so recoil kicks upward. The next
+	-- shot folds this punch into its aim through CON.AimWithViewPunch.
 	local kick = math.Rand( -0.7, 0.7 )
 	ply:ViewPunch( Angle( -( self.Primary.Recoil or 0.6 ), kick, 0 ) )
 

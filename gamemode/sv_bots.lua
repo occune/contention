@@ -342,11 +342,23 @@ local function targetPosition( target )
 	return target:WorldSpaceCenter()
 end
 
+local function isFeralSwarmNPC( target )
+	return CON.Swarm and CON.Swarm.IsFeral and CON.Swarm.IsFeral( target ) == true
+end
+
 local function eligibleTarget( ply, target )
 	if not IsValid( target ) or target == ply then return false end
 	if target:IsPlayer() then
 		return target:Alive() and not target:GetNWBool( "con_editing", false )
 			and CON.IsCombatTeam( target:Team() ) and target:Team() ~= ply:Team()
+	end
+	-- Every Contention support NPC (canister headcrab, deployed turret,
+	-- called gunship, summoned antlion) publishes con_owner. Feral canister
+	-- crabs keep their caller's owner, so they need the explicit check.
+	if target.IsNPC and target:IsNPC() then
+		local owner = target.GetNWInt and target:GetNWInt( "con_owner", 0 ) or 0
+		if CON.IsCombatTeam( owner ) and owner ~= ply:Team() then return true end
+		return isFeralSwarmNPC( target )
 	end
 	if not CON.Vehicles.Live[ target ] then return false end
 	local owner = target:GetNWInt( "con_owner", 0 )
@@ -379,6 +391,12 @@ function CON.Bots.FindTarget( ply )
 	end
 	for _, target in ipairs( player.GetAll() ) do consider( target, 2200 ) end
 	for veh in pairs( CON.Vehicles.Live ) do consider( veh, 1400 ) end
+	-- Support NPCs are real entities outside the vehicle registry. The wildcard
+	-- keeps canister headcrabs, deployed turrets, gunships, and antlions in one
+	-- pass; eligibleTarget ignores anything without an enemy con_owner.
+	if ents and ents.FindByClass then
+		for _, target in ipairs( ents.FindByClass( "npc_*" ) ) do consider( target, 2200 ) end
+	end
 	return best
 end
 
@@ -819,9 +837,17 @@ local function weaponHasAmmo( ply, wep )
 	return false
 end
 
+-- The RPG is the anti-armour answer, not a general NPC weapon. Vehicles and
+-- gunships get rockets; headcrabs, turrets, and antlions keep the primary.
+local function rpgTarget( target )
+	if not IsValid( target ) then return false end
+	if CON.Vehicles.Live[ target ] then return true end
+	return target.GetClass and target:GetClass() == "npc_combinegunship"
+end
+
 local function selectBestCombatWeapon( ply, target )
 	if not ( ply.HasWeapon and ply.GetWeapon and ply.SelectWeapon ) then return end
-	if IsValid( target ) and not target:IsPlayer() and ply:HasWeapon( "contention_rpg" ) then
+	if rpgTarget( target ) and ply:HasWeapon( "contention_rpg" ) then
 		local rpg = ply:GetWeapon( "contention_rpg" )
 		if weaponHasAmmo( ply, rpg ) then
 			if not ( ply.GetActiveWeapon and ply:GetActiveWeapon() == rpg ) then

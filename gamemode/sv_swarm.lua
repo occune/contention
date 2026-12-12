@@ -57,6 +57,15 @@ function CON.Swarm.CountAlive()
 	return #CON.Swarm.active
 end
 
+-- Feral crabs attack the side that called the canister too. The owner field
+-- still names the caller, so target selection needs this state separately.
+function CON.Swarm.IsFeral( ent )
+	for _, entry in ipairs( CON.Swarm.active ) do
+		if entry.ent == ent then return entry.feral == true end
+	end
+	return false
+end
+
 -- The relation scan (loyal and hostile states) runs at spawn and at each
 -- change, and also from the refresher timer. A change must not wait 4
 -- seconds to become active, and the first relation must not wait either.

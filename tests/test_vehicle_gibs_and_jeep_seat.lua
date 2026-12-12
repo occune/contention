@@ -30,6 +30,7 @@ end
 angle_zero = Angle( 0, 0, 0 )
 
 DMG_CRUSH = 1
+DMG_VEHICLE = 32
 DMG_BLAST = 64
 COLLISION_GROUP_IN_VEHICLE = 9
 COLLISION_GROUP_DEBRIS = 11
@@ -137,6 +138,7 @@ CON = {
 	TEAM_RESISTANCE = 2,
 	GetConfig = function( _, d ) return d end,
 	IsPlayer = function( e ) return type( e ) == "table" and e.isPlayer end,
+	IsCombatTeam = function( t ) return t == 1 or t == 2 end,
 	Chat = function( p, m ) p.chats[ #p.chats + 1 ] = m end,
 	Explosion = function() end,
 	Damage = function( ply ) ply.alive = false end,
@@ -157,6 +159,7 @@ local function makePlayer( nick, teamId )
 		Team = function( self ) return self.team end,
 		Nick = function( self ) return self.nick end,
 		Alive = function( self ) return self.alive end,
+		IsPlayer = function() return true end,
 		InVehicle = function( self ) return self.seat ~= nil end,
 		GetVehicle = function( self ) return self.seat end,
 		GetNWBool = function() return false end,
@@ -247,6 +250,34 @@ local enemyDmg = {
 }
 hooks.EntityTakeDamage.contention_vehiclehealth( neutralJeep, enemyDmg )
 assert( neutralJeep:GetNWFloat( "con_vhp", 0 ) == 650, "non-occupant enemy still damages neutral jeep" )
+
+-- Vehicle contact damage follows the controlling driver's team, not the
+-- hull's marker. A neutral hull driven by a Combine cannot run over a
+-- Combine bot, and a blast keeps its ordinary damage path.
+local function crushInfo( attacker, kind )
+	return {
+		GetAttacker = function() return attacker end,
+		GetInflictor = function() return attacker end,
+		GetDamage = function() return 100 end,
+		IsDamageType = function( _, t ) return t == kind end,
+	}
+end
+local neutralDriver = makePlayer( "NeutralDriver", CON.TEAM_COMBINE )
+hooks.PlayerUse.contention_veh_mount( neutralDriver, neutralJeep )
+assert( neutralDriver:GetVehicle() == neutralJeep, "neutral jeep driver seat mounts" )
+local combineBot = makePlayer( "CombineBot", CON.TEAM_COMBINE )
+local resistanceBot = makePlayer( "ResistanceBot", CON.TEAM_RESISTANCE )
+assert( CON.Vehicles.IsFriendlyCrush( combineBot, crushInfo( neutralJeep, DMG_VEHICLE ) ),
+	"friendly driver's neutral vehicle cannot crush a teammate" )
+assert( not CON.Vehicles.IsFriendlyCrush( resistanceBot, crushInfo( neutralJeep, DMG_VEHICLE ) ),
+	"enemy under a vehicle still takes run-over damage" )
+assert( hooks.EntityTakeDamage.contention_vehicle_friendly_crush(
+	combineBot, crushInfo( neutralJeep, DMG_CRUSH ) ) == true,
+	"friendly crush damage is suppressed before it kills the bot" )
+assert( not CON.Vehicles.IsFriendlyCrush( combineBot, crushInfo( neutralJeep, DMG_BLAST ) ),
+	"blasts keep their own team rules" )
+assert( CON.Vehicles.IsFriendlyCrush( resistanceBot, crushInfo( jeep, DMG_VEHICLE ) ) == true,
+	"Resistance bot is protected from a Resistance jeep" )
 
 -- APC explosion spawns all 6 Combine APC gibs with debris collision.
 createdEnts = {}

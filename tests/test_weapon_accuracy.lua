@@ -1,7 +1,8 @@
 -- Shared gun fire: spread is already applied by FireBullets, so a precise
 -- weapon can opt out of the extra random direction cone. Recoil is a
 -- magnitude but Source adds punch pitch to the view and positive pitch
--- looks down, so the shared path must negate it.
+-- looks down, so the shared path must negate it. The shot must also follow
+-- the punched crosshair rather than the raw aim vector.
 SERVER = false
 CLIENT = false
 function IsValid( ent ) return ent ~= nil end
@@ -20,14 +21,30 @@ function vec:GetNormalized()
 	if length == 0 then return Vector( 0, 0, 0 ) end
 	return Vector( self.x / length, self.y / length, self.z / length )
 end
-
-function Angle( p, y, r ) return { p = p, y = y, r = r } end
+local angleMeta = {}
+angleMeta.__index = angleMeta
+function vec:Angle()
+	local length = self:Length()
+	return setmetatable( {
+		p = math.deg( math.asin( -self.z / length ) ),
+		y = math.deg( math.atan2( self.y, self.x ) ),
+		r = 0,
+	}, angleMeta )
+end
+function angleMeta:Forward()
+	local pitch, yaw = math.rad( self.p ), math.rad( self.y )
+	return Vector( math.cos( pitch ) * math.cos( yaw ),
+		math.cos( pitch ) * math.sin( yaw ), -math.sin( pitch ) )
+end
+function Angle( p, y, r ) return setmetatable( { p = p, y = y, r = r }, angleMeta ) end
 function CurTime() return 0 end
 ACT_VM_PRIMARYATTACK = 1
 
+local viewPunch = Angle( 0, 0, 0 )
 local fired, punch
 local ply = {
 	GetAimVector = function() return Vector( 1, 0, 0 ) end,
+	GetViewPunchAngles = function() return viewPunch end,
 	GetShootPos = function() return Vector( 0, 0, 0 ) end,
 	InVehicle = function() return false end,
 	FireBullets = function( self, data ) fired = data end,
@@ -64,6 +81,7 @@ SWEP = {}
 -- The shared attack also fires the third-person gesture; this test is about
 -- aim and recoil, so stub the animation call.
 CON = { ShootAnim = function() end }
+dofile( "gamemode/sh_util.lua" )
 assert( loadstring( source:sub( first, second - 1 ) ) )()
 
 -- Force every random pull to an extreme so a jittered aim vector is obvious.
@@ -77,6 +95,15 @@ SWEP.PrimaryAttack( precise )
 assert( fired.Dir.x == 1 and fired.Dir.y == 0 and fired.Dir.z == 0,
 	"AimJitter 0 keeps the bullet on the reticle" )
 assert( punch.p == -4.5, "recoil kicks the view upward" )
+
+-- View punch moves the crosshair up but not GetAimVector. With an active
+-- punch, the shot must follow the crosshair rather than the raw aim below it.
+viewPunch = Angle( -4.5, 0, 0 )
+fired, punch = nil, nil
+SWEP.PrimaryAttack( precise )
+assert( fired.Dir.z > 0, "recoil must not send the shot below the punched crosshair" )
+assert( punch.p == -4.5, "the next shot still adds an upward kick" )
+viewPunch = Angle( 0, 0, 0 )
 
 fired, punch = nil, nil
 local imprecise = makeWeapon( nil )

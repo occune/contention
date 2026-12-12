@@ -495,6 +495,70 @@ function CON.Vehicles.IsLive( veh )
 	return LIVE[ veh ] ~= nil
 end
 
+-- Resolve a registered hull, an engine body, or a rider pod back to the
+-- vehicle entry that owns it.
+function CON.Vehicles.BodyOf( ent )
+	if not IsValid( ent ) then return nil end
+	if CON.Vehicles.Live[ ent ] then return ent end
+	if ent.GetNWEntity then
+		local parent = ent:GetNWEntity( "con_vehicle" )
+		if IsValid( parent ) and CON.Vehicles.Live[ parent ] then return parent end
+	end
+	return nil
+end
+
+-- The occupant who controls movement. Passengers are deliberately excluded:
+-- a stolen enemy vehicle must count as its driver's team.
+function CON.Vehicles.DriverOf( body )
+	if not IsValid( body ) then return nil end
+	local kind = body.GetNWString and body:GetNWString( "con_vehtype", "" ) or ""
+	if kind == "heli" then
+		local pilot = body.Pods and body.Pods[ 1 ]
+		if IsValid( pilot ) and pilot.GetDriver then return pilot:GetDriver() end
+		return nil
+	end
+	if kind == "apc" and IsValid( body.engine ) then
+		local driver = body.engine.GetDriver and body.engine:GetDriver()
+		if IsValid( driver ) then return driver end
+	end
+	if body.GetDriver then
+		local driver = body:GetDriver()
+		if IsValid( driver ) then return driver end
+	end
+	if body.Pods then
+		for _, pod in ipairs( body.Pods ) do
+			if IsValid( pod ) and pod.GetDriver then
+				local driver = pod:GetDriver()
+				if IsValid( driver ) then return driver end
+			end
+		end
+	end
+	return nil
+end
+
+-- Contact damage from a friendly vehicle. The engine can report the hull as
+-- the attacker instead of its driver, so the player-vs-player gate misses a
+-- run-over. Blasts and mounted guns are excluded: the rider-death blast must
+-- still kill its own crew, and gun damage keeps its own team rules.
+function CON.Vehicles.IsFriendlyCrush( target, dmginfo )
+	if not IsValid( target ) or not target:IsPlayer() then return false end
+	if not dmginfo or not dmginfo.IsDamageType then return false end
+	if not ( dmginfo:IsDamageType( DMG_VEHICLE ) or dmginfo:IsDamageType( DMG_CRUSH ) ) then
+		return false
+	end
+	local body = CON.Vehicles.BodyOf( dmginfo:GetAttacker() )
+		or CON.Vehicles.BodyOf( dmginfo:GetInflictor() )
+	if not body then return false end
+	local driver = CON.Vehicles.DriverOf( body )
+	local team = IsValid( driver ) and driver.Team and driver:Team()
+		or body:GetNWInt( "con_owner", 0 )
+	return CON.IsCombatTeam( team ) and team == target:Team()
+end
+
+hook.Add( "EntityTakeDamage", "contention_vehicle_friendly_crush", function( target, dmginfo )
+	if CON.Vehicles.IsFriendlyCrush( target, dmginfo ) then return true end
+end )
+
 function CON.Vehicles.Repair( veh, amount )
 	local st = LIVE[ veh ]
 	if not st or not IsValid( veh ) then return false end

@@ -4,6 +4,21 @@ function CON.IsPlayer( e )
         return IsValid( e ) and e:IsPlayer()
 end
 
+-- Player:GetAimVector ignores the view punch, while the rendered crosshair
+-- includes it. Folding the current punch into the shot keeps bullets on the
+-- crosshair during recoil; call this before ViewPunch adds the next kick.
+function CON.AimWithViewPunch( ply )
+        if not IsValid( ply ) then return Vector( 0, 0, 0 ) end
+        local aim = ply:GetAimVector()
+        if not ( ply.GetViewPunchAngles and aim.Angle ) then return aim end
+        local punch = ply:GetViewPunchAngles()
+        if not punch or ( punch.p == 0 and punch.y == 0 ) then return aim end
+        local aimAngle = aim:Angle()
+        aimAngle.p = aimAngle.p + punch.p
+        aimAngle.y = aimAngle.y + punch.y
+        return aimAngle:Forward()
+end
+
 -- Contextual faction line for a gameplay event (reload, turret placement,
 -- support call). Server-only and silent when the voice module is absent, so
 -- test stubs and early boot stay safe.

@@ -120,6 +120,57 @@ bot.ammo[ 1 ] = 0
 CON.Bots.UpdateBehavior( bot, state )
 assert( bot.active == pistol, "dry primary falls back to pistol" )
 
+-- Friendly fire filters do not hide enemy support NPCs. Canister headcrabs
+-- and deployed turrets publish con_owner, so bots pick them up as targets;
+-- a feral canister crab becomes a target regardless of its original caller.
+local function makeNPC( className, owner, pos )
+	return {
+		pos = pos,
+		cls = className,
+		owner = owner,
+		IsPlayer = function() return false end,
+		IsNPC = function() return true end,
+		GetClass = function( self ) return self.cls end,
+		GetPos = function( self ) return self.pos end,
+		WorldSpaceCenter = function( self ) return self.pos end,
+		GetNWInt = function( self, key, default )
+			if key == "con_owner" then return self.owner end
+			return default
+		end,
+	}
+end
+local headcrab = makeNPC( "npc_headcrab", CON.TEAM_RESISTANCE, Vector( 300, 0, 0 ) )
+local turret = makeNPC( "npc_turret_floor", CON.TEAM_RESISTANCE, Vector( 600, 0, 0 ) )
+CON.Vehicles.Live = {}
+allPlayers = {}
+ents.FindByClass = function( cls )
+	if cls == "npc_*" then return { headcrab, turret } end
+	return {}
+end
+assert( CON.Bots.FindTarget( bot ) == headcrab, "nearest enemy canister headcrab is a bot target" )
+headcrab.owner = CON.TEAM_COMBINE
+assert( CON.Bots.FindTarget( bot ) == turret, "enemy deployed turret is a bot target" )
+CON.Swarm = { IsFeral = function( ent ) return ent == headcrab end }
+assert( CON.Bots.FindTarget( bot ) == headcrab, "feral canister headcrab is hostile to its caller" )
+CON.Swarm = nil
+
+-- The RPG is reserved for armour: Engineers answer gunships with rockets,
+-- but turrets and headcrabs keep the chosen primary.
+local gunship = makeNPC( "npc_combinegunship", CON.TEAM_RESISTANCE, Vector( 500, 0, 0 ) )
+ents.FindByClass = function() return { gunship } end
+rpg.clip, bot.ammo[ 3 ] = 1, 2
+shotgun.clip, bot.ammo[ 1 ] = 6, 12
+bot.conClass, bot.conPrim, bot.active = "engineer", "contention_shotgun", pistol
+CON.Bots.UpdateBehavior( bot, { nextSpecial = 999 } )
+assert( bot.active == rpg, "Engineer switches to RPG against an enemy gunship" )
+local enemyTurret = makeNPC( "npc_turret_floor", CON.TEAM_RESISTANCE, Vector( 700, 0, 0 ) )
+ents.FindByClass = function() return { enemyTurret } end
+bot.active = shotgun
+CON.Bots.UpdateBehavior( bot, { nextSpecial = 999 } )
+assert( bot.active == shotgun, "deployed turret keeps the primary instead of the RPG" )
+ents.FindByClass = function() return {} end
+CON.Vehicles.Live = {}
+
 -- Resistance Sniper: the stock crossbow is an engine weapon, so it does not
 -- carry the ContentionGun marker; the bot path still accepts it by class.
 local crossbow = makeWeapon( "weapon_crossbow", 1, 4, false )

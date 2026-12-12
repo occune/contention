@@ -82,6 +82,9 @@ function SWEP:PrimaryAttack()
 	-- (weapons/rpg/rocketfire1.wav).
 	self:EmitSound( "Weapon_RPG.Single", 95, math.random( 96, 104 ) )
 	self:SendWeaponAnim( ACT_VM_PRIMARYATTACK )
+	-- Read the aim before the new kick is added: the current punch is the
+	-- crosshair's position, and the rocket must follow it.
+	local dir = CON.AimWithViewPunch( ply )
 	-- Negative pitch kicks the view up (Source adds punch pitch to the view).
 	ply:ViewPunch( Angle( -3.2, math.Rand( -1.4, 1.4 ), 0 ) )
 	ply:MuzzleFlash()
@@ -91,7 +94,6 @@ function SWEP:PrimaryAttack()
 
 	-- nudged past the wide launcher hull so the missile never clips the
 	-- shooter's own collision on the exit frame
-	local dir = ply:GetAimVector()
 	local rocket = ents.Create( "rpg_missile" )
 	if not IsValid( rocket ) then return end
 	rocket:SetOwner( ply )

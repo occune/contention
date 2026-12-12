@@ -7,6 +7,16 @@
 CON.BotVehicles = CON.BotVehicles or {}
 local BotVehicles = CON.BotVehicles
 
+-- The shipped config keeps bot vehicle use off while the handling is
+-- polished. An absent config API (unit tests and early boot) leaves the
+-- module enabled so its contracts still run.
+function BotVehicles.IsEnabled()
+	if CON.GetConfig then
+		return CON.GetConfig( "BotVehicles", false ) == true
+	end
+	return true
+end
+
 local SEARCH_RADIUS = 800
 local APPROACH_TIMEOUT = 8
 local BOARD_RADIUS = 120
@@ -294,6 +304,12 @@ end
 -- The behavior pass calls Update before route planning. A true return means
 -- the module owns the bot this tick.
 function BotVehicles.Update( bot, state )
+	if not BotVehicles.IsEnabled() then
+		if bot:InVehicle() then BotVehicles.Exit( bot, state ) end
+		if state.vehicle or state.vehicleApproach then BotVehicles.Reset( bot, state ) end
+		return false
+	end
+
 	if bot:InVehicle() then
 		local seat = bot:GetVehicle()
 		if not IsValid( seat ) then BotVehicles.Reset( bot, state ); return false end
@@ -359,6 +375,11 @@ end
 -- Walk to the selected vehicle (following the navigation mesh when available)
 -- and enter the first free seat.
 function BotVehicles.DriveApproach( bot, cmd, state )
+	if not BotVehicles.IsEnabled() then
+		cancelApproach( state )
+		return false
+	end
+
 	local vehicle = state.vehicleApproach
 	if not IsValid( vehicle ) then cancelApproach( state ); return false end
 
@@ -444,6 +465,11 @@ end
 -- Vehicle driving and vehicle weapons. The driver or pilot steers toward the
 -- next target or goal. The gunner aims and fires the seat weapon.
 function BotVehicles.Drive( bot, cmd, state )
+	if not BotVehicles.IsEnabled() then
+		BotVehicles.Exit( bot, state )
+		return
+	end
+
 	local vehicleState = state.vehicle
 	if not vehicleState or not IsValid( vehicleState.body )
 		or not IsValid( vehicleState.seat ) or not bot:InVehicle() then
