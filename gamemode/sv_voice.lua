@@ -43,6 +43,20 @@ local profiles = {
 			"npc/combine_soldier/vo/readyweapons.wav",
 			"npc/combine_soldier/vo/fixsightlinesmovein.wav",
 		},
+		advance = {
+			"npc/combine_soldier/vo/flank.wav",
+			"npc/combine_soldier/vo/goactiveintercept.wav",
+			"npc/combine_soldier/vo/fixsightlinesmovein.wav",
+			"npc/combine_soldier/vo/movein.wav",
+		},
+		needmedic = {
+			"npc/combine_soldier/vo/requestmedical.wav",
+			"npc/combine_soldier/vo/coverhurt.wav",
+		},
+		needammo = {
+			"npc/combine_soldier/vo/coverme.wav",
+			"npc/combine_soldier/vo/prepforcontact.wav",
+		},
 		pod = {
 			"npc/combine_soldier/vo/unitisinbound.wav",
 			"npc/combine_soldier/vo/inbound.wav",
@@ -78,6 +92,20 @@ local profiles = {
 			"vo/npc/male01/readywhenyouare01.wav",
 			"vo/npc/male01/readywhenyouare02.wav",
 		},
+		advance = {
+			"vo/npc/male01/letsgo02.wav",
+			"vo/npc/male01/leadon01.wav",
+			"vo/npc/male01/leadtheway01.wav",
+		},
+		needmedic = {
+			"vo/npc/male01/imhurt01.wav",
+			"vo/npc/male01/imhurt02.wav",
+		},
+		needammo = {
+			"vo/npc/male01/ammo03.wav",
+			"vo/npc/male01/ammo04.wav",
+			"vo/npc/male01/ammo05.wav",
+		},
 	},
 	female = {
 		pain = { "vo/npc/female01/pain01.wav", "vo/npc/female01/pain02.wav", "vo/npc/female01/pain03.wav" },
@@ -103,6 +131,20 @@ local profiles = {
 			"vo/npc/female01/readywhenyouare01.wav",
 			"vo/npc/female01/readywhenyouare02.wav",
 		},
+		advance = {
+			"vo/npc/female01/letsgo02.wav",
+			"vo/npc/female01/leadon01.wav",
+			"vo/npc/female01/leadtheway01.wav",
+		},
+		needmedic = {
+			"vo/npc/female01/imhurt01.wav",
+			"vo/npc/female01/imhurt02.wav",
+		},
+		needammo = {
+			"vo/npc/female01/ammo03.wav",
+			"vo/npc/female01/ammo04.wav",
+			"vo/npc/female01/ammo05.wav",
+		},
 	},
 }
 local rules = {
@@ -116,6 +158,9 @@ local rules = {
 	heal = { chance = 0.45, cooldown = 18, warmup = true },
 	-- Automatic enemy sighting runs for bots only; humans use manual spotting.
 	enemy = { chance = 0.45, cooldown = 18, warmup = true },
+	advance = { chance = 0.85, cooldown = 16, warmup = true },
+	needmedic = { chance = 0.9, cooldown = 18, warmup = true },
+	needammo = { chance = 0.85, cooldown = 20, warmup = true },
 	grenade = { chance = 1, cooldown = 15, warmup = true },
 	-- warmup = true: this context also speaks during the WAITING FOR PLAYERS
 	-- hold. Warmup has live fire by design. The old `validSpeaker` check

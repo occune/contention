@@ -2,22 +2,22 @@
 -- Requires a listen server with >1 player slot (bots take player slots).
 
 CON.Bots = {}
--- Bot armies do not spawn at game start. `desired` stays 0/0 until bots are
--- queued from the editor bot spawner (editor op 13) or the `con_bots`
--- command.
 CON.Bots.desired = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
 CON.Bots.bots = {}            -- entity -> state
 CON.Bots.RouteCache = {}      -- "start-area-id>goal-cell" -> shared route
 local routeCacheCount = 0
 CON.Bots.pendingTeam = nil
 CON.Bots.pendingClass = "assault"
+CON.Bots.pendingPrim = nil
+CON.Bots.pendingGadget = nil
 
--- Opt-in profiling for live listen-server measurements. Disabled by default:
--- no SysTime calls in the hot paths unless con_bot_profile is enabled.
 local botProfile = CreateConVar( "con_bot_profile", "0", FCVAR_ARCHIVE,
 	"Log bot AI, command-driving and navmesh pathfinding timings", 0, 1 )
 local botProfileInterval = CreateConVar( "con_bot_profile_interval", "10", FCVAR_ARCHIVE,
 	"Bot profiler reporting window in seconds", 1, 60 )
+local botCallouts = CreateConVar( "con_bot_callouts", "1", FCVAR_ARCHIVE,
+	"Enable tactical team and squad chat callouts from bots", 0, 1 )
+local teamCalloutCooldown = {}
 
 local function newBotProfileWindow()
 	return {
@@ -69,7 +69,6 @@ local function recordBotNavProfile( started, expanded, found )
 	end
 end
 
--- Read-only snapshot for regression tests and local diagnostics.
 function CON.Bots.GetProfileSnapshot()
 	local out = {}
 	for key, value in pairs( botProfileStats ) do out[ key ] = value end
@@ -115,6 +114,59 @@ local function maybeDumpBotProfile()
 	botProfileStats = newBotProfileWindow()
 end
 
+-- Tactical team/squad callouts ------------------------------------------------
+local function pointLabel( cp )
+	if not IsValid( cp ) or not cp.GetNWString then return "the objective" end
+	local name = cp:GetNWString( "con_name", "" )
+	return name ~= "" and name or "the objective"
+end
+
+function CON.Bots.Callout( ply, category, message, squadOnly )
+	if not botCallouts:GetBool() then return false end
+	if not IsValid( ply ) or not ply:Alive() or not CON.IsCombatTeam( ply:Team() ) then return false end
+	if CON.Round and CON.Round.state == 2 then return false end
+
+	local now = CurTime()
+	local state = CON.Bots.bots[ ply ]
+	if state then
+		if now < ( state.nextCallout or 0 ) then return false end
+		state.calloutCats = state.calloutCats or {}
+		if now < ( state.calloutCats[ category ] or 0 ) then return false end
+	end
+
+	local teamId = ply:Team()
+	local teamKey = tostring( teamId ) .. ":" .. tostring( category )
+	if now < ( teamCalloutCooldown[ teamKey ] or 0 ) then return false end
+
+	local squadId = ply.GetNWInt and ply:GetNWInt( "con_squad", 0 ) or 0
+	local squadName = ply.GetNWString and ply:GetNWString( "con_squad_name", "" ) or ""
+	local useSquad = squadOnly and squadId > 0
+	local prefix = useSquad and squadName ~= ""
+		and ( "[" .. squadName .. "] " )
+		or ( "[" .. CON.TeamName( teamId ) .. "] " )
+	local speaker = ply.Nick and ply:Nick() or "Bot"
+	local fullMsg = prefix .. speaker .. ": " .. message
+
+	local delivered = false
+	for _, recipient in ipairs( player.GetAll() ) do
+		if IsValid( recipient ) and recipient:Team() == teamId then
+			local rSquad = recipient.GetNWInt and recipient:GetNWInt( "con_squad", 0 ) or 0
+			if not useSquad or rSquad == squadId then
+				if CON.Chat then CON.Chat( recipient, fullMsg ) end
+				delivered = true
+			end
+		end
+	end
+
+	if delivered then
+		if state then
+			state.nextCallout = now + 10
+			state.calloutCats[ category ] = now + 20
+		end
+		teamCalloutCooldown[ teamKey ] = now + 7
+	end
+	return delivered
+end
 
 local NAME_PREFIX = {
 	[CON.TEAM_COMBINE] = { "BC-01", "BC-02", "BC-03", "BC-04", "BC-05", "BC-06", "BC-07", "BC-08" },
@@ -129,6 +181,10 @@ function CON.BotsTakePending( ply )
 		CON.Bots.pendingTeam = nil
 		ply:SetTeam( teamId )
 		ply.conClass = CON.Bots.pendingClass
+		ply.conPrim = CON.Bots.pendingPrim
+		ply.conSupportGadget = CON.Bots.pendingGadget
+		CON.Bots.pendingPrim = nil
+		CON.Bots.pendingGadget = nil
 		return teamId
 	end
 	return nil
@@ -166,16 +222,31 @@ function CON.Bots.CreateBot( teamId )
 	end
 
 	local rotIndex = ( math.random( 1, #CLASS_ROTATION ) )
+	local chosenClass = CLASS_ROTATION[ rotIndex ] or "assault"
+	local chosenPrim = nil
+	local chosenGadget = nil
+	if chosenClass == "engineer" then
+		chosenPrim = ( math.random( 2 ) == 1 ) and "contention_smg" or "contention_shotgun"
+	elseif chosenClass == "support" and teamId == CON.TEAM_COMBINE then
+		chosenGadget = ( math.random( 2 ) == 1 ) and "contention_gunship_smoke" or "contention_headcrab_shell"
+	end
+
 	CON.Bots.pendingTeam = teamId
-	CON.Bots.pendingClass = CLASS_ROTATION[ rotIndex ] or "assault"
+	CON.Bots.pendingClass = chosenClass
+	CON.Bots.pendingPrim = chosenPrim
+	CON.Bots.pendingGadget = chosenGadget
 
 	local bot = player.CreateNextBot( name )
 	if not IsValid( bot ) then
 		CON.Bots.pendingTeam = nil
+		CON.Bots.pendingPrim = nil
+		CON.Bots.pendingGadget = nil
 		return nil
 	end
 
-	bot:SetNWString( "con_class", CLASS_ROTATION[ rotIndex ] or "assault" )
+	bot:SetNWString( "con_class", chosenClass )
+	if chosenPrim then bot:SetNWString( "con_prim", chosenPrim ) end
+	if chosenGadget then bot:SetNWString( "con_support_gadget", chosenGadget ) end
 	CON.Bots.bots[ bot ] = {
 		team = teamId,
 		nextThink = CurTime() + math.Rand( 0, 0.5 ),
@@ -191,9 +262,13 @@ function CON.Bots.CreateBot( teamId )
 		lastPos = nil,
 		avoidGoal = nil,
 		avoidUntil = 0,
-		nextSpecial = CurTime() + math.Rand( 4, 10 ),
+		nextSpecial = CurTime() + math.Rand( 3, 7 ),
 		specialCooldown = 0,
 		lastSpeed = 0,
+		tacticalReady = true,
+		strafeDir = ( math.random( 2 ) == 1 ) and 1 or -1,
+		nextStrafeFlip = CurTime() + math.Rand( 0.8, 1.5 ),
+		flankSign = ( math.random( 2 ) == 1 ) and 1 or -1,
 	}
 	return bot
 end
@@ -207,21 +282,13 @@ function CON.Bots.CountTeamBots( teamId )
 end
 
 function CON.Bots.Sync()
-	-- Finding C-6: enforce the `BotAllowed` configuration. The editor bot
-	-- spawner and the `con_bots` command both queue their creation through
-	-- this entry point. The check blocks creation only: existing bots stay in
-	-- play, and removals continue to work.
 	local allowCreation = CON.GetConfig( "BotAllowed", true ) ~= false
-	-- a later Sync supersedes the staggered spawn timers queued by an
-	-- earlier one (matters for rapidly repeated spawner presses / delete-all)
 	CON.Bots.syncGen = ( CON.Bots.syncGen or 0 ) + 1
 	local gen = CON.Bots.syncGen
 
-	-- prune dead handles
 	for bot in pairs( CON.Bots.bots ) do
 		if not IsValid( bot ) then CON.Bots.bots[ bot ] = nil end
 	end
-	-- Share remaining free slots across both teams so deferred timers cannot overbook.
 	local slack = math.max( game.MaxPlayers() - player.GetCount(), 0 )
 	local staggerIndex = 0
 	for _, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
@@ -231,10 +298,6 @@ function CON.Bots.Sync()
 			print( string.format( "[Contention] Bot creation on %s refused: BotAllowed is false in sh_config.lua.",
 				CON.TeamName( teamId ) ) )
 		elseif have < want then
-			-- Only queue as many creations as there are free player slots.
-			-- An oversized target then stalls with a console note instead of
-			-- repeated "no free player slots" chat messages for every pending
-			-- bot.
 			local need = want - have
 			local queued = math.min( need, slack )
 			slack = slack - queued
@@ -263,6 +326,55 @@ function CON.Bots.Sync()
 	end
 end
 
+-- Squad leader tactical order selection -------------------------------------
+function CON.Bots.UpdateSquadTactics( ply, state )
+	if not ( CON.Squads and CON.Squads.GetRoster and CON.Squads.SetOrder ) then return end
+	if not ( ply.GetNWBool and ply:GetNWBool( "con_squad_leader", false ) ) then return end
+	local now = CurTime()
+	if now < ( state.nextOrderThink or 0 ) then return end
+	state.nextOrderThink = now + math.Rand( 6, 10 )
+
+	local squad = CON.Squads.GetRoster( ply )
+	if not squad then return end
+	-- Defer to human squad dynamics if any human is in this squad.
+	for _, member in ipairs( squad.members or {} ) do
+		if IsValid( member ) and member.IsBot and not member:IsBot() then return end
+	end
+
+	local existing = CON.Squads.GetOrder and CON.Squads.GetOrder( ply ) or nil
+	if existing and IsValid( existing.point ) then
+		local owner = existing.point:GetNWInt( "con_owner", 0 )
+		local progress = existing.point:GetNWFloat( "con_progress", 0 )
+		if owner ~= ply:Team() or progress > 0 then return end
+	end
+
+	local points = CON.GetCapturePoints and CON.GetCapturePoints() or {}
+	local bestIdx, bestScore = nil, math.huge
+	local myTeam = ply:Team()
+	local pos = ply:GetPos()
+	for idx, cp in ipairs( points ) do
+		if IsValid( cp ) then
+			local owner = cp:GetNWInt( "con_owner", 0 )
+			local progress = cp:GetNWFloat( "con_progress", 0 )
+			local score = cp:GetPos():Distance( pos )
+			if owner == myTeam and progress > 0 then
+				score = score * 0.45
+			elseif owner ~= myTeam and progress > 0 then
+				score = score * 0.65
+			elseif owner == myTeam then
+				score = score + 1800
+			end
+			if score < bestScore then
+				bestIdx, bestScore = idx, score
+			end
+		end
+	end
+
+	if bestIdx and CON.Squads.SetOrder( ply, bestIdx ) then
+		if CON.VoiceEvent then CON.VoiceEvent( ply, "advance" ) end
+	end
+end
+
 -- Objective selection -------------------------------------------------------
 -- `state` is optional; while state.avoidUntil is in the future the bot skips
 -- the previously abandoned capture point unless nothing else is available.
@@ -285,26 +397,37 @@ function CON.Bots.GoalPoint( ply, state )
 		end
 	end
 
-	for _, cp in ipairs( CON.GetCapturePoints() ) do
+	local points = CON.GetCapturePoints and CON.GetCapturePoints() or {}
+	local friendlyNear = {}
+	local captureRadius = CON.GetConfig and CON.GetConfig( "CaptureRadius", 300 ) or 300
+	if player and player.GetAll then
+		for _, mate in ipairs( player.GetAll() ) do
+			if IsValid( mate ) and mate ~= ply and mate.Alive and mate:Alive() and mate:Team() == myTeam then
+				local mPos = mate:GetPos()
+				for _, cp in ipairs( points ) do
+					if IsValid( cp ) and mPos:Distance( cp:GetPos() ) < captureRadius * 1.4 then
+						friendlyNear[ cp ] = ( friendlyNear[ cp ] or 0 ) + 1
+					end
+				end
+			end
+		end
+	end
+
+	local classId = ply.conClass or "assault"
+
+	for _, cp in ipairs( points ) do
 		if IsValid( cp ) then
 			local owner = cp:GetNWInt( "con_owner", 0 )
 			local progress = cp:GetNWFloat( "con_progress", 0 )
-			local score = cp:GetPos():Distance( pos )
+			local score = cp:GetPos():Distance( pos ) + ( friendlyNear[ cp ] or 0 ) * 280
 
-			-- Goal priority uses ownership state first and distance second. A
-			-- point that is not fully ours outranks holding owned ground. Live
-			-- report: five points placed, both teams' bots captured the point
-			-- nearest them and stayed there. The old flat +2600 defend penalty
-			-- is measured from the bots standing on the captured point. Every
-			-- remaining point beyond about 2600 units therefore lost, and the
-			-- whole squad stayed on the first capture point. Contest pulls
-			-- stay: a running fill bar (either side) needs finishers there, and
-			-- the loss of our ground is the most urgent condition.
 			local hold = owner == myTeam and progress <= 0
 			if owner == myTeam and progress > 0 then
-				score = score * 0.5 -- our point is being flipped: backup
+				score = score * 0.45 -- our point is being flipped: backup
 			elseif owner ~= myTeam and progress > 0 then
-				score = score * 0.7 -- a capture bar is running: finish it
+				score = score * 0.65 -- a capture bar is running: finish it
+			elseif hold and classId == "sniper" then
+				score = score * 0.80 -- snipers favor holding overwatch on owned flags
 			end
 
 			if cp == avoid and CurTime() < avoidUntil then
@@ -335,9 +458,6 @@ end
 local function targetPosition( target )
 	local seat = targetSeat( target )
 	if IsValid( seat ) then return seat:GetPos() + Vector( 0, 0, 30 ) end
-	-- The APC registry entity is a small invisible stub. The engine body is
-	-- the visible, shootable hull, and it may be the entity that the trace
-	-- hits.
 	if IsValid( target.engine ) then return target.engine:WorldSpaceCenter() end
 	return target:WorldSpaceCenter()
 end
@@ -352,9 +472,6 @@ local function eligibleTarget( ply, target )
 		return target:Alive() and not target:GetNWBool( "con_editing", false )
 			and CON.IsCombatTeam( target:Team() ) and target:Team() ~= ply:Team()
 	end
-	-- Every Contention support NPC (canister headcrab, deployed turret,
-	-- called gunship, summoned antlion) publishes con_owner. Feral canister
-	-- crabs keep their caller's owner, so they need the explicit check.
 	if target.IsNPC and target:IsNPC() then
 		local owner = target.GetNWInt and target:GetNWInt( "con_owner", 0 ) or 0
 		if CON.IsCombatTeam( owner ) and owner ~= ply:Team() then return true end
@@ -378,39 +495,72 @@ local function canSee( ply, target, targetPos )
 	return IsValid( target.engine ) and tr.Entity == target.engine
 end
 
+local function weaponHasAmmo( ply, wep )
+	if not IsValid( wep ) then return false end
+	if wep.Clip1 and wep:Clip1() > 0 then return true end
+	if wep.GetPrimaryAmmoType and ply.GetAmmoCount then
+		local ammoType = wep:GetPrimaryAmmoType()
+		if type( ammoType ) == "number" and ammoType >= 0 and ply:GetAmmoCount( ammoType ) > 0 then
+			return true
+		end
+	end
+	return false
+end
+
+local function hasLoadedRPG( ply )
+	if not ( ply.HasWeapon and ply.GetWeapon and ply:HasWeapon( "contention_rpg" ) ) then return false end
+	return weaponHasAmmo( ply, ply:GetWeapon( "contention_rpg" ) )
+end
+
 function CON.Bots.FindTarget( ply )
 	local eye = ply:EyePos()
-	local best, bestD = nil, 2200
-	local function consider( target, limit )
+	local best, bestScore = nil, math.huge
+	local hasRpg = hasLoadedRPG( ply )
+
+	local function consider( target, limit, weight )
 		if not eligibleTarget( ply, target ) then return end
 		local pos = targetPosition( target )
 		local distance = eye:Distance( pos )
-		if distance < limit and distance < bestD and canSee( ply, target, pos ) then
-			best, bestD = target, distance
+		if distance >= limit then return end
+
+		local score = distance * ( weight or 1 )
+		if target:IsPlayer() then
+			score = score * 0.78
+			if target.Health and target.GetMaxHealth then
+				local maxHp = target:GetMaxHealth() or 100
+				if maxHp > 0 and ( target:Health() or maxHp ) < maxHp * 0.45 then
+					score = score * 0.75 -- finish wounded targets
+				end
+			end
+			if target.EyeAngles then
+				local toBot = ( eye - pos ):GetNormalized()
+				local fwd = target:EyeAngles():Forward()
+				if fwd.Dot and fwd:Dot( toBot ) > 0.85 then
+					score = score * 0.80 -- prioritize enemies aiming at us
+				end
+			end
+		elseif CON.Vehicles.Live[ target ] then
+			score = score * ( hasRpg and 0.62 or 1.05 )
+		elseif target.GetClass and target:GetClass() == "npc_combinegunship" then
+			score = score * ( hasRpg and 0.68 or 1.10 )
+		elseif target.GetClass and target:GetClass() == "npc_turret_floor" then
+			score = score * 0.85
+		end
+
+		if score < bestScore and canSee( ply, target, pos ) then
+			best, bestScore = target, score
 		end
 	end
-	for _, target in ipairs( player.GetAll() ) do consider( target, 2200 ) end
-	for veh in pairs( CON.Vehicles.Live ) do consider( veh, 1400 ) end
-	-- Support NPCs are real entities outside the vehicle registry. The wildcard
-	-- keeps canister headcrabs, deployed turrets, gunships, and antlions in one
-	-- pass; eligibleTarget ignores anything without an enemy con_owner.
+
+	for _, target in ipairs( player.GetAll() ) do consider( target, 2200, 1 ) end
+	for veh in pairs( CON.Vehicles.Live ) do consider( veh, 1400, 1 ) end
 	if ents and ents.FindByClass then
-		for _, target in ipairs( ents.FindByClass( "npc_*" ) ) do consider( target, 2200 ) end
+		for _, target in ipairs( ents.FindByClass( "npc_*" ) ) do consider( target, 2200, 0.95 ) end
 	end
 	return best
 end
 
 -- Navmesh pathing ------------------------------------------------------------
--- Reworked for the live-test report "bots still cannot pathfind around the
--- map properly despite the navmeshes being present". Root causes:
---   * `GetAdjacentAreas()` does not link the bottom of a ladder to the top
---     areas. Where ladders or stairs are the only connection, the search
---     fails, and bots steer in a direct line into walls
---   * routes were built once and cached by goal-cell hash forever. A bot
---     that was pushed aside or respawned kept an out-of-date route
---   * a failed search used direct steering and never retried
---   * climb edges (a route leg that goes up) need a hop. The old steering
---     never gave that hop
 local LADDER = nil
 local LADDER_FAILED = false
 
@@ -428,14 +578,7 @@ local function pushLink( dict, from, to )
 	dict[ from ] = list
 end
 
--- navmesh ladders connect bottom <-> top areas as EXTRA graph edges that
--- GetAdjacentAreas() alone never exposes; index them once per mesh load
 function CON.Bots.BuildLadders()
-	-- Finding C-5: a call before the mesh exists used to store an empty
-	-- index. LADDER was not nil, so the lazy rebuild in NavPath never ran.
-	-- LADDER_FAILED never reset, so bots lost ladder links for the whole
-	-- session. Keep the value nil while the mesh is unloaded. Clear the
-	-- failure flag on every build attempt.
 	LADDER_FAILED = false
 	if not navmesh.IsLoaded() then
 		LADDER = nil
@@ -460,8 +603,6 @@ function CON.Bots.BuildLadders()
 		end
 	end
 	local ok, err = pcall( function()
-		-- Real GMod API exposes ladders through CNavArea:GetLadders(); retain
-		-- GetNavLadderCount as a fallback for legacy mocks.
 		if navmesh.GetAllNavAreas then
 			for _, area in ipairs( navmesh.GetAllNavAreas() or {} ) do
 				if area and area.GetLadders then
@@ -481,15 +622,10 @@ function CON.Bots.BuildLadders()
 	if not ok then LADDER_FAILED = true print( "[Contention] nav ladder indexing skipped: " .. tostring( err ) ) end
 end
 
--- Finding C-5: the mesh can finish loading after the first searches already
--- ran. Map load order is not guaranteed. Re-index the ladder edges when the
--- mesh loads.
 hook.Add( "OnNavMeshLoad", "contention_bots_nav_ladders", function()
 	CON.Bots.BuildLadders()
 end )
 
--- A* over nav areas, heuristic = straight distance to the goal point. The
--- closed-set/parent tables hash on the area values themselves.
 function CON.Bots.NavPath( from, to, goalPos, bans )
 	local profileStarted = botProfileClock()
 	local expanded = 0
@@ -502,7 +638,6 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 	if from == to then return finish( {} ) end
 	if LADDER == nil then CON.Bots.BuildLadders() end
 
-	-- Binary min-heap keyed by f-score with O(log N) decrease-key.
 	local open = { { area = from, f = 0 } }
 	local openIdx = { [ from ] = 1 }
 	local gScore = { [ from ] = 0 }
@@ -572,9 +707,6 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 			if nb == nil or closed[ nb ] then return end
 			local aId = nb.GetID and nb:GetID() or nil
 			if aId == nil then return end
-			-- Per-bot banned climb leg: an edge that failed to mount
-			-- repeatedly is skipped for a while. The route then reroutes
-			-- elsewhere instead of looping back into the same ledge.
 			if bans and curId then
 				local exp = bans[ curId .. ">" .. aId ]
 				if exp and exp > nowSearch then return end
@@ -608,9 +740,6 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 		for _, nb in ipairs( cur:GetAdjacentAreas() ) do
 			relax( nb )
 		end
-		-- Finding C-5: LADDER stays nil until the mesh loads. A failed build
-		-- leaves an empty index. Both cases skip the ladder edges, so the
-		-- next attempt can rebuild them.
 		if LADDER and not LADDER_FAILED then
 			local upList = LADDER.up[ cur ]
 			if upList then
@@ -626,6 +755,32 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 	return finish( nil )
 end
 
+-- Tactical flanking offset when approaching hostile/contested capture points.
+local function resolveFlankGoal( ply, state, cp )
+	local base = cp:GetPos()
+	if not state or not state.tacticalReady then return base end
+	if cp:GetNWInt( "con_owner", 0 ) == ply:Team() and cp:GetNWFloat( "con_progress", 0 ) <= 0 then
+		return base
+	end
+	local pos = ply:GetPos()
+	local toGoal = Vector( base.x - pos.x, base.y - pos.y, 0 )
+	local dist = toGoal:Length()
+	if dist < 420 or dist > 1350 then return base end
+
+	local side = Vector( -toGoal.y / dist, toGoal.x / dist, 0 ) * ( state.flankSign or 1 )
+	local cand = base - ( toGoal * ( 260 / dist ) ) + side * 220
+	if util and util.TraceLine and MASK_SOLID_BRUSHONLY then
+		local tr = util.TraceLine( {
+			start = base + Vector( 0, 0, 32 ),
+			endpos = cand + Vector( 0, 0, 32 ),
+			filter = ply,
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+		if tr.Hit then return base end
+	end
+	return cand
+end
+
 function CON.Bots.UpdatePath( ply, state, targetOverride )
 	local cp = targetOverride or state.goalEnt
 	if not IsValid( cp ) then
@@ -636,12 +791,6 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 	end
 
 	local goal = cp:GetPos()
-	-- Captured objectives are held from a dispersal ring instead of being
-	-- swarmed into the exact center. Live report: bots captured a point and
-	-- then stood in its center jumping. Every bot's final waypoint was the
-	-- center itself, so the whole squad crowded into one point. Each bot
-	-- keeps one stable slot on a ring inside the zone. An enemy that works
-	-- the point cancels the hold, and everyone moves to the center again.
 	if not targetOverride and cp:GetNWInt( "con_owner", 0 ) == ply:Team() and cp:GetNWFloat( "con_progress", 0 ) <= 0 then
 		if state.ringGoal ~= cp or not state.ringPos or not state.ringBase
 			or cp:GetPos():Distance( state.ringBase ) > 50 then
@@ -650,14 +799,14 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 			state.ringPos = CON.Bots.RingSlot( cp, ply:EntIndex() )
 		end
 		goal = state.ringPos
+	elseif not targetOverride then
+		goal = resolveFlankGoal( ply, state, cp )
 	end
-	-- Exact position and entity identity distinguish stacked objectives and
-	-- individual hold slots, even when they share the same coarse XY cell.
+
 	local goalIdent = string.format( "%.4f:%.4f:%.4f", goal.x, goal.y, goal.z )
 	local now = CurTime()
 	local goalChanged = state.pathGoal ~= cp or state.pathIdent ~= goalIdent
 
-	-- expire stale per-bot edge bans so the shared route cache stays usable
 	if state.edgeBans then
 		local anyLive = false
 		for k, exp in pairs( state.edgeBans ) do
@@ -666,17 +815,11 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 		if not anyLive then state.edgeBans = nil end
 	end
 
-	-- Where is the bot actually standing on the mesh? `GetNavArea`'s second
-	-- argument (how far below the query point to search) is mandatory. A
-	-- missing argument sent repeated errors to the movement hook when the
-	-- first capture
-	-- point appeared after the bots were already alive)
 	local startArea, startId = validNavArea( navmesh.GetNavArea( ply:GetPos() + Vector( 0, 0, 2 ), 120 ) )
 	if not startArea then
 		startArea, startId = validNavArea( navmesh.GetNearestNavArea( ply:GetPos() + Vector( 0, 0, 2 ), true ) )
 	end
 
-	-- Rebuild on goal changes or when the bot leaves the current route.
 	local offRoute = false
 	if state.path == nil or goalChanged or state.pathFallback then
 		offRoute = true
@@ -692,7 +835,6 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 	end
 	if not offRoute then return end
 
-	-- Goal switches must not inherit a failed route's retry delay or climb hops.
 	if goalChanged then state.climbHops = nil end
 	if not goalChanged and now < ( state.nextRouteAttempt or 0 ) then return end
 	state.nextRouteAttempt = now + 1.5
@@ -700,8 +842,6 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 
 	if startId then
 		local bans = state.edgeBans
-		-- bot-local banned legs make the route state-specific: never read
-		-- or poison the SHARED route cache while a ban is active
 		local endArea, endId = validNavArea( navmesh.GetNearestNavArea( goal + Vector( 0, 0, 24 ) ) )
 		if not endArea then
 			endArea, endId = validNavArea( navmesh.GetNearestNavArea( goal, true ) )
@@ -710,8 +850,6 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 		local cached = endId and ( not bans ) and CON.Bots.RouteCache[ cacheKey ] or nil
 		if cached then
 			if botProfileClock() then botProfileStats.cacheHits = botProfileStats.cacheHits + 1 end
-			-- Arrays belong to this bot; neither route progress nor the final
-			-- waypoint can mutate the route retained for another bot.
 			state.path, state.pathAreaIds, state.pathJumps = {}, {}, {}
 			for i, point in ipairs( cached.pts ) do state.path[ i ] = point end
 			for i, id in ipairs( cached.ids ) do state.pathAreaIds[ i ] = id end
@@ -739,8 +877,6 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 						okAll = false
 						break
 					end
-					-- leg climbs >24u over a short horizontal span: the bot
-					-- must hop to mount it (ledge / stairs step / ladder base)
 					local jump = ( c.z - prev.z > 24 )
 						and ( Vector( c.x, c.y, 0 ):Distance( Vector( prev.x, prev.y, 0 ) ) < 150 )
 					table.insert( pts, c )
@@ -760,10 +896,6 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 					state.pathFallback = false
 					state.pathAt = 1
 
-					-- routes are shared: bots with the same start/goal chain
-					-- reuse them instead of re-searching the mesh. A bot with
-					-- active edge bans keeps its route PRIVATE (its cacheKey
-					-- would poison everyone else with a detour route).
 					if not bans then
 						if routeCacheCount > 512 then
 							CON.Bots.RouteCache = {}
@@ -783,8 +915,6 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 		end
 	end
 
-	-- no mesh coverage or unreachable objective: beeline legacy behaviour,
-	-- the throttled trigger brings the search back around
 	if botProfileClock() then botProfileStats.directFallbacks = botProfileStats.directFallbacks + 1 end
 	state.path = { goal }
 	state.pathAreaIds = {}
@@ -794,12 +924,6 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 	state.pathAt = 1
 end
 
--- One dispersal slot per bot on a ring inside an owned capture point.
--- Golden-angle spacing keeps neighbors apart. The radius keeps every slot
--- inside the zone. Occupancy still counts while the squad spreads around
--- the capture point instead of stacking on the exact center. The code probes
--- the ground for each slot (down 200 units). Basin and void floors are
--- rejected in favor of the next surface.
 function CON.Bots.RingSlot( cp, entIndex )
 	local base = cp:GetPos()
 	local r = math.max( cp:GetNWFloat( "con_radius", 300 ) * 0.62, 100 )
@@ -825,29 +949,31 @@ function CON.Bots.RingSlot( cp, entIndex )
 end
 
 -- Behavior update (heavy, 0.25s cadence) -------------------------------------
-local function weaponHasAmmo( ply, wep )
-	if not IsValid( wep ) then return false end
-	if wep.Clip1 and wep:Clip1() > 0 then return true end
-	if wep.GetPrimaryAmmoType and ply.GetAmmoCount then
-		local ammoType = wep:GetPrimaryAmmoType()
-		if type( ammoType ) == "number" and ammoType >= 0 and ply:GetAmmoCount( ammoType ) > 0 then
-			return true
+local function rpgTarget( target, ply )
+	if not IsValid( target ) then return false end
+	if CON.Vehicles.Live[ target ] then return true end
+	if target.GetClass and target:GetClass() == "npc_combinegunship" then return true end
+	-- Fire RPG at clustered enemies if safe from self-splash.
+	if IsValid( ply ) and target:IsPlayer() and player and player.GetAll then
+		local tPos = targetPosition( target )
+		if ply:GetPos():Distance( tPos ) > 340 then
+			local cluster = 0
+			for _, other in ipairs( player.GetAll() ) do
+				if IsValid( other ) and other ~= target and other:Alive()
+					and CON.IsCombatTeam( other:Team() ) and other:Team() ~= ply:Team()
+					and other:GetPos():Distance( tPos ) < 220 then
+					cluster = cluster + 1
+				end
+			end
+			if cluster >= 1 then return true end
 		end
 	end
 	return false
 end
 
--- The RPG is the anti-armour answer, not a general NPC weapon. Vehicles and
--- gunships get rockets; headcrabs, turrets, and antlions keep the primary.
-local function rpgTarget( target )
-	if not IsValid( target ) then return false end
-	if CON.Vehicles.Live[ target ] then return true end
-	return target.GetClass and target:GetClass() == "npc_combinegunship"
-end
-
 local function selectBestCombatWeapon( ply, target )
 	if not ( ply.HasWeapon and ply.GetWeapon and ply.SelectWeapon ) then return end
-	if rpgTarget( target ) and ply:HasWeapon( "contention_rpg" ) then
+	if rpgTarget( target, ply ) and ply:HasWeapon( "contention_rpg" ) then
 		local rpg = ply:GetWeapon( "contention_rpg" )
 		if weaponHasAmmo( ply, rpg ) then
 			if not ( ply.GetActiveWeapon and ply:GetActiveWeapon() == rpg ) then
@@ -857,7 +983,7 @@ local function selectBestCombatWeapon( ply, target )
 		end
 	end
 
-	local classId = ply.conClass or "assault"
+	local classId = ( CON.GetEffectiveClassId and CON.GetEffectiveClassId( ply ) ) or ply.conClass or "assault"
 	local loadout = CON.OrderLoadout
 		and CON.OrderLoadout( classId, ply:Team(), ply.conPrim, ply.conSupportGadget )
 		or ( CON.GetLoadout and CON.GetLoadout( classId, ply:Team() ) )
@@ -865,9 +991,6 @@ local function selectBestCombatWeapon( ply, target )
 		for _, w in ipairs( loadout ) do
 			if w ~= "contention_rpg" and ply:HasWeapon( w ) then
 				local wep = ply:GetWeapon( w )
-				-- Contention weapons carry the marker; stock engine weapons
-				-- picked up from the map (for example a weapon_crossbow)
-				-- do not.
 				if wep and ( wep.ContentionGun or w == "weapon_crossbow" ) and weaponHasAmmo( ply, wep ) then
 					if not ( ply.GetActiveWeapon and ply:GetActiveWeapon() == wep ) then
 						ply:SelectWeapon( w )
@@ -888,22 +1011,353 @@ local function selectBestCombatWeapon( ply, target )
 	end
 end
 
+-- Elite class Battle Points queuing ----------------------------------------
+function CON.Bots.TryQueueElite( ply )
+	if not ( CON.AreEliteClassesEnabled and CON.AreEliteClassesEnabled() ) then return false end
+	if not CON.GetEliteClassesForTeam then return false end
+	if ply.conElite or ply.conEliteActive then return false end
+	local points = ply.GetNWInt and ply:GetNWInt( "con_battle_points", 0 ) or 0
+	if points <= 0 then return false end
+
+	local bestClass = nil
+	for _, elite in ipairs( CON.GetEliteClassesForTeam( ply:Team() ) ) do
+		if points >= elite.cost and ( not bestClass or elite.cost > bestClass.cost ) then
+			bestClass = elite
+		end
+	end
+	if bestClass then
+		ply.conElite = bestClass.id
+		if ply.SetNWString then ply:SetNWString( "con_elite_choice", bestClass.id ) end
+		return true
+	end
+	return false
+end
+
+-- Gadget selection & execution ----------------------------------------------
+local function clearKitState( state )
+	state.fireKit = nil
+	state.kitSwapAt = nil
+	state.kitAction = nil
+	state.kitWeapon = nil
+	state.kitTarget = nil
+	state.kitAimPos = nil
+	state.kitMoveTarget = nil
+	state.kitUseSecondary = nil
+end
+
+local function startKitUse( ply, state, wepClass, action, duration, opts )
+	if not ( ply.HasWeapon and ply:HasWeapon( wepClass ) ) then return false end
+	if ply.SelectWeapon then ply:SelectWeapon( wepClass ) end
+	opts = opts or {}
+	state.fireKit = true
+	state.kitAction = action
+	state.kitWeapon = wepClass
+	state.kitTarget = opts.target
+	state.kitAimPos = opts.aimPos
+	state.kitMoveTarget = opts.moveTarget
+	state.kitUseSecondary = opts.useSecondary or false
+	state.kitSwapAt = CurTime() + duration
+	return true
+end
+
+local function closeEnemyThreat( ply, target, range )
+	if not IsValid( target ) then return false end
+	return ply:GetPos():Distance( targetPosition( target ) ) < range
+end
+
+local function findWoundedTeammate( ply, range )
+	if not ( player and player.GetAll ) then return nil end
+	local best, bestFrac = nil, 0.82
+	local pos = ply:GetPos()
+	for _, mate in ipairs( player.GetAll() ) do
+		if IsValid( mate ) and mate ~= ply and mate:Alive() and mate:Team() == ply:Team()
+			and not ( mate.InVehicle and mate:InVehicle() ) then
+			local dist = pos:Distance( mate:GetPos() )
+			if dist <= range then
+				local maxHp = mate.GetMaxHealth and mate:GetMaxHealth() or 100
+				local frac = ( mate.Health and mate:Health() or maxHp ) / math.max( maxHp, 1 )
+				if frac < bestFrac then
+					best, bestFrac = mate, frac
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function findDamagedWeldTarget( ply, range )
+	local pos = ply:GetPos()
+	local myTeam = ply:Team()
+	local best, bestFrac = nil, 0.90
+
+	for veh in pairs( CON.Vehicles.Live ) do
+		if IsValid( veh ) then
+			local owner = veh.GetNWInt and veh:GetNWInt( "con_owner", 0 ) or 0
+			if owner == myTeam or owner == 0 then
+				local hull = IsValid( veh.engine ) and veh.engine or veh
+				local dist = pos:Distance( hull:GetPos() )
+				if dist <= range then
+					local hp = veh.GetNWFloat and veh:GetNWFloat( "con_vhp", 1 ) or 1
+					local maxHp = veh.GetNWFloat and veh:GetNWFloat( "con_vhpmax", 1 ) or 1
+					local frac = hp / math.max( maxHp, 1 )
+					if frac < bestFrac then
+						best, bestFrac = hull, frac
+					end
+				end
+			end
+		end
+	end
+
+	if ents and ents.FindByClass then
+		for _, turret in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
+			if IsValid( turret ) and turret.GetNWInt and turret:GetNWInt( "con_owner", 0 ) == myTeam then
+				local dist = pos:Distance( turret:GetPos() )
+				if dist <= range then
+					local maxHp = turret.GetMaxHealth and turret:GetMaxHealth() or 350
+					local frac = ( turret.Health and turret:Health() or maxHp ) / math.max( maxHp, 1 )
+					if frac < bestFrac then
+						best, bestFrac = turret, frac
+					end
+				end
+			end
+		end
+	end
+
+	return best
+end
+
+local function friendlyNearPosition( ply, pos, radius )
+	if not ( player and player.GetAll ) then return false end
+	for _, mate in ipairs( player.GetAll() ) do
+		if IsValid( mate ) and mate ~= ply and mate:Alive() and mate:Team() == ply:Team() then
+			if mate:GetPos():Distance( pos ) < radius then return true end
+		end
+	end
+	return false
+end
+
+local function lowOnReserveAmmo( ply )
+	if not ( ply.GetWeapons and ply.GetAmmoCount ) then return false end
+	for _, wep in ipairs( ply:GetWeapons() ) do
+		if IsValid( wep ) and wep.ContentionGun and wep.GetPrimaryAmmoType then
+			local at = wep:GetPrimaryAmmoType()
+			if type( at ) == "number" and at >= 0 and ply:GetAmmoCount( at ) < 45 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function CON.Bots.UpdateGadgets( ply, state )
+	local now = CurTime()
+	local myTeam = ply:Team()
+	local pos = ply:GetPos()
+	local cp = state.goalEnt
+	local target = state.target
+	local closeThreat = closeEnemyThreat( ply, target, 250 )
+
+	-- Maintain active beam gadgets (medkit / welder) until target is restored or threat closes in.
+	if state.kitAction == "heal_beam" or state.kitAction == "weld_beam" then
+		local beamTarget = state.kitTarget
+		local expired = state.kitSwapAt and now > state.kitSwapAt
+		local validBeam = IsValid( beamTarget ) and not expired and not closeThreat
+			and ply:HasWeapon( state.kitWeapon )
+		if validBeam then
+			if state.kitAction == "heal_beam" then
+				local alive = ( not beamTarget.Alive ) or beamTarget:Alive()
+				local maxHp = beamTarget.GetMaxHealth and beamTarget:GetMaxHealth() or 100
+				local curHp = beamTarget.Health and beamTarget:Health() or maxHp
+				validBeam = alive and curHp < maxHp and pos:Distance( beamTarget:GetPos() ) <= 340
+			else
+				local hullStub = beamTarget.GetNWEntity and beamTarget:GetNWEntity( "con_vehicle" ) or nil
+				local checkEnt = ( IsValid( hullStub ) and CON.Vehicles.Live[ hullStub ] ) and hullStub or beamTarget
+				if CON.Vehicles.Live[ checkEnt ] then
+					local hp = checkEnt:GetNWFloat( "con_vhp", 1 )
+					local maxHp = checkEnt:GetNWFloat( "con_vhpmax", 1 )
+					validBeam = hp < maxHp and pos:Distance( beamTarget:GetPos() ) <= 340
+				else
+					local maxHp = beamTarget.GetMaxHealth and beamTarget:GetMaxHealth() or 350
+					local curHp = beamTarget.Health and beamTarget:Health() or maxHp
+					validBeam = curHp < maxHp and pos:Distance( beamTarget:GetPos() ) <= 340
+				end
+			end
+		end
+		if validBeam then
+			if ply.SelectWeapon then ply:SelectWeapon( state.kitWeapon ) end
+			state.kitMoveTarget = beamTarget:GetPos()
+			state.kitAimPos = beamTarget.WorldSpaceCenter and beamTarget:WorldSpaceCenter() or ( beamTarget:GetPos() + Vector( 0, 0, 36 ) )
+			return
+		end
+		clearKitState( state )
+		selectBestCombatWeapon( ply, target )
+		return
+	end
+
+	if state.kitSwapAt and now > state.kitSwapAt then
+		clearKitState( state )
+		selectBestCombatWeapon( ply, target )
+		return
+	end
+	if state.fireKit or state.kitSwapAt then return end
+
+	-- Continuous reactive checks (medic, welder, stimulant, low-ammo callout)
+	if not closeThreat and ( ply:HasWeapon( "weapon_medkit" ) or ply:HasWeapon( "contention_medkit" ) ) then
+		local medWep = ply:HasWeapon( "weapon_medkit" ) and "weapon_medkit" or "contention_medkit"
+		local patient = findWoundedTeammate( ply, 300 )
+		if IsValid( patient ) then
+			if startKitUse( ply, state, medWep, "heal_beam", 4.5, {
+				target = patient,
+				moveTarget = patient:GetPos(),
+				aimPos = patient.WorldSpaceCenter and patient:WorldSpaceCenter() or ( patient:GetPos() + Vector( 0, 0, 40 ) ),
+			} ) then
+				if CON.VoiceEvent then CON.VoiceEvent( ply, "heal" ) end
+				CON.Bots.Callout( ply, "heal", "Healing " .. ( patient.Nick and patient:Nick() or "teammate" ) .. "!", true )
+				return
+			end
+		elseif ( ply:Health() or 100 ) <= ( ply:GetMaxHealth() or 100 ) * 0.55 and not IsValid( target ) then
+			if startKitUse( ply, state, medWep, "heal_beam", 3.5, {
+				target = ply,
+				aimPos = pos + Vector( 0, 0, 36 ),
+				useSecondary = ( medWep == "weapon_medkit" ),
+			} ) then
+				return
+			end
+		end
+	end
+
+	if not closeThreat and ply:HasWeapon( "contention_welder" ) then
+		local weldTarget = findDamagedWeldTarget( ply, 300 )
+		if IsValid( weldTarget ) then
+			if startKitUse( ply, state, "contention_welder", "weld_beam", 5.0, {
+				target = weldTarget,
+				moveTarget = weldTarget:GetPos(),
+				aimPos = weldTarget.WorldSpaceCenter and weldTarget:WorldSpaceCenter() or ( weldTarget:GetPos() + Vector( 0, 0, 32 ) ),
+			} ) then
+				CON.Bots.Callout( ply, "repair", "Welding friendly hardware!", true )
+				return
+			end
+		end
+	end
+
+	-- Periodic tactical gadget deployment
+	if now < state.nextSpecial then
+		selectBestCombatWeapon( ply, target )
+		return
+	end
+	state.nextSpecial = now + math.Rand( 6, 12 )
+
+	local maxHp = ply.GetMaxHealth and ply:GetMaxHealth() or 100
+	local hpFrac = ( ply.Health and ply:Health() or maxHp ) / math.max( maxHp, 1 )
+	local capRadius = CON.GetConfig( "CaptureRadius", 300 )
+	local nearGoal = IsValid( cp ) and cp:GetPos():Distance( pos ) < capRadius * 1.3
+
+	-- 1. Assault Stimulant: burst speed & reload boost when pushing, fighting, or low HP
+	if ply:HasWeapon( "contention_stim" ) and not ply:GetNWBool( "con_stim", false )
+		and now >= ( ply.stimReadyAt or 0 ) then
+		local pushing = IsValid( cp ) and cp:GetNWInt( "con_owner", 0 ) ~= myTeam and cp:GetPos():Distance( pos ) < 1400
+		if hpFrac < 0.50 or IsValid( target ) or pushing then
+			if startKitUse( ply, state, "contention_stim", "stim", 0.55 ) then
+				return
+			end
+		end
+	end
+
+	-- 2. Support Faction Call-ins: Gunship Smoke, Headcrab Shell, Antlion Bugbait
+	if IsValid( target ) or ( IsValid( cp ) and cp:GetNWInt( "con_owner", 0 ) ~= myTeam ) then
+		local strikePos = IsValid( target ) and targetPosition( target ) or cp:GetPos()
+		local strikeDist = pos:Distance( strikePos )
+
+		if ply:HasWeapon( "contention_gunship_smoke" ) and strikeDist >= 300 and strikeDist <= 1800 then
+			if startKitUse( ply, state, "contention_gunship_smoke", "throw_arc", 0.95, { aimPos = strikePos } ) then
+				CON.Bots.Callout( ply, "airstrike", "Calling gunship support near " .. pointLabel( cp ) .. "!", false )
+				return
+			end
+		end
+
+		if ply:HasWeapon( "contention_headcrab_shell" ) and strikeDist >= 350 and strikeDist <= 2600 then
+			if startKitUse( ply, state, "contention_headcrab_shell", "aim_strike", 0.95, { aimPos = strikePos } ) then
+				CON.Bots.Callout( ply, "pod", "Headcrab shell inbound on " .. pointLabel( cp ) .. "!", false )
+				return
+			end
+		end
+
+		if ply:HasWeapon( "contention_antlion_pheromone" ) and strikeDist >= 260 and strikeDist <= 1500 then
+			if startKitUse( ply, state, "contention_antlion_pheromone", "throw_arc", 0.95, { aimPos = strikePos } ) then
+				CON.Bots.Callout( ply, "antlions", "Throwing bugbait — antlions incoming at " .. pointLabel( cp ) .. "!", false )
+				return
+			end
+		end
+	end
+
+	-- 3. Support Ammunition Crate near objectives or allies
+	if ply:HasWeapon( "contention_ammo_kit" ) and not closeThreat
+		and ( nearGoal or friendlyNearPosition( ply, pos, 450 ) or lowOnReserveAmmo( ply ) ) then
+		if startKitUse( ply, state, "contention_ammo_kit", "place_ground", 1.1, { aimPos = pos } ) then
+			CON.Bots.Callout( ply, "ammo", "Ammo crate deployed near " .. pointLabel( cp ) .. ".", true )
+			return
+		end
+	end
+
+	-- 4. Engineer Turret Kit near capture points
+	if nearGoal and not closeThreat and ply:HasWeapon( "contention_turret_kit" )
+		and ply:GetNWInt( "con_turrets", 0 ) < CON.GetConfig( "MaxTurretsPerPlayer", 2 ) then
+		local nearbyT = false
+		if ents and ents.FindByClass then
+			for _, t in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
+				if t:GetNWInt( "con_owner", 0 ) == myTeam and t:GetPos():Distance( pos ) < 500 then
+					nearbyT = true
+				end
+			end
+		end
+		if not nearbyT then
+			local facePos = IsValid( target ) and targetPosition( target ) or nil
+			if startKitUse( ply, state, "contention_turret_kit", "place_ground", 1.2, { aimPos = facePos } ) then
+				CON.Bots.Callout( ply, "turret", "Sentry turret deployed covering " .. pointLabel( cp ) .. ".", true )
+				return
+			end
+		end
+	end
+
+	-- 5. Sniper Respawn Beacon near objectives or flanks
+	if ( nearGoal or ( IsValid( cp ) and cp:GetPos():Distance( pos ) < 850 ) ) and not closeThreat
+		and ply:HasWeapon( "contention_beacon_kit" ) and math.random( 2 ) == 1 then
+		if startKitUse( ply, state, "contention_beacon_kit", "place_ground", 1.2 ) then
+			CON.Bots.Callout( ply, "beacon", "Respawn beacon active near " .. pointLabel( cp ) .. ".", true )
+			return
+		end
+	end
+
+	-- 6. Frag Grenade against enemies, cover threats, or contested objectives
+	if ply:HasWeapon( "weapon_frag" ) and ply.GetAmmoCount and ply:GetAmmoCount( "Grenade" ) > 0 then
+		local nadeTarget = nil
+		if IsValid( target ) then
+			nadeTarget = targetPosition( target )
+		elseif state.lastThreatPos and now < ( state.lastThreatUntil or 0 ) then
+			nadeTarget = state.lastThreatPos
+		elseif IsValid( cp ) and cp:GetNWInt( "con_owner", 0 ) ~= myTeam and cp:GetNWFloat( "con_progress", 0 ) > 0 then
+			nadeTarget = cp:GetPos()
+		end
+		if nadeTarget then
+			local nadeDist = pos:Distance( nadeTarget )
+			if nadeDist >= 320 and nadeDist <= 1100 and not friendlyNearPosition( ply, nadeTarget, 240 ) then
+				if startKitUse( ply, state, "weapon_frag", "throw_arc", 0.9, { aimPos = nadeTarget } ) then
+					return
+				end
+			end
+		end
+	end
+
+	selectBestCombatWeapon( ply, target )
+end
+
 -- Doors ----------------------------------------------------------------------
--- Navigation treats a closed door as solid, so a route through one stalls
--- the bot at the threshold. The engine's +use path needs the bot's eye trace
--- to point at the door; combat aim often points elsewhere. Calling the
--- door's own Use(USE_ON) keeps locks, team filters and open/close sounds
--- engine-side while letting the bot open the door it is walking through.
 local DOOR_CLASSES = {
 	func_door = true,
 	func_door_rotating = true,
 	prop_door_rotating = true,
 }
 
--- Never toggle blindly: an open door can still be hit by the forward trace,
--- and USE_TOGGLE would close it in the bot's face. State values come from the
--- engine: func_door uses m_toggle_state (1 = at the bottom/closed) and
--- prop_door_rotating uses m_eDoorState (0 = closed, 4 = ajar).
 function CON.Bots.IsClosedDoor( door )
 	if not IsValid( door ) or not door.GetClass or not DOOR_CLASSES[ door:GetClass() ] then return false end
 	if not door.GetInternalVariable then return false end
@@ -950,52 +1404,71 @@ function CON.Bots.UpdateBehavior( ply, state )
 		state.fire = false
 		state.goalEnt = nil
 		state.climbHops = nil
+		state.lastThreatPos = nil
+		state.lastThreatEnt = nil
+		clearKitState( state )
 		state.nextDoorScan, state.doorUseAt, state.doorUseDoor, state.blockingDoor = nil, nil, nil, nil
 		state.stuckSince, state.stuckYaw, state.stuckAnchor, state.stuckGoal = nil, nil, nil, nil
 		state.stuckCount = 0
+		CON.Bots.TryQueueElite( ply )
 		if CON.BotVehicles then CON.BotVehicles.Reset( ply, state ) end
 		return
 	end
 
+	state.tacticalReady = true
+	CON.Bots.TryQueueElite( ply )
+	CON.Bots.UpdateSquadTactics( ply, state )
 	state.goalEnt = CON.Bots.GoalPoint( ply, state )
-	-- Vehicle boarding and riding replace the walking route for this tick.
 	if CON.BotVehicles and CON.BotVehicles.Update( ply, state ) then return end
 	CON.Bots.UpdatePath( ply, state )
 
+	local prevTarget = state.target
 	state.target = CON.Bots.FindTarget( ply )
+	if IsValid( state.target ) and state.target ~= prevTarget then
+		state.lastThreatPos = targetPosition( state.target )
+		state.lastThreatUntil = CurTime() + 4
+		if CON.VoiceEvent then CON.VoiceEvent( ply, "enemy" ) end
+		if state.target:IsPlayer() and IsValid( state.goalEnt )
+			and state.goalEnt:GetPos():Distance( ply:GetPos() ) < 700 then
+			CON.Bots.Callout( ply, "contact", "Contact near " .. pointLabel( state.goalEnt ) .. "!", true )
+		end
+	elseif not IsValid( state.target ) and lowOnReserveAmmo( ply ) and friendlyNearPosition( ply, ply:GetPos(), 600 ) then
+		if CON.VoiceEvent then CON.VoiceEvent( ply, "needammo" ) end
+	end
 
-	-- gadget usage via simulated kit presses
-	if CurTime() >= state.nextSpecial then
-		state.nextSpecial = CurTime() + math.Rand( 8, 16 )
-		local cp = state.goalEnt
-		if IsValid( cp ) and cp:GetPos():Distance( ply:GetPos() ) < CON.GetConfig( "CaptureRadius", 300 ) * 1.3 then
-			local myTeam = ply:Team()
-			if ply:HasWeapon( "contention_turret_kit" ) and ply:GetNWInt( "con_turrets", 0 ) < CON.GetConfig( "MaxTurretsPerPlayer", 2 ) then
-				local nearbyT = false
-				for _, t in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
-					if t:GetNWInt( "con_owner", 0 ) == myTeam and t:GetPos():Distance( ply:GetPos() ) < 500 then nearbyT = true end
-				end
-				if not nearbyT then
-					ply:SelectWeapon( "contention_turret_kit" )
-					state.fireKit = true
-					state.kitSwapAt = CurTime() + 1.2
-				end
-			elseif ply:HasWeapon( "contention_beacon_kit" ) and math.random( 3 ) == 1 then
-				ply:SelectWeapon( "contention_beacon_kit" )
-				state.fireKit = true
-				state.kitSwapAt = CurTime() + 1.2
-			end
+	CON.Bots.UpdateGadgets( ply, state )
+end
+
+-- Damage reaction & ambush awareness ----------------------------------------
+hook.Add( "PostEntityTakeDamage", "contention_bot_damage_react", function( victim, dmg, took )
+	if not took or not IsValid( victim ) or not victim:IsPlayer() then return end
+	local state = CON.Bots.bots[ victim ]
+	if not state or not victim:Alive() then return end
+
+	local attacker = dmg and dmg.GetAttacker and dmg:GetAttacker() or nil
+	if IsValid( attacker ) and attacker ~= victim and eligibleTarget( victim, attacker ) then
+		local tPos = targetPosition( attacker )
+		state.lastThreatPos = tPos
+		state.lastThreatEnt = attacker
+		state.lastThreatUntil = CurTime() + 4.5
+		state.nextThink = math.min( state.nextThink or 0, CurTime() + 0.05 )
+		if not IsValid( state.target ) and victim.EyePos and victim.SetEyeAngles then
+			local ang = ( tPos - victim:EyePos() ):Angle()
+			state.aimAng = ang
+			victim:SetEyeAngles( ang )
 		end
 	end
 
-	if state.kitSwapAt and CurTime() > state.kitSwapAt then
-		state.fireKit = nil
-		state.kitSwapAt = nil
-		selectBestCombatWeapon( ply, state.target )
-	elseif not state.fireKit and not state.kitSwapAt then
-		selectBestCombatWeapon( ply, state.target )
+	local maxHp = victim.GetMaxHealth and victim:GetMaxHealth() or 100
+	if ( victim:Health() or maxHp ) <= maxHp * 0.35 then
+		if friendlyNearPosition( victim, victim:GetPos(), 700 ) and CON.VoiceEvent then
+			CON.VoiceEvent( victim, "needmedic" )
+		end
+		if IsValid( state.goalEnt ) then
+			CON.Bots.Callout( victim, "under_fire", "Taking heavy fire near " .. pointLabel( state.goalEnt ) .. ", falling back!", true )
+		end
 	end
-end
+end )
 
 -- Per-command driving -------------------------------------------------------
 function CON.Bots.Drive( ply, cmd )
@@ -1003,9 +1476,6 @@ function CON.Bots.Drive( ply, cmd )
 	cmd:ClearButtons()
 	cmd:ClearMovement()
 	if CON.RoundStartMovementLocked and CON.RoundStartMovementLocked() then
-		-- The countdown parks bots deliberately. Their zero speed is not a
-		-- path failure, so the stuck handler must not abandon objectives or
-		-- the bots open the round avoiding their capture points.
 		if state then
 			state.stuckSince, state.stuckYaw, state.stuckAnchor = nil, nil, nil
 			state.stuckCount = 0
@@ -1014,7 +1484,6 @@ function CON.Bots.Drive( ply, cmd )
 	end
 	if not state or not ply:Alive() then return end
 
-	-- Vehicle riding and boarding own the command while they are active.
 	if CON.BotVehicles then
 		if ply:InVehicle() then
 			CON.BotVehicles.Drive( ply, cmd, state )
@@ -1024,11 +1493,6 @@ function CON.Bots.Drive( ply, cmd )
 		end
 	end
 
-	-- Arrival stand-down: standing on the final waypoint means the objective
-	-- is reached. Stop all movement input. The old flow moved into the last
-	-- waypoint forever. On a capture point center, that is exactly the "bots
-	-- stand in its center jumping" report. The zero-speed stuck handler hops
-	-- at a target that is underfoot.
 	local pos = ply:GetPos()
 	local arrived = false
 	if state.path and state.pathAt >= #state.path and #state.path > 0 then
@@ -1036,34 +1500,43 @@ function CON.Bots.Drive( ply, cmd )
 	end
 
 	local dtAim = 0.45
-
-	-- aim target
 	local eye = ply:EyePos()
 	local dirAng = nil
 	local wantFire = false
+	local wantCrouch = false
 	local tPos = nil
 
-	-- Remove dead or removed targets immediately. A corpse is a valid entity.
-	-- Without this check, a bot keeps firing at a death spot until the
-	-- behavior pass (0.25-second cadence) replaces the target.
 	if state.target and not eligibleTarget( ply, state.target ) then state.target = nil end
 
-	if IsValid( state.target ) then
+	-- Gadget aiming overrides normal target/path look while executing a kit action.
+	if state.fireKit and state.kitAction then
+		if state.kitAction == "place_ground" then
+			local faceYaw = state.aimAng and state.aimAng.yaw or 0
+			if state.kitAimPos then
+				faceYaw = ( state.kitAimPos - eye ):Angle().yaw
+			end
+			dirAng = Angle( 48, faceYaw, 0 )
+			state.aimAng = dirAng
+		elseif state.kitAction == "throw_arc" and state.kitAimPos then
+			local baseAng = ( state.kitAimPos - eye ):Angle()
+			local dist = eye:Distance( state.kitAimPos )
+			local arcPitch = -math.min( math.max( dist / 65, 6 ), 24 )
+			dirAng = Angle( arcPitch, baseAng.yaw, 0 )
+			state.aimAng = dirAng
+		elseif state.kitAimPos then
+			dirAng = ( state.kitAimPos - eye ):Angle()
+			state.aimAng = dirAng
+		end
+	elseif IsValid( state.target ) then
 		local tEnt = state.target
 		tPos = targetPosition( tEnt )
 		dirAng = ( tPos - eye ):Angle()
-		-- point-blank tracking snaps straight on: the continuous lerp read to
-		-- the tester like bots never aiming at someone in front of them
 		if eye:Distance( tPos ) < 500 then
 			state.aimAng = dirAng
 		else
 			state.aimAng = LerpAngle( dtAim, state.aimAng, dirAng )
 		end
 	else
-		-- Arrival stand-down parks the bot on the final waypoint. The bot
-		-- stops facing the path because the waypoint is underfoot. The last
-		-- aim direction stays. Targets still take over through engagement
-		-- above.
 		if state.path and state.pathAt <= #state.path and not arrived then
 			local wp = state.path[ state.pathAt ]
 			dirAng = ( wp - eye ):Angle()
@@ -1073,52 +1546,49 @@ function CON.Bots.Drive( ply, cmd )
 		state.aimAng = LerpAngle( dtAim, state.aimAng, dirAng )
 	end
 	cmd:SetViewAngles( state.aimAng )
-	-- Use both rotation channels. `CUserCmd` view angles alone do not rotate
-	-- the model or eyes of a player bot on this engine build. Live-tester
-	-- report: bots never turn around when engaging. A server-side
-	-- `SetEyeAngles` on fake clients turns the body.
 	ply:SetEyeAngles( state.aimAng )
 
 	-- fire condition
-	if IsValid( state.target ) and tPos then
+	if not state.fireKit and IsValid( state.target ) and tPos then
 		local dYaw = math.abs( math.AngleDifference( state.aimAng.yaw, dirAng.yaw ) )
 		local dPitch = math.abs( math.AngleDifference( state.aimAng.pitch, dirAng.pitch ) )
 		local wep = ply:GetActiveWeapon()
 		local maxRange = 2400
+		local distToTarget = eye:Distance( tPos )
 		if IsValid( wep ) then
-			-- snipers hold distance, shotguns close in
 			local wepClass = wep:GetClass()
 			if wepClass == "contention_sniper"
 				or wepClass == "weapon_crossbow" then maxRange = 2600 end
 		end
-		if dYaw < 12 and dPitch < 10 and eye:Distance( tPos ) < maxRange and canSee( ply, state.target, tPos ) then
+		if dYaw < 12 and dPitch < 10 and distToTarget < maxRange and canSee( ply, state.target, tPos ) then
 			wantFire = true
+			if state.tacticalReady and IN_DUCK and ( arrived or distToTarget > 750 ) and distToTarget > 480 then
+				wantCrouch = true
+			end
 		end
 	end
 	state.fire = wantFire
 
-	-- movement toward path
+	-- movement toward path (or toward heal/weld target when active)
 	local moveTarget = nil
 	local jumpLeg = false
-	-- The waypoint-advance body is identical for both arrival triggers
-	-- (climb legs advance when nearly overhead, walk legs at 76 units). One
-	-- closure keeps the two copies aligned.
 	local function advanceWaypoint()
 		state.pathAt = math.min( state.pathAt + 1, #state.path )
 		moveTarget = state.path[ state.pathAt ]
 		jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
 	end
-	if state.path and state.pathAt <= #state.path then
+	if state.kitMoveTarget and ( state.kitAction == "heal_beam" or state.kitAction == "weld_beam" ) then
+		if pos:Distance( state.kitMoveTarget ) > 145 then
+			moveTarget = state.kitMoveTarget
+			arrived = false
+		else
+			arrived = true
+		end
+	elseif state.path and state.pathAt <= #state.path then
 		moveTarget = state.path[ state.pathAt ]
 		jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
 
 		if jumpLeg then
-			-- Climb legs are held until the bot is on top. Plain 3D proximity
-			-- used to consume the marker from below. The wall between the bot
-			-- and the marker reduced the 3D distance. The waypoint advanced,
-			-- and the bot lost its jump pressure at the mount point (live
-			-- report: bots struggle to climb over ledges). Advance only when
-			-- the bot is nearly overhead of the marker.
 			local dx, dy = moveTarget.x - pos.x, moveTarget.y - pos.y
 			if dx * dx + dy * dy < 56 * 56 and pos.z > moveTarget.z - 20 then
 				advanceWaypoint()
@@ -1129,102 +1599,137 @@ function CON.Bots.Drive( ply, cmd )
 			end
 		end
 	end
-	if moveTarget and not arrived then
-		-- A closed door on the walking line is opened before the bot grinds
-		-- into it. The direction follows the route, not the combat aim, so an
-		-- enemy across the room cannot make the bot stare away from a door.
-		local doorDir = Vector( moveTarget.x - pos.x, moveTarget.y - pos.y, 0 )
-		if doorDir:LengthSqr() < 0.01 then
-			doorDir = Angle( 0, state.aimAng.yaw, 0 ):Forward()
-		else
-			doorDir:Normalize()
+
+	-- Combat tactical movement (strafing, range spacing, low-HP retreat)
+	local combatVector = nil
+	if state.tacticalReady and IsValid( state.target ) and tPos and not state.fireKit then
+		local now = CurTime()
+		if now >= ( state.nextStrafeFlip or 0 ) then
+			state.strafeDir = -( state.strafeDir or 1 )
+			state.nextStrafeFlip = now + math.Rand( 0.8, 1.4 )
 		end
-		tryOpenDoor( ply, state, doorDir )
-
-		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
-
-		-- Climb leg: jump into the base of the ledge to mount it. The trigger
-		-- reads horizontal closeness, so the wall between the bot and the
-		-- marker keeps pressure on. Graph rules guarantee that these legs are
-		-- jumpable (rise <= 40 units over a short run, the same limit as the
-		-- A* edge filter). A cooldown stops rapid repeated jumps.
-		if jumpLeg and ply:OnGround() and CurTime() > ( state.jumpCd or 0 ) then
-			local jdx, jdy = moveTarget.x - pos.x, moveTarget.y - pos.y
-			local d2 = jdx * jdx + jdy * jdy
-			if d2 < 130 * 130 then
-				-- Hop when the ledge face is within reach (a short forward
-				-- probe at knee height hits) or the marker is close. A hop
-				-- from 120 units out lands short and only uses the cooldown
-				-- while the approach rhythm continues to stall.
-				local dh = math.sqrt( d2 ) + 0.0001
-				local faceTr = util.TraceLine( {
-					start = pos + Vector( 0, 0, 14 ),
-					endpos = pos + Vector( 0, 0, 14 ) + Vector( jdx / dh * 64, jdy / dh * 64, 0 ),
+		local toEnemy = Vector( tPos.x - pos.x, tPos.y - pos.y, 0 )
+		local enemyDist = toEnemy:Length()
+		if enemyDist > 1 then
+			local toEnemyNorm = toEnemy * ( 1 / enemyDist )
+			local sideVec = Vector( -toEnemyNorm.y, toEnemyNorm.x, 0 ) * ( state.strafeDir or 1 )
+			if util and util.TraceLine and MASK_SOLID_BRUSHONLY then
+				local strafeTr = util.TraceLine( {
+					start = pos + Vector( 0, 0, 36 ),
+					endpos = pos + Vector( 0, 0, 36 ) + sideVec * 64,
 					filter = ply,
 					mask = MASK_SOLID_BRUSHONLY,
 				} )
-				if faceTr.Hit or d2 < 56 * 56 then
-					cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
-					state.jumpCd = CurTime() + 0.8
+				if strafeTr.Hit then
+					state.strafeDir = -( state.strafeDir or 1 )
+					sideVec = -sideVec
+				end
+			end
 
-					-- A leg that uses hops without advancing is not climbable
-					-- in practice (navigation data can miss built geometry).
-					-- Ban the edge for this bot and replan.
-					local hopKey = tostring( math.floor( moveTarget.x * 0.05 ) ) .. ":" .. tostring( math.floor( moveTarget.y * 0.05 ) )
-					state.climbHops = state.climbHops or {}
-					local hops = state.climbHops[ hopKey ] or 0
-					state.climbHops[ hopKey ] = hops + 1
-					if hops + 1 >= 3 then
-						local ids = state.pathAreaIds or {}
-						local prevId = ( state.pathAt > 1 ) and ids[ state.pathAt - 1 ] or state.pathStartId
-						local nextId = ids[ state.pathAt ]
-						if prevId and nextId then
-							state.edgeBans = state.edgeBans or {}
-							state.edgeBans[ tostring( prevId ) .. ">" .. tostring( nextId ) ] = CurTime() + 20
+			local maxHp = ply.GetMaxHealth and ply:GetMaxHealth() or 100
+			local lowHp = ( ply.Health and ply:Health() or maxHp ) <= maxHp * 0.35
+			local wep = ply:GetActiveWeapon()
+			local wepClass = IsValid( wep ) and wep.GetClass and wep:GetClass() or ""
+
+			if lowHp and enemyDist < 950 then
+				combatVector = ( -toEnemyNorm + sideVec * 0.65 ):GetNormalized()
+			elseif ( wepClass == "contention_sniper" or wepClass == "weapon_crossbow" ) and enemyDist < 580 then
+				combatVector = ( -toEnemyNorm + sideVec * 0.75 ):GetNormalized()
+			elseif wepClass == "contention_shotgun" and enemyDist > 320 then
+				combatVector = ( toEnemyNorm + sideVec * 0.45 ):GetNormalized()
+			elseif arrived then
+				combatVector = sideVec
+			end
+		end
+	end
+
+	if ( moveTarget and not arrived ) or combatVector then
+		local desired = combatVector
+		if moveTarget and not arrived then
+			local doorDir = Vector( moveTarget.x - pos.x, moveTarget.y - pos.y, 0 )
+			if doorDir:LengthSqr() < 0.01 then
+				doorDir = Angle( 0, state.aimAng.yaw, 0 ):Forward()
+			else
+				doorDir:Normalize()
+			end
+			tryOpenDoor( ply, state, doorDir )
+
+			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
+
+			if jumpLeg and ply:OnGround() and CurTime() > ( state.jumpCd or 0 ) then
+				local jdx, jdy = moveTarget.x - pos.x, moveTarget.y - pos.y
+				local d2 = jdx * jdx + jdy * jdy
+				if d2 < 130 * 130 then
+					local dh = math.sqrt( d2 ) + 0.0001
+					local faceTr = util.TraceLine( {
+						start = pos + Vector( 0, 0, 14 ),
+						endpos = pos + Vector( 0, 0, 14 ) + Vector( jdx / dh * 64, jdy / dh * 64, 0 ),
+						filter = ply,
+						mask = MASK_SOLID_BRUSHONLY,
+					} )
+					if faceTr.Hit or d2 < 56 * 56 then
+						cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_JUMP ) )
+						state.jumpCd = CurTime() + 0.8
+
+						local hopKey = tostring( math.floor( moveTarget.x * 0.05 ) ) .. ":" .. tostring( math.floor( moveTarget.y * 0.05 ) )
+						state.climbHops = state.climbHops or {}
+						local hops = state.climbHops[ hopKey ] or 0
+						state.climbHops[ hopKey ] = hops + 1
+						if hops + 1 >= 3 then
+							local ids = state.pathAreaIds or {}
+							local prevId = ( state.pathAt > 1 ) and ids[ state.pathAt - 1 ] or state.pathStartId
+							local nextId = ids[ state.pathAt ]
+							if prevId and nextId then
+								state.edgeBans = state.edgeBans or {}
+								state.edgeBans[ tostring( prevId ) .. ">" .. tostring( nextId ) ] = CurTime() + 20
+							end
+							state.path = nil
+							state.pathIdent = nil
+							state.climbHops = nil
 						end
-						state.path = nil
-						state.pathIdent = nil
-						state.climbHops = nil
 					end
 				end
 			end
-		end
 
-		-- Steer against walls instead of grinding into them. Direct steering
-		-- has no path knowledge. On maps without a navigation mesh, this
-		-- sliding keeps bots moving around corners toward the objective.
-		-- During a mount attempt, the sliding is off. The bot must press
-		-- straight into the ledge face. A tangential skim slides it off the
-		-- climb.
-		local fwd = Vector( moveTarget.x - pos.x, moveTarget.y - pos.y, 0 ):GetNormalized()
-		local slideTr = util.TraceLine( {
-			start = pos + Vector( 0, 0, 44 ),
-			endpos = pos + Vector( 0, 0, 44 ) + fwd * 92,
-			filter = ply,
-			mask = MASK_SOLID_BRUSHONLY,
-		} )
-		local desired = fwd
-		if slideTr.Hit and not jumpLeg then
-			local tangent = slideTr.HitNormal:Cross( Vector( 0, 0, 1 ) )
-			if tangent:LengthSqr() > 0.01 then
-				tangent:Normalize()
-				if tangent:Dot( fwd ) < 0 then tangent = -tangent end
-				desired = ( fwd + tangent ):GetNormalized()
+			local fwd = Vector( moveTarget.x - pos.x, moveTarget.y - pos.y, 0 ):GetNormalized()
+			local slideTr = util.TraceLine( {
+				start = pos + Vector( 0, 0, 44 ),
+				endpos = pos + Vector( 0, 0, 44 ) + fwd * 92,
+				filter = ply,
+				mask = MASK_SOLID_BRUSHONLY,
+			} )
+			local pathDesired = fwd
+			if slideTr.Hit and not jumpLeg then
+				local tangent = slideTr.HitNormal:Cross( Vector( 0, 0, 1 ) )
+				if tangent:LengthSqr() > 0.01 then
+					tangent:Normalize()
+					if tangent:Dot( fwd ) < 0 then tangent = -tangent end
+					pathDesired = ( fwd + tangent ):GetNormalized()
+				end
+			end
+			if desired then
+				desired = ( pathDesired * 0.7 + desired * 0.65 ):GetNormalized()
+			else
+				desired = pathDesired
 			end
 		end
-		-- User commands are relative to the rendered view, which may be
-		-- pointing at an enemy instead of the movement waypoint.
+
 		local view = Angle( 0, math.NormalizeAngle( state.aimAng.yaw ), 0 )
 		local speed = ply:GetRunSpeed() or 400
 		cmd:SetForwardMove( desired:Dot( view:Forward() ) * speed )
 		cmd:SetSideMove( desired:Dot( view:Right() ) * speed )
 	end
 
+	if wantCrouch and IN_DUCK and ply:OnGround() then
+		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_DUCK ) )
+	end
+
 	-- weapon handling: reload / kit fire / main fire
 	local wep = ply:GetActiveWeapon()
 	if IsValid( wep ) then
 		if state.fireKit then
-			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_ATTACK ) )
+			local kitBtn = ( state.kitUseSecondary and IN_ATTACK2 ) and IN_ATTACK2 or IN_ATTACK
+			cmd:SetButtons( bit.bor( cmd:GetButtons(), kitBtn ) )
 		else
 			local clip = wep:Clip1()
 			if clip >= 0 and clip <= 0 then
@@ -1238,10 +1743,7 @@ function CON.Bots.Drive( ply, cmd )
 		end
 	end
 
-	-- Stuck handling: move away on a random break bearing instead of hopping
-	-- in place. Then replan the route. Then give up on the objective for a
-	-- while if the route keeps failing (usual on maps without a navigation
-	-- mesh).
+	-- Stuck handling
 	local vel = ply:GetVelocity()
 	local hSpeed = Vector( vel.x, vel.y, 0 ):Length()
 	if state.stuckGoal ~= state.goalEnt or arrived then
@@ -1263,8 +1765,6 @@ function CON.Bots.Drive( ply, cmd )
 		end
 		local stuckFor = CurTime() - state.stuckSince
 
-		-- lock a break-off yaw once per stuck period; blindly alternating
-		-- side-shoves made older bots grind into corners and each other
 		if not state.stuckYaw then
 			state.stuckYaw = state.aimAng.yaw + math.Rand( -150, 150 )
 			state.stuckUntil = CurTime() + 1.1
@@ -1273,17 +1773,11 @@ function CON.Bots.Drive( ply, cmd )
 		local breakAng = Angle( 0, state.stuckYaw, 0 )
 		state.aimAng = LerpAngle( 0.4, state.aimAng, breakAng )
 		cmd:SetViewAngles( state.aimAng )
-		-- the break bearing reaches the body through SetEyeAngles too
-		-- (rotation-channel note above)
 		ply:SetEyeAngles( state.aimAng )
 		cmd:SetForwardMove( ply:GetRunSpeed() or 400 )
 		cmd:SetSideMove( 0 )
 		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
 		if stuckFor > 0.8 then
-			-- Climb legs manage their own hop. For every other case, hop
-			-- only when the obstruction ahead is low. An obstacle at chest
-			-- height is a dead end. Repeated small hops against the wall do
-			-- not move the bot around it.
 			local doHop = false
 			if jumpLeg then
 				doHop = true
@@ -1296,11 +1790,6 @@ function CON.Bots.Drive( ply, cmd )
 					filter = ply,
 					mask = MASK_SOLID_BRUSHONLY,
 				} )
-				-- A waypoint that is essentially underfoot is not an
-				-- obstruction. The face direction becomes a zero-length
-				-- trace, which reports "clear" and made standing bots hop
-				-- forever (capture point center jumpers). Never hop at such a
-				-- waypoint.
 				doHop = sd > 20 and not chestTr.Hit
 			end
 			if doHop then
@@ -1309,7 +1798,6 @@ function CON.Bots.Drive( ply, cmd )
 		end
 
 		if CurTime() >= state.stuckUntil then
-			-- Pick a new break bearing, but preserve the overall stall clock.
 			state.stuckYaw = nil
 		end
 
@@ -1318,13 +1806,10 @@ function CON.Bots.Drive( ply, cmd )
 			state.stuckAnchor = Vector( pos.x, pos.y, pos.z )
 			state.stuckCount = state.stuckCount + 1
 
-			-- drop the route so UpdatePath replans from the next behavior tick
 			state.path = nil
 			state.pathIdent = nil
 
 			if state.stuckCount >= 3 then
-				-- this objective is not reachable from here; ignore it for a
-				-- while so the bot can find somewhere less obstructed to play
 				state.stuckCount = 0
 				state.avoidGoal = state.goalEnt
 				state.avoidUntil = CurTime() + 25
@@ -1341,9 +1826,6 @@ function GM:StartCommand( ply, cmd )
 		recordBotProfile( "drive", profileStarted )
 	end
 	if CON.RoundStartMovementLocked and CON.RoundStartMovementLocked() then
-		-- The ready-up hold is look-only for everyone: humans are parked by
-		-- move type, bots by the command gate, and nobody fires during the
-		-- countdown.
 		cmd:ClearMovement()
 		cmd:ClearButtons()
 	end
