@@ -782,6 +782,17 @@ local function weaponAmmo( lp, wep )
 	return clip, reserve
 end
 
+-- Kits, tools, and support equipment have no ammunition pool: their Primary
+-- table is missing or uses the "none" sentinel. The HUD leaves their count
+-- blank instead of showing a zero or "NO AMMO".
+local function isGadget( wep )
+	if not IsValid( wep ) then return false end
+	local primary = wep.Primary
+	if primary == nil then return true end
+	local ammo = primary.Ammo
+	return ammo == nil or ammo == "" or ammo == "none"
+end
+
 -- Weapon slot helpers. SWEP.Slot/SlotPos are registration fields; the live
 -- entity exposes the resolved values through GetSlot/GetSlotPos. Keep the
 -- field fallback for mocks and engine weapons that expose only one form.
@@ -974,7 +985,6 @@ local function drawPlayerPanel( lp, w, h, scale )
 	local carried = orderedCarriedWeapons( lp )
 	local slot = weaponKeyFor( carried, wep )
 	if not slot then slot = weaponSlot( wep ) + 1 end
-	local clip, reserve = weaponAmmo( lp, wep )
 	local weaponName = weaponLabel( wep )
 	if #weaponName > 18 then weaponName = string.sub( weaponName, 1, 18 ) end
 
@@ -989,30 +999,34 @@ local function drawPlayerPanel( lp, w, h, scale )
 	hudText( weaponName, "weapon", contentX + 38 * scale, tileY + tileSize / 2,
 		Color( 242, 248, 252, 245 ), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
 
-	-- Loaded ammunition
-	local clipMax = IsValid( wep ) and math.max( wep:GetMaxClip1(), 1 ) or 1
-	local big, small, caption, captionCol
-	if clip and clip >= 0 then
-		big = tostring( clip )
-		small = reserve ~= nil and ( "/ " .. reserve ) or ""
-		if clip <= math.ceil( clipMax * 0.25 ) and ( reserve or 0 ) > 0 then
-			caption, captionCol = "LOW AMMO — R", Color( 255, 193, 92, 235 )
+	-- Loaded ammunition. Gadgets have no ammunition pool, so the name row
+	-- stays uncluttered instead of reading "NO AMMO".
+	if not isGadget( wep ) then
+		local clip, reserve = weaponAmmo( lp, wep )
+		local clipMax = IsValid( wep ) and math.max( wep:GetMaxClip1(), 1 ) or 1
+		local big, small, caption, captionCol
+		if clip and clip >= 0 then
+			big = tostring( clip )
+			small = reserve ~= nil and ( "/ " .. reserve ) or ""
+			if clip <= math.ceil( clipMax * 0.25 ) and ( reserve or 0 ) > 0 then
+				caption, captionCol = "LOW AMMO — R", Color( 255, 193, 92, 235 )
+			end
+		elseif reserve ~= nil then
+			big = tostring( reserve )
+			small = ""
+		else
+			big, small, caption = "—", "", "NO AMMO"
+			captionCol = Color( 112, 133, 148, 235 )
 		end
-	elseif reserve ~= nil then
-		big = tostring( reserve )
-		small = ""
-	else
-		big, small, caption = "—", "", "NO AMMO"
-		captionCol = Color( 112, 133, 148, 235 )
-	end
-	local ammoX = panelX + panelW - 100 * scale
-	hudText( big, "ammo", ammoX, panelY + 142 * scale, Color( 241, 247, 251, 245 ),
-		TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM )
-	hudText( small, "cond", panelX + panelW - 12 * scale, panelY + 142 * scale,
-		Color( 132, 152, 168, 235 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
-	if caption then
-		hudText( caption, "tiny", ammoX, panelY + 144 * scale, captionCol,
-			TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+		local ammoX = panelX + panelW - 100 * scale
+		hudText( big, "ammo", ammoX, panelY + 142 * scale, Color( 241, 247, 251, 245 ),
+			TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM )
+		hudText( small, "cond", panelX + panelW - 12 * scale, panelY + 142 * scale,
+			Color( 132, 152, 168, 235 ), TEXT_ALIGN_RIGHT, TEXT_ALIGN_BOTTOM )
+		if caption then
+			hudText( caption, "tiny", ammoX, panelY + 144 * scale, captionCol,
+				TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+		end
 	end
 
 	-- Carried weapon chips. The loadout order keeps each weapon in a fixed
@@ -1037,10 +1051,12 @@ local function drawPlayerPanel( lp, w, h, scale )
 				textCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 			hudText( shortWeaponLabel( other ), "tiny", chipX + 24 * scale, chipsY + 7 * scale,
 				textCol )
-			local otherClip, otherReserve = weaponAmmo( lp, other )
-			local count = ( otherClip and otherClip >= 0 ) and otherClip or ( otherReserve or 0 )
-			hudText( tostring( count ), "tiny", chipX + chipW - 7 * scale, chipsY + 7 * scale,
-				countCol, TEXT_ALIGN_RIGHT )
+			if not isGadget( other ) then
+				local otherClip, otherReserve = weaponAmmo( lp, other )
+				local count = ( otherClip and otherClip >= 0 ) and otherClip or ( otherReserve or 0 )
+				hudText( tostring( count ), "tiny", chipX + chipW - 7 * scale, chipsY + 7 * scale,
+					countCol, TEXT_ALIGN_RIGHT )
+			end
 		else
 			hudText( "—", "tiny", chipX + chipW / 2, chipsY + 12 * scale,
 				Color( 93, 113, 128, 200 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
