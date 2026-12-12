@@ -266,6 +266,10 @@ function CON.Bots.CreateBot( teamId )
 		specialCooldown = 0,
 		lastSpeed = 0,
 		tacticalReady = true,
+		tacticalRole = "maneuver",
+		crouchUntil = 0,
+		nextCrouchAt = 0,
+		underFireUntil = 0,
 		strafeDir = ( math.random( 2 ) == 1 ) and 1 or -1,
 		nextStrafeFlip = CurTime() + math.Rand( 0.8, 1.5 ),
 		flankSign = ( math.random( 2 ) == 1 ) and 1 or -1,
@@ -326,54 +330,342 @@ function CON.Bots.Sync()
 	end
 end
 
--- Squad leader tactical order selection -------------------------------------
-function CON.Bots.UpdateSquadTactics( ply, state )
-	if not ( CON.Squads and CON.Squads.GetRoster and CON.Squads.SetOrder ) then return end
-	if not ( ply.GetNWBool and ply:GetNWBool( "con_squad_leader", false ) ) then return end
-	local now = CurTime()
-	if now < ( state.nextOrderThink or 0 ) then return end
-	state.nextOrderThink = now + math.Rand( 6, 10 )
+-- Team and fire-team tactics ------------------------------------------------
+-- Squads are the maneuver unit. The team plan gives each bot-only squad a
+-- capture point and a role; within an attacking squad, fire-team elements
+-- alternate between support by fire and flanking/bounding movement. A brief
+-- avoidance window after a capture stops bots parking on the point they took.
+local TACTIC_REFRESH = 2
+local TACTIC_BOUND_SECONDS = 8
+local SECURED_AVOID_SECONDS = 3.5
+local PATROL_ROTATE_SECONDS = 10
+local teamTactics = {}
 
-	local squad = CON.Squads.GetRoster( ply )
-	if not squad then return end
-	-- Defer to human squad dynamics if any human is in this squad.
-	for _, member in ipairs( squad.members or {} ) do
-		if IsValid( member ) and member.IsBot and not member:IsBot() then return end
+local function captureInfo( cp, centroid )
+	local base = cp:GetPos()
+	local approach = Vector( base.x - centroid.x, base.y - centroid.y, 0 )
+	if approach:LengthSqr() < 1 then
+		approach = Vector( 1, 0, 0 )
+	else
+		approach:Normalize()
 	end
+	return {
+		point = cp,
+		owner = cp.GetNWInt and cp:GetNWInt( "con_owner", 0 ) or 0,
+		progress = cp.GetNWFloat and cp:GetNWFloat( "con_progress", 0 ) or 0,
+		contested = cp.GetNWBool and cp:GetNWBool( "con_contested", false ) or false,
+		capturing = cp.GetNWInt and cp:GetNWInt( "con_capturing", 0 ) or 0,
+		distance = base:Distance( centroid ),
+		approach = approach,
+	}
+end
 
-	local existing = CON.Squads.GetOrder and CON.Squads.GetOrder( ply ) or nil
-	if existing and IsValid( existing.point ) then
-		local owner = existing.point:GetNWInt( "con_owner", 0 )
-		local progress = existing.point:GetNWFloat( "con_progress", 0 )
-		if owner ~= ply:Team() or progress > 0 then return end
-	end
-
-	local points = CON.GetCapturePoints and CON.GetCapturePoints() or {}
-	local bestIdx, bestScore = nil, math.huge
-	local myTeam = ply:Team()
-	local pos = ply:GetPos()
-	for idx, cp in ipairs( points ) do
-		if IsValid( cp ) then
-			local owner = cp:GetNWInt( "con_owner", 0 )
-			local progress = cp:GetNWFloat( "con_progress", 0 )
-			local score = cp:GetPos():Distance( pos )
-			if owner == myTeam and progress > 0 then
-				score = score * 0.45
-			elseif owner ~= myTeam and progress > 0 then
-				score = score * 0.65
-			elseif owner == myTeam then
-				score = score + 1800
-			end
-			if score < bestScore then
-				bestIdx, bestScore = idx, score
+local function teamCentroid( teamId )
+	local x, y, z, count = 0, 0, 0, 0
+	if player and player.GetAll then
+		for _, ply in ipairs( player.GetAll() ) do
+			if IsValid( ply ) and ply.Team and ply:Team() == teamId and ply.GetPos then
+				local pos = ply:GetPos()
+				x, y, z, count = x + pos.x, y + pos.y, z + pos.z, count + 1
 			end
 		end
 	end
-
-	if bestIdx and CON.Squads.SetOrder( ply, bestIdx ) then
-		if CON.VoiceEvent then CON.VoiceEvent( ply, "advance" ) end
-	end
+	if count == 0 then return Vector( 0, 0, 0 ) end
+	return Vector( x / count, y / count, z / count )
 end
+
+local function squadsForTeam( teamId )
+	local squads, list = {}, {}
+	for bot in pairs( CON.Bots.bots ) do
+		if IsValid( bot ) and bot.Team and bot:Team() == teamId and bot.GetNWInt then
+			local index = bot:GetNWInt( "con_squad", 0 )
+			if index > 0 then
+				if not squads[ index ] then
+					squads[ index ] = { index = index, hasHuman = false }
+					list[ #list + 1 ] = squads[ index ]
+				end
+			end
+		end
+	end
+	if player and player.GetAll then
+		for _, ply in ipairs( player.GetAll() ) do
+			if IsValid( ply ) and ply.Team and ply:Team() == teamId
+				and ply.IsBot and not ply:IsBot() and ply.GetNWInt then
+				local squad = squads[ ply:GetNWInt( "con_squad", 0 ) ]
+				if squad then squad.hasHuman = true end
+			end
+		end
+	end
+	table.sort( list, function( a, b ) return a.index < b.index end )
+	local botOnly = {}
+	for _, squad in ipairs( list ) do
+		if not squad.hasHuman then botOnly[ #botOnly + 1 ] = squad end
+	end
+	return botOnly
+end
+
+local function targetScore( info, teamId )
+	if info.owner ~= teamId then
+		local score = 5000 - info.distance * 0.15
+		if info.progress > 0 and info.capturing == teamId then score = score + 3000 end
+		if info.contested then score = score + 1200 end
+		if info.owner == 0 then score = score + 250 end
+		return score
+	end
+	local score = 3500 - info.distance * 0.1
+	if info.progress > 0.5 then
+		score = score + 2000
+	elseif info.progress > 0 then
+		score = score + 800
+	end
+	if info.contested then score = score + 1200 end
+	return score
+end
+
+local function pickTarget( targets, counts )
+	local best, bestScore = nil, -math.huge
+	for _, target in ipairs( targets ) do
+		local count = counts[ target ] or 0
+		if count < ( target.max or math.huge ) then
+			local ratio = count / ( target.weight or 1 )
+			local score = ( target.score or 0 ) - ratio * 5000
+			if score > bestScore then
+				best, bestScore = target, score
+			end
+		end
+	end
+	return best
+end
+
+function CON.Bots.RefreshTeamTactics( teamId, now )
+	now = now or CurTime()
+	local points = CON.GetCapturePoints and CON.GetCapturePoints() or {}
+	local squads = squadsForTeam( teamId )
+	local old = teamTactics[ teamId ]
+	local plan = {
+		team = teamId,
+		updated = now,
+		nextUpdate = now + TACTIC_REFRESH,
+		squads = {},
+	}
+	teamTactics[ teamId ] = plan
+	if #points == 0 or #squads == 0 then return plan end
+
+	local centroid = teamCentroid( teamId )
+	local attacks, defends = {}, {}
+	for _, cp in ipairs( points ) do
+		if IsValid( cp ) then
+			local info = captureInfo( cp, centroid )
+			local target = { info = info, score = targetScore( info, teamId ), weight = 1 }
+			if info.owner ~= teamId then
+				target.role = "attack"
+				attacks[ #attacks + 1 ] = target
+			elseif info.contested or ( info.progress > 0 and info.capturing ~= teamId ) then
+				target.role = "defend"
+				target.max = 1
+				target.weight = 2
+				defends[ #defends + 1 ] = target
+			end
+		end
+	end
+	table.sort( attacks, function( a, b ) return a.score > b.score end )
+	table.sort( defends, function( a, b ) return a.score > b.score end )
+	if #attacks > 0 then
+		attacks[ 1 ].weight = 3
+		local perPoint = math.max( 2, math.ceil( #squads / #attacks ) )
+		for _, target in ipairs( attacks ) do target.max = perPoint end
+	end
+
+	local targets = {}
+	for _, target in ipairs( defends ) do targets[ #targets + 1 ] = target end
+	for _, target in ipairs( attacks ) do targets[ #targets + 1 ] = target end
+
+	-- When every point is ours, garrison only part of the team and keep the
+	-- rest moving between owned points. This is the consolidation/exploitation
+	-- split: hold the ground that matters, patrol the rest.
+	if #attacks == 0 and #defends == 0 and #points > 0 then
+		local defenders = math.min( #points, math.max( 0, math.floor( #squads / 2 ) ) )
+		for i = 1, defenders do
+			local idx = math.floor( ( i - 1 ) * #points / defenders ) + 1
+			local info = captureInfo( points[ idx ], centroid )
+			targets[ #targets + 1 ] = {
+				info = info, role = "defend", score = 0, weight = 1, max = 1,
+			}
+		end
+	end
+
+	local counts = {}
+	for _, squad in ipairs( squads ) do
+		local target = pickTarget( targets, counts )
+		local member = {
+			point = nil,
+			role = "patrol",
+			started = now,
+			flankSign = ( squad.index % 2 == 0 ) and 1 or -1,
+			approach = Vector( 1, 0, 0 ),
+		}
+		if target then
+			counts[ target ] = ( counts[ target ] or 0 ) + 1
+			member.point = target.info.point
+			member.role = target.role
+			member.approach = target.info.approach
+		else
+			local idx = ( ( squad.index - 1 + math.floor( now / PATROL_ROTATE_SECONDS ) ) % #points ) + 1
+			local info = captureInfo( points[ idx ], centroid )
+			member.point = info.point
+			member.approach = info.approach
+		end
+		local previous = old and old.squads and old.squads[ squad.index ]
+		if previous and previous.point == member.point and previous.role == member.role then
+			member.started = previous.started
+			member.flankSign = previous.flankSign
+		end
+		plan.squads[ squad.index ] = member
+	end
+	return plan
+end
+
+function CON.Bots.GetTeamTactics( teamId, now )
+	now = now or CurTime()
+	local plan = teamTactics[ teamId ]
+	if not plan or now >= ( plan.nextUpdate or 0 ) then
+		plan = CON.Bots.RefreshTeamTactics( teamId, now )
+	end
+	return plan
+end
+
+function CON.Bots.GetSquadTactics( ply, now )
+	if not ( IsValid( ply ) and CON.Squads and CON.Squads.GetRoster and ply.Team and ply.GetNWInt ) then
+		return nil
+	end
+	local squad, index = CON.Squads.GetRoster( ply )
+	if not squad or not index or index <= 0 then return nil end
+	for _, member in ipairs( squad.members or {} ) do
+		if IsValid( member ) and member.IsBot and not member:IsBot() then return nil end
+	end
+	local plan = CON.Bots.GetTeamTactics( ply:Team(), now )
+	return plan and plan.squads and plan.squads[ index ] or nil
+end
+
+function CON.Bots.GetTacticalRole( ply, state, plan )
+	if not plan then return "assault" end
+	if plan.role ~= "attack" then return plan.role end
+	local squad = CON.Squads and CON.Squads.GetRoster and CON.Squads.GetRoster( ply ) or nil
+	local rank, count = 0, 0
+	for _, member in ipairs( squad and squad.members or {} ) do
+		if IsValid( member ) and member.Team and member:Team() == ply:Team() then
+			count = count + 1
+			if member == ply then rank = count end
+		end
+	end
+	if count < 2 then return "maneuver" end
+	local phase = 0
+	local cp = plan.point
+	if not ( cp and cp.GetNWFloat and cp.GetNWInt
+		and cp:GetNWFloat( "con_progress", 0 ) > 0
+		and cp:GetNWInt( "con_capturing", 0 ) == ply:Team() ) then
+		phase = math.floor( ( CurTime() - ( plan.started or CurTime() ) ) / TACTIC_BOUND_SECONDS ) % 2
+	end
+	return ( ( rank + phase ) % 2 == 0 ) and "support" or "maneuver"
+end
+
+local function clearTacticalSlot( ply, base, candidate )
+	if not ( util and util.TraceLine and MASK_SOLID_BRUSHONLY ) then return true end
+	local tr = util.TraceLine( {
+		start = base + Vector( 0, 0, 32 ),
+		endpos = candidate + Vector( 0, 0, 32 ),
+		filter = ply,
+		mask = MASK_SOLID_BRUSHONLY,
+	} )
+	return not tr.Hit
+end
+
+function CON.Bots.TacticalSlot( ply, cp, role, plan )
+	local base = cp:GetPos()
+	local radius = cp.GetNWFloat and cp:GetNWFloat( "con_radius", 300 ) or 300
+	local approach = plan and plan.approach or Vector( 1, 0, 0 )
+	local side = Vector( -approach.y, approach.x, 0 )
+	local index = ply.EntIndex and ply:EntIndex() or 1
+	local sign = plan and plan.flankSign or 1
+	if role == "support" then
+		local standoff = math.Clamp( radius * 1.6, 360, 850 )
+		local spread = ( ( index % 3 ) - 1 ) * 90 + sign * 120
+		local candidate = base - approach * standoff + side * spread
+		if clearTacticalSlot( ply, base, candidate ) then return candidate end
+		candidate = base - approach * standoff - side * spread
+		if clearTacticalSlot( ply, base, candidate ) then return candidate end
+		candidate = base - approach * standoff
+		if clearTacticalSlot( ply, base, candidate ) then return candidate end
+		return base
+	elseif role == "maneuver" then
+		local flank = math.Clamp( radius * 1.1, 220, 560 )
+		local push = math.Clamp( radius * 0.55, 100, 300 )
+		local candidate = base - approach * push + side * sign * flank
+		if not clearTacticalSlot( ply, base, candidate ) then
+			candidate = base - approach * push - side * sign * flank
+			if not clearTacticalSlot( ply, base, candidate ) then return base end
+		end
+		if ply.GetPos and ply:GetPos():Distance( candidate ) < math.max( 120, radius * 0.5 ) then
+			return base
+		end
+		return candidate
+	end
+	return base
+end
+
+function CON.Bots.ShouldCrouch( state, now, distance, arrived )
+	if not state or not arrived then return false end
+	local role = state.tacticalRole
+	if role ~= "support" and role ~= "defend" then return false end
+	if ( distance or 0 ) < 550 then return false end
+	if now >= ( state.underFireUntil or 0 ) then return false end
+	if now >= ( state.nextCrouchAt or 0 ) then
+		state.crouchUntil = now + math.Rand( 1.4, 2.2 )
+		state.nextCrouchAt = now + math.Rand( 4.5, 7 )
+	end
+	return now < ( state.crouchUntil or 0 )
+end
+
+function CON.Bots.UpdateSquadTactics( ply, state )
+	if not ( CON.Squads and CON.Squads.GetRoster and state and state.squadTactics ) then return end
+	if not ( ply.GetNWBool and ply:GetNWBool( "con_squad_leader", false ) ) then return end
+	local now = CurTime()
+	if now < ( state.nextOrderThink or 0 ) then return end
+	state.nextOrderThink = now + math.Rand( 2, 4 )
+	local squad = CON.Squads.GetRoster( ply )
+	if not squad then return end
+	for _, member in ipairs( squad.members or {} ) do
+		if IsValid( member ) and member.IsBot and not member:IsBot() then return end
+	end
+	local plan = state.squadTactics
+	if not IsValid( plan.point ) then return end
+	if state.lastTacticPoint == plan.point and state.lastTacticRole == plan.role then return end
+	state.lastTacticPoint, state.lastTacticRole = plan.point, plan.role
+	if plan.role == "attack" and CON.VoiceEvent then CON.VoiceEvent( ply, "advance" ) end
+	local verb = plan.role == "defend" and "Hold"
+		or ( plan.role == "patrol" and "Patrol" or "Push" )
+	CON.Bots.Callout( ply, "order", verb .. " " .. pointLabel( plan.point ) .. "!", true )
+end
+
+function CON.Bots.UpdateTacticalGoal( ply, state )
+	local now = CurTime()
+	local cp = state.goalEnt
+	if not IsValid( cp ) then
+		state.lastGoalPoint, state.lastGoalOwner = nil, nil
+		return
+	end
+	local owner = cp.GetNWInt and cp:GetNWInt( "con_owner", 0 ) or 0
+	if state.lastGoalPoint == cp and ( state.lastGoalOwner or 0 ) ~= owner and owner == ply:Team() then
+		state.avoidGoal = cp
+		state.avoidUntil = math.max( state.avoidUntil or 0, now + SECURED_AVOID_SECONDS )
+		CON.Bots.Callout( ply, "capture", "Objective secured, pushing the next one!", true )
+	end
+	state.lastGoalPoint, state.lastGoalOwner = cp, owner
+end
+
+hook.Add( "ContentionRoundStart", "contention_bot_tactics_reset", function()
+	teamTactics = {}
+end )
 
 -- Objective selection -------------------------------------------------------
 -- `state` is optional; while state.avoidUntil is in the future the bot skips
@@ -390,8 +682,24 @@ function CON.Bots.GoalPoint( ply, state )
 		avoid, avoidUntil = state.avoidGoal, state.avoidUntil or 0
 	end
 
+	local plan = state and state.squadTactics
+	if not plan and CON.Bots.GetSquadTactics then
+		plan = CON.Bots.GetSquadTactics( ply )
+	end
+	if plan and IsValid( plan.point ) then
+		local cp = plan.point
+		local owner = cp:GetNWInt( "con_owner", 0 )
+		local progress = cp:GetNWFloat( "con_progress", 0 )
+		local usable = cp ~= avoid or CurTime() >= avoidUntil
+		if usable and ( plan.role == "patrol"
+			or ( plan.role == "defend" and owner == myTeam )
+			or ( plan.role == "attack" and ( owner ~= myTeam or progress > 0 ) ) ) then
+			return cp
+		end
+	end
+
 	local order = CON.Squads and CON.Squads.GetOrder and CON.Squads.GetOrder( ply ) or nil
-	if order and IsValid( order.point ) then
+	if order and not plan and IsValid( order.point ) then
 		if order.point ~= avoid or CurTime() >= avoidUntil then
 			return order.point
 		end
@@ -791,7 +1099,13 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 	end
 
 	local goal = cp:GetPos()
-	if not targetOverride and cp:GetNWInt( "con_owner", 0 ) == ply:Team() and cp:GetNWFloat( "con_progress", 0 ) <= 0 then
+	local plan = state.squadTactics
+	local role = state.tacticalRole
+	local owned = cp:GetNWInt( "con_owner", 0 ) == ply:Team() and cp:GetNWFloat( "con_progress", 0 ) <= 0
+	if not targetOverride and plan and plan.point == cp and plan.role == "attack" and not owned
+		and ( role == "support" or role == "maneuver" ) then
+		goal = CON.Bots.TacticalSlot( ply, cp, role, plan )
+	elseif not targetOverride and ( owned or ( plan and plan.point == cp and plan.role ~= "attack" ) ) then
 		if state.ringGoal ~= cp or not state.ringPos or not state.ringBase
 			or cp:GetPos():Distance( state.ringBase ) > 50 then
 			state.ringGoal = cp
@@ -1406,6 +1720,11 @@ function CON.Bots.UpdateBehavior( ply, state )
 		state.climbHops = nil
 		state.lastThreatPos = nil
 		state.lastThreatEnt = nil
+		state.squadTactics = nil
+		state.tacticalRole = nil
+		state.lastGoalPoint, state.lastGoalOwner = nil, nil
+		state.lastTacticPoint, state.lastTacticRole = nil, nil
+		state.crouchUntil, state.nextCrouchAt, state.underFireUntil = 0, 0, 0
 		clearKitState( state )
 		state.nextDoorScan, state.doorUseAt, state.doorUseDoor, state.blockingDoor = nil, nil, nil, nil
 		state.stuckSince, state.stuckYaw, state.stuckAnchor, state.stuckGoal = nil, nil, nil, nil
@@ -1417,8 +1736,21 @@ function CON.Bots.UpdateBehavior( ply, state )
 
 	state.tacticalReady = true
 	CON.Bots.TryQueueElite( ply )
+	state.squadTactics = CON.Bots.GetSquadTactics( ply )
 	CON.Bots.UpdateSquadTactics( ply, state )
 	state.goalEnt = CON.Bots.GoalPoint( ply, state )
+	local role = CON.Bots.GetTacticalRole( ply, state, state.squadTactics )
+	if not state.squadTactics and IsValid( state.goalEnt ) then
+		local owner = state.goalEnt:GetNWInt( "con_owner", 0 )
+		if owner == ply:Team() and state.goalEnt:GetNWFloat( "con_progress", 0 ) <= 0 then
+			role = "defend"
+		end
+	end
+	if role ~= state.tacticalRole then
+		state.crouchUntil, state.nextCrouchAt = 0, 0
+	end
+	state.tacticalRole = role
+	CON.Bots.UpdateTacticalGoal( ply, state )
 	if CON.BotVehicles and CON.BotVehicles.Update( ply, state ) then return end
 	CON.Bots.UpdatePath( ply, state )
 
@@ -1447,6 +1779,7 @@ hook.Add( "PostEntityTakeDamage", "contention_bot_damage_react", function( victi
 
 	local attacker = dmg and dmg.GetAttacker and dmg:GetAttacker() or nil
 	if IsValid( attacker ) and attacker ~= victim and eligibleTarget( victim, attacker ) then
+		state.underFireUntil = CurTime() + 2.5
 		local tPos = targetPosition( attacker )
 		state.lastThreatPos = tPos
 		state.lastThreatEnt = attacker
@@ -1562,8 +1895,8 @@ function CON.Bots.Drive( ply, cmd )
 		end
 		if dYaw < 12 and dPitch < 10 and distToTarget < maxRange and canSee( ply, state.target, tPos ) then
 			wantFire = true
-			if state.tacticalReady and IN_DUCK and ( arrived or distToTarget > 750 ) and distToTarget > 480 then
-				wantCrouch = true
+			if state.tacticalReady then
+				wantCrouch = CON.Bots.ShouldCrouch( state, CurTime(), distToTarget, arrived )
 			end
 		end
 	end

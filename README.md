@@ -42,6 +42,8 @@ The mode does not create bots at round start. You must create them.
 
 Bots select capture points and respawn automatically. They use navigation mesh routes when available and direct steering otherwise. When a squad holds an owned capture point, its bots spread around the capture zone instead of stacking on the center. A bot that cannot reach a point avoids it for a while, then tries again. Bots engage enemy players, enemy vehicles, deployed enemy turrets, and hostile support NPCs, including headcrabs released by a headcrab canister.
 
+Bot-only squads follow a team plan. While enemy capture points remain, squads spread across those points instead of stacking on one. A threatened owned point draws one squad to counterattack while the rest keep pressing. An attacking squad splits into a support-by-fire element and a maneuver element; the elements swap roles every few seconds so each bounds under the other's fire. After a capture, bots leave the secured point and move to the next objective. If the team owns every capture point, part of the team garrisons and the rest patrols between owned points. Support and defending bots crouch only in short bursts when under fire at range; attacking bots stay on their feet.
+
 ## Round Flow
 
 - `con_restart` is an admin override. It bypasses the player minimum, but still runs the ten-second countdown and start presentation.
