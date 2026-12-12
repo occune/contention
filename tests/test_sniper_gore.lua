@@ -1,6 +1,6 @@
--- A lethal Combine sniper headshot hides the ragdoll head and spawns blood
--- plus one matching detached head. Generic HL2 gibs must not appear. Damage
--- and scoring are untouched.
+-- A lethal Combine sniper headshot shrinks the death ragdoll's head bone to
+-- zero, spawns blood and two non-skull body chunks. No extra ragdoll is
+-- created for the head. Damage and scoring are untouched.
 SERVER = true
 CLIENT = false
 function CurTime() return 20 end
@@ -59,7 +59,8 @@ local function runTimers( delay )
 	end
 end
 
-local effects, decals, headPieces, physicsEnts = {}, {}, {}, {}
+local effects, decals, gibModels = {}, {}, {}
+local ragdollCreates = 0
 function EffectData()
 	local data = {}
 	function data:SetOrigin( value ) self.origin = value end
@@ -82,12 +83,7 @@ local function makePhysics()
 	local phys = {}
 	function phys:Wake() self.awake = true end
 	function phys:SetVelocity( value ) self.velocity = value end
-	function phys:AddVelocity( value )
-		self.velocity = ( self.velocity or Vector( 0, 0, 0 ) ) + value
-	end
 	function phys:AddAngleVelocity( value ) self.angular = value end
-	function phys:EnableCollisions( value ) self.collisionsEnabled = value end
-	function phys:EnableGravity( value ) self.gravityEnabled = value end
 	return phys
 end
 
@@ -96,12 +92,10 @@ local function makeBoneEntity()
 	function ent:SetModel( model ) self.model = model end
 	function ent:SetPos( pos ) self.pos = pos end
 	function ent:SetAngles( ang ) self.ang = ang end
-	function ent:SetSkin( skin ) self.skin = skin end
 	function ent:Spawn() self.spawned = true end
 	function ent:Activate() self.activated = true end
 	function ent:SetCollisionGroup( group ) self.collisionGroup = group end
 	function ent:GetPos() return self.pos end
-	function ent:GetAngles() return self.ang end
 	function ent:LookupBone( name )
 		if name == "ValveBiped.Bip01_Head1" then return 5 end
 		return nil
@@ -116,16 +110,6 @@ local function makeBoneEntity()
 		return Vector( 10, 20, 30 )
 	end
 	function ent:ManipulateBoneScale( index, scale ) self.boneScales[ index ] = scale end
-	function ent:GetPhysicsObjectCount() return 2 end
-	function ent:TranslatePhysBoneToBone( index )
-		if index == 0 then return 5 end
-		return 0
-	end
-	function ent:GetPhysicsObjectNum( index )
-		self.physics = self.physics or {}
-		if not self.physics[ index ] then self.physics[ index ] = makePhysics() end
-		return self.physics[ index ]
-	end
 	function ent:Remove() self.removed = true end
 	return ent
 end
@@ -137,17 +121,17 @@ ragdoll:SetAngles( Angle( 0, 0, 0 ) )
 ents = {
 	Create = function( class )
 		if class == "prop_ragdoll" then
-			local head = makeBoneEntity()
-			function head:GetBonePosition( index )
-				if index == 5 then return Vector( 10, 20, 70 ) end
-				return Vector( 10, 20, 30 )
-			end
-			headPieces[ #headPieces + 1 ] = head
-			return head
+			ragdollCreates = ragdollCreates + 1
+			return nil
 		end
 		if class == "prop_physics" then
-			physicsEnts[ #physicsEnts + 1 ] = true
-			return makeBoneEntity()
+			local gib = makeBoneEntity()
+			function gib:GetPhysicsObject()
+				self.physicsObject = self.physicsObject or makePhysics()
+				return self.physicsObject
+			end
+			gibModels[ #gibModels + 1 ] = gib
+			return gib
 		end
 		return nil
 	end,
@@ -168,8 +152,6 @@ local victim = {
 function victim:IsPlayer() return true end
 function victim:LastHitGroup() return self.lastHitGroup end
 function victim:GetPos() return Vector( 10, 20, 30 ) end
-function victim:GetModel() return "models/player/combine_soldier.mdl" end
-function victim:GetSkin() return 0 end
 function victim:GetRagdollEntity() return self.ragdoll end
 
 dofile( "gamemode/sv_gore.lua" )
@@ -181,7 +163,7 @@ local scale = assert( hooks.ScalePlayerDamage.contention_sniper_hitgroup_track )
 scale( victim, HITGROUP_CHEST )
 death( victim, sniper, attacker )
 runTimers( 0 )
-assert( ragdoll.boneScales[ 5 ] == nil and #headPieces == 0 and #physicsEnts == 0 and #effects == 0,
+assert( ragdoll.boneScales[ 5 ] == nil and #gibModels == 0 and #effects == 0,
 	"chest kill does not remove the head or spawn gore" )
 
 -- Headshot from another weapon: no gore.
@@ -189,34 +171,28 @@ attacker.GetActiveWeapon = function() return other end
 scale( victim, HITGROUP_HEAD )
 death( victim, other, attacker )
 runTimers( 0 )
-assert( ragdoll.boneScales[ 5 ] == nil and #headPieces == 0 and #physicsEnts == 0 and #effects == 0,
+assert( ragdoll.boneScales[ 5 ] == nil and #gibModels == 0 and #effects == 0,
 	"non-sniper headshot does not spawn sniper gore" )
 
--- Lethal sniper headshot: head hidden, blood and one matching head piece.
+-- Lethal sniper headshot: head scaled to zero, blood and two body chunks.
 attacker.GetActiveWeapon = function() return sniper end
 scale( victim, HITGROUP_HEAD )
 death( victim, sniper, attacker )
 assert( victim.conSniperGoreApplied == nil, "gore waits for the death ragdoll" )
 runTimers( 0 )
 assert( victim.conSniperGoreApplied == true, "gore applies once the ragdoll exists" )
-assert( ragdoll.boneScales[ 5 ] and ragdoll.boneScales[ 5 ].x == 0
-	and ragdoll.boneScales[ 5 ].y == 0 and ragdoll.boneScales[ 5 ].z == 0,
-	"death ragdoll head bone is scaled away" )
-assert( #headPieces == 1 and headPieces[ 1 ].spawned, "a detached head piece is created" )
-assert( headPieces[ 1 ]:GetPos().z == 54,
-	"head piece is shifted so its visible head matches the death ragdoll head" )
-local headBoneHidden = true
-for index = 0, headPieces[ 1 ]:GetBoneCount() - 1 do
-	if index ~= 5 and headPieces[ 1 ].boneScales[ index ] == nil then headBoneHidden = false end
+local headScale = ragdoll.boneScales[ 5 ]
+assert( headScale and headScale.x == 0 and headScale.y == 0 and headScale.z == 0,
+	"death ragdoll head bone is scaled to zero" )
+assert( ragdollCreates == 0, "no extra ragdoll is spawned for the head" )
+assert( #gibModels == 2, "two body chunks are spawned" )
+for _, gib in ipairs( gibModels ) do
+	assert( gib.spawned and gib.activated and gib.physicsObject and gib.physicsObject.velocity,
+		"body chunks receive physics velocity" )
+	assert( gib.physicsObject.angular, "body chunks receive angular velocity" )
+	assert( not string.find( gib.model, "hgibs.mdl", 1, true ),
+		"the generic skull gib model is never spawned" )
 end
-assert( headBoneHidden, "head piece hides every bone except the head" )
-assert( #physicsEnts == 0, "no unrelated HL2 gib models are spawned" )
-local headPhys = headPieces[ 1 ]:GetPhysicsObjectNum( 0 )
-local hiddenPhys = headPieces[ 1 ]:GetPhysicsObjectNum( 1 )
-assert( headPhys.velocity and headPhys.collisionsEnabled == nil,
-	"the visible head receives the throw velocity and keeps colliding" )
-assert( hiddenPhys.collisionsEnabled == false and hiddenPhys.gravityEnabled == false,
-	"invisible head-piece bones stop colliding and falling" )
 local sawImpact, sawSpray = false, false
 for _, name in ipairs( effects ) do
 	if name == "BloodImpact" then sawImpact = true end
@@ -228,6 +204,6 @@ assert( decals[ 1 ] == "Blood", "headshot leaves a blood decal on the surface be
 -- A repeated death event cannot duplicate the gore.
 death( victim, sniper, attacker )
 runTimers( 0 )
-assert( #headPieces == 1 and #physicsEnts == 0, "gore applies only once per victim" )
+assert( #gibModels == 2 and ragdollCreates == 0, "gore applies only once per victim" )
 
-print( "Combine sniper lethal headshot gore, blood, matching head piece and single-application guard passed" )
+print( "Combine sniper lethal headshot gore, blood, zero-scaled head, non-skull body chunks and single-application guard passed" )
