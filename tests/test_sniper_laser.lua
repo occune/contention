@@ -254,8 +254,8 @@ assert( not beam and not dot, "no owner means no laser" )
 SWEP.GetOwner = oldGetOwner
 
 -- Releasing the last zoom level starts the FOV return. Drawing the world
--- beam while the FOV widens flashbangs the screen, so the HUD beam covers
--- the transition instead of leaving the player without a laser.
+-- beam while the FOV widens flashbangs the screen, so only the fixed-size
+-- dot covers the transition instead of leaving the player without a laser.
 now = 100
 SWEP.BaseClass = { SecondaryAttack = function() end }
 ply.SetFOV = function( _, fov ) ply.fov = fov end
@@ -271,17 +271,13 @@ SWEP:ViewModelDrawn( vm )
 assert( not beam and not dot, "the world beam waits while the FOV returns" )
 clearHud()
 SWEP:DrawHUD()
-local line = hudBeamLine()
-assert( line, "the HUD beam covers the FOV return" )
-local lens = SWEP.laserLensScreen
 local target = traceArgs.endpos:ToScreen()
-assert( near( line.x1, lens.x ) and near( line.y1, lens.y )
-	and near( line.x2, target.x ) and near( line.y2, target.y ),
-	"the HUD beam runs from the blue lens to the aim point" )
 local hudDot = hudDotRect()
-assert( hudDot, "the HUD beam keeps its impact dot" )
-assert( near( hudDot.w, 12 ) and near( hudDot.h, 12 ),
-	"the HUD dot has a fixed screen size" )
+assert( hudDot, "the HUD dot covers the FOV return" )
+assert( near( hudDot.x, target.x - 6 ) and near( hudDot.y, target.y - 6 )
+	and near( hudDot.w, 12 ) and near( hudDot.h, 12 ),
+	"the HUD dot sits on the aim point at a fixed screen size" )
+assert( not hudBeamLine(), "the HUD transition draws no beam" )
 now = now + 0.26
 beam, dot = nil, nil
 SWEP:ViewModelDrawn( vm )
@@ -289,9 +285,9 @@ assert( beam and dot, "the world beam returns after the FOV transition" )
 clearHud()
 SWEP:DrawHUD()
 assert( not hudBeamLine() and not hudDotRect(),
-	"the HUD beam stops when the world beam returns" )
+	"the HUD dot stops when the world beam returns" )
 
--- Reloading while scoped also returns the FOV, so the HUD beam covers it.
+-- Reloading while scoped also returns the FOV, so the dot covers it.
 now = 200
 SWEP.BaseClass.Reload = function() end
 SWEP.zoomLevel = 1
@@ -302,30 +298,28 @@ assert( near( SWEP.laserResumeAt, now + 0.25 ),
 	"reloading while scoped delays the world-space laser" )
 clearHud()
 SWEP:DrawHUD()
-assert( hudBeamLine(), "the HUD beam covers the reload FOV return" )
+assert( hudDotRect() and not hudBeamLine(),
+	"the HUD dot covers the reload FOV return" )
 
--- The scope uses the HUD beam: it runs from the blue lens to the aim point
--- at a fixed screen size, so zooming cannot magnify the laser.
+-- The scope draws only the dot at a fixed screen size. It must never draw a
+-- beam, which the narrow FOV would magnify across the lens.
 now = 300
 SWEP.zoomLevel = 2
 beam, dot = nil, nil
 SWEP:ViewModelDrawn( vm )
 assert( not beam and not dot,
-	"the scoped view does not draw the zoomed world beam" )
+	"the scoped view does not draw the zoomed world laser" )
 clearHud()
 SWEP:DrawHUD()
-line = hudBeamLine()
-assert( line, "the scoped view keeps the first-person laser" )
-lens = SWEP.laserLensScreen
 target = traceArgs.endpos:ToScreen()
-assert( near( line.x1, lens.x ) and near( line.y1, lens.y )
-	and near( line.x2, target.x ) and near( line.y2, target.y ),
-	"the scoped beam still runs from the blue lens to the aim point" )
 hudDot = hudDotRect()
-assert( hudDot and near( hudDot.w, 12 ) and near( hudDot.h, 12 ),
+assert( hudDot, "the scoped view keeps the first-person laser dot" )
+assert( near( hudDot.x, target.x - 6 ) and near( hudDot.y, target.y - 6 )
+	and near( hudDot.w, 12 ) and near( hudDot.h, 12 ),
 	"the scoped dot keeps its screen size at full zoom" )
+assert( not hudBeamLine(), "the scoped view draws no laser beam" )
 
--- Narrowing into the scope must not hide the beam. Only the FOV return
+-- Narrowing into the scope must not hide the dot. Only the FOV return
 -- after a zoom-out needs the world-beam guard.
 now = 400
 SWEP.zoomLevel = 0
@@ -336,20 +330,20 @@ assert( ( SWEP.laserResumeAt or 0 ) <= now,
 	"zooming in keeps the first-person laser visible" )
 beam, dot = nil, nil
 SWEP:ViewModelDrawn( vm )
-assert( not beam and not dot, "the wide scope also uses the HUD beam" )
+assert( not beam and not dot, "the wide scope also uses only the dot" )
 clearHud()
 SWEP:DrawHUD()
-assert( hudBeamLine() and hudDotRect(),
-	"the HUD beam stays visible while zooming in" )
+assert( hudDotRect() and not hudBeamLine(),
+	"the dot stays visible while zooming in, without a beam" )
 
--- Hipfire keeps the world-space beam and must not draw the HUD beam too.
+-- Hipfire keeps the world-space beam and must not draw the HUD dot too.
 now = 500
 SWEP.zoomLevel = 0
 SWEP.laserResumeAt = 0
 clearHud()
 SWEP:DrawHUD()
 assert( not hudBeamLine() and not hudDotRect(),
-	"hipfire uses the world beam, not the HUD overlay" )
+	"hipfire uses the world beam, not the HUD dot" )
 
 -- Every client draws a remote sniper's beam from its visible world-model
 -- muzzle, not just the owner's viewmodel.
