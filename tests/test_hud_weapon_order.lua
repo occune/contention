@@ -1,8 +1,8 @@
 -- HUD weapon keys follow the class loadout (primary, pistol, gadgets,
 -- grenade), not the engine bucket. HL2's stock crossbow is locked to the
 -- launcher bucket but must still show and switch as weapon key 1 for the
--- Resistance Sniper. hud_fastswitch 0 opens the picker instead of switching
--- immediately, and the HUD owns the binds because the stock picker is hidden.
+-- Resistance Sniper. Number keys switch directly; there is no selection menu
+-- and the engine's hud_fastswitch setting is ignored.
 function IsValid(x) return type(x)=='table' and not x.invalid end
 
 local bindHook
@@ -20,15 +20,6 @@ local function selected( fn, ... )
  selection.weapon = nil
  fn( ... )
  return selection.weapon
-end
-
-local now = 10
-function CurTime() return now end
-local fastSwitch = true
-function GetConVar( name )
- if name == "hud_fastswitch" then
-  return { GetBool = function() return fastSwitch end }
- end
 end
 
 CON = { TEAM_COMBINE = 1, TEAM_RESISTANCE = 2 }
@@ -51,20 +42,29 @@ end
 
 local weaponSlot, weaponSlotPos, sortCarriedWeapons, carriedWeapons,
  playerClassId, orderedCarriedWeapons, weaponKeyFor, selectWeapon,
- selectCarriedKey, fastSwitchEnabled, closeWeaponPicker, confirmWeaponPicker,
- openWeaponPicker, pressWeaponKey, moveWeaponPicker, updateWeaponPicker,
- cycleCarried, lastCarried, canSwitchWeapons, weaponPicker,
- WEAPON_PICKER_HOLD = functionFrom(
+ selectCarriedKey, cycleCarried, lastCarried, canSwitchWeapons = functionFrom(
  "gamemode/cl_hud.lua",
  "local function weaponSlot( wep )",
  "local function drawPlayerPanel( lp, w, h, scale )",
  "return weaponSlot, weaponSlotPos, sortCarriedWeapons, carriedWeapons, " ..
  "playerClassId, orderedCarriedWeapons, weaponKeyFor, selectWeapon, " ..
- "selectCarriedKey, fastSwitchEnabled, closeWeaponPicker, " ..
- "confirmWeaponPicker, openWeaponPicker, pressWeaponKey, " ..
- "moveWeaponPicker, updateWeaponPicker, cycleCarried, lastCarried, " ..
- "canSwitchWeapons, weaponPicker, WEAPON_PICKER_HOLD")()
-assert( fastSwitchEnabled(), "hud_fastswitch 1 enables instant switching" )
+ "selectCarriedKey, cycleCarried, lastCarried, canSwitchWeapons")()
+
+local hudFile = assert( io.open( "gamemode/cl_hud.lua" ) )
+local hudSource = hudFile:read( "*a" )
+hudFile:close()
+assert( not hudSource:find( "weaponPicker", 1, true ),
+ "the HUD must not keep selection-menu state" )
+assert( not hudSource:find( "SELECT WEAPON", 1, true ),
+ "the HUD must not draw a select-weapon menu" )
+assert( not hudSource:find( "hud_fastswitch", 1, true ),
+ "weapon switching must ignore the hud_fastswitch setting" )
+
+-- Any GetConVar lookup during a switch means the engine setting leaked back
+-- in. The direct path must not call it at all.
+GetConVar = function( name )
+ error( "weapon switching must not read " .. tostring( name ) )
+end
 
 local function weapon( class, slot, pos )
  return {
@@ -105,7 +105,7 @@ local turret = weapon( "contention_turret_kit", 3, 1 )
 local crossbow = weapon( "weapon_crossbow", 3, 0 )
 local frag = weapon( "weapon_frag", 4, 0 )
 local beacon = weapon( "contention_beacon_kit", 2, 0 )
-local all = { frag, turret, stim, pistol, medkit, smg, crossbow, beacon }
+local all = { frag, turret, stim, pistol, medkit, smg }
 
 -- Engine slot order survives as the fallback for weapons outside the
 -- loadout. Slot fields on registered SWEPs are not live entity values.
@@ -188,75 +188,14 @@ assert( ordered[ 1 ] == smg and ordered[ 2 ] == pistol,
 assert( selected( selectWeapon, smg ) == smg, "selection uses the weapon entity" )
 assert( selected( selectWeapon, nil ) == nil, "an invalid target is ignored" )
 
--- Fast switch selects the numbered loadout entry immediately.
+-- Number keys select the numbered loadout entry immediately, regardless of
+-- the player's hud_fastswitch setting.
 assert( selected( selectCarriedKey, sniper, 1 ) == crossbow,
  "key 1 selects the stock crossbow" )
 assert( selected( selectCarriedKey, sniper, 4 ) == frag, "key 4 selects the grenade" )
 assert( selected( selectCarriedKey, sniper, 9 ) == nil, "an empty key is a no-op" )
-selection.weapon = nil
-pressWeaponKey( sniper, 2 )
-assert( selection.weapon == pistol and not weaponPicker.open,
- "hud_fastswitch 1 switches on the key press" )
-
--- hud_fastswitch 0 opens the picker and waits for confirmation.
-fastSwitch = false
-assert( not fastSwitchEnabled(), "hud_fastswitch 0 disables instant switching" )
-closeWeaponPicker()
-selection.weapon = nil
-pressWeaponKey( sniper, 1 )
-assert( weaponPicker.open and weaponPicker.index == 1 and selection.weapon == nil,
- "the first key press only opens the picker" )
-pressWeaponKey( sniper, 3 )
-assert( weaponPicker.index == 3 and selection.weapon == nil,
- "a different key moves the highlight without switching" )
-pressWeaponKey( sniper, 3 )
-assert( selection.weapon == beacon and not weaponPicker.open,
- "a second press of the same key confirms the pick" )
-
-selection.weapon = nil
-pressWeaponKey( sniper, 2 )
-assert( bindHook( sniper, "+attack", true ) == true, "the confirming click is consumed" )
-assert( selection.weapon == pistol and not weaponPicker.open,
- "attack confirms the highlighted weapon instead of firing" )
-assert( bindHook( sniper, "+attack", true ) == nil,
- "attack without the picker open still fires normally" )
-
-selection.weapon = nil
-pressWeaponKey( sniper, 4 )
-assert( bindHook( sniper, "slot4", true ) == true, "the picker key bind is consumed" )
-assert( selection.weapon == frag, "the slot bind confirms the highlighted weapon" )
-
--- The wheel moves the highlight while the picker is open.
-selection.weapon = nil
-pressWeaponKey( sniper, 2 )
-assert( bindHook( sniper, "invnext", true ) == true and selection.weapon == nil,
- "the wheel does not switch while the picker is open" )
-assert( weaponPicker.index == 3, "the wheel moves the highlight" )
-bindHook( sniper, "invprev", true )
-assert( weaponPicker.index == 2, "the wheel moves both ways" )
-assert( confirmWeaponPicker( sniper ) == true and selection.weapon == pistol,
- "confirm selects the highlighted weapon" )
-
--- The picker times out, and enabling fast switch closes it.
-pressWeaponKey( sniper, 1 )
-now = now + WEAPON_PICKER_HOLD + 0.1
-updateWeaponPicker( sniper )
-assert( not weaponPicker.open, "the picker closes after its hold time" )
-pressWeaponKey( sniper, 1 )
-fastSwitch = true
-updateWeaponPicker( sniper )
-assert( not weaponPicker.open, "enabling fast switch closes the picker" )
-
--- A dead player or an armed-state change closes the picker.
-fastSwitch = false
-local dead = player( pistol, all, nil, false, nil, "sniper" )
-dead.Alive = function() return false end
-pressWeaponKey( dead, 1 )
-updateWeaponPicker( dead )
-assert( not weaponPicker.open, "the picker closes when the player is dead" )
 
 -- Wheel and last-weapon follow the same ordered carried list.
-fastSwitch = true
 assert( selected( cycleCarried, sniper, 1 ) == beacon, "next follows the loadout order" )
 assert( selected( cycleCarried, sniper, -1 ) == crossbow, "previous wraps around the loadout" )
 local onlySniper = player( crossbow, { crossbow } )
@@ -275,13 +214,18 @@ assert( not canSwitchWeapons( player( pistol, all, nil, true, false ) ),
 assert( canSwitchWeapons( player( pistol, all, nil, true, true ) ),
  "an armed passenger can switch" )
 
--- The bind handler consumes the binds and leaves seat-key vehicles alone.
-fastSwitch = true
+-- The bind handler consumes the binds, switches directly, and leaves
+-- seat-key vehicles alone.
 local p = player( pistol, sniperList, nil, false, nil, "sniper",
  nil, nil, CON.TEAM_RESISTANCE )
 selection.weapon = nil
 assert( bindHook( p, "slot1", true ) == true, "slot bind is consumed" )
-assert( selection.weapon == crossbow, "slot bind selects the ordered primary" )
+assert( selection.weapon == crossbow, "slot bind selects the ordered primary at once" )
+p = player( pistol, sniperList, nil, false, nil, "sniper",
+ nil, nil, CON.TEAM_RESISTANCE )
+selection.weapon = nil
+assert( bindHook( p, "slot4", true ) == true, "grenade key bind is consumed" )
+assert( selection.weapon == frag, "slot bind selects the grenade at once" )
 p = player( pistol, sniperList, nil, false, nil, "sniper",
  nil, nil, CON.TEAM_RESISTANCE )
 selection.weapon = nil

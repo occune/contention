@@ -114,7 +114,7 @@ All player classes also carry a pistol and a fragmentation grenade. The Combine 
 
 The turret kit, ammunition pack, and respawn beacon kit use the stock Half-Life 2 SLAM holding pose. The beacon is carried as a citizen radio and the ammunition pack as a supply crate. The deployed beacon also uses the citizen radio model. The Combine Sniper uses the HL2 Combine sniper world model in both the world and first person, and projects HL2's blue sniper laser from the blue targeting lens on the rifle to the aim point, and every player sees it in first and third person. The first-person beam is replaced by a fixed-size 32 px laser dot while scoped, and the dot stays visible while the FOV returns after a zoom-out, reload or deploy, so the lens never flashes and the zoom never magnifies the beam. The Resistance Sniper carries HL2's stock crossbow, and the HUD lists it as weapon key 1.
 
-The HUD orders carried weapons as primary, pistol, gadgets, then grenade, so the stock crossbow keeps the primary key even though the engine files it under the launcher bucket. With `hud_fastswitch 0`, press a number key to open the weapon picker, then click or press the same key again to confirm. With `hud_fastswitch 1`, the key switches immediately.
+The HUD orders carried weapons as primary, pistol, gadgets, then grenade, so the stock crossbow keeps the primary key even though the engine files it under the launcher bucket. Number keys and the mouse wheel switch directly; the HUD does not open a weapon selection menu and ignores the engine's `hud_fastswitch` setting.
 
 ### Battle Points and Elite Classes
 
