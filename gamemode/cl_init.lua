@@ -19,5 +19,6 @@ include( "cl_editor.lua" )
 include( "cl_kill_cam.lua" )
 include( "cl_squads.lua" )
 include( "cl_weapon_gestures.lua" )
+include( "cl_gore.lua" )
 
 print( "[Contention] Client gamemode loaded (build " .. CON.BUILD .. ")." )

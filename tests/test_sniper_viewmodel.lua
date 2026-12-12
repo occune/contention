@@ -72,7 +72,7 @@ for i = 1, #views do
 end
 
 -- Third person: draw the world model with its grip at the right hand and its
--- barrel aimed along the player's view.
+-- barrel following the hand's posed basis, not the player's view angles.
 local function makeWeapon( owner )
 	return setmetatable( {
 		owner = owner,
@@ -87,25 +87,29 @@ local function makeWeapon( owner )
 	}, { __index = SWEP } )
 end
 
-local emptyAng = Angle( 0, 0, 0 )
+local eyeAng = Angle( -20, 10, 4 )
+local handAng = Angle( 12, 130, -8 )
 local handPos = Vector( 110, 200, 280 )
 local owner = {
 	EyePos = function() return Vector( 100, 200, 300 ) end,
-	EyeAngles = function() return emptyAng end,
+	EyeAngles = function() return eyeAng end,
 	LookupAttachment = function( self, name )
 		assert( name == "anim_attachment_RH", "third-person grip uses the right hand" )
 		return 1
 	end,
-	GetAttachment = function() return { Pos = handPos, Ang = emptyAng } end,
+	GetAttachment = function() return { Pos = handPos, Ang = handAng } end,
 }
 local weapon = makeWeapon( owner )
 weapon:DrawWorldModel( 0 )
 assert( weapon.drew, "third-person world model is drawn" )
-assert( nearVec( weapon.originDuringDraw, handPos + emptyAng:Forward() * 16 + emptyAng:Up() * 4 ),
+assert( nearVec( weapon.originDuringDraw, handPos + handAng:Forward() * 16 + handAng:Up() * 4 ),
 	"third-person grip sits in the right hand" )
-assert( near( weapon.anglesDuringDraw.p, 0 ) and near( weapon.anglesDuringDraw.y, 180 )
-	and near( weapon.anglesDuringDraw.r, 0 ),
-	"third-person barrel is flipped away from the player" )
+assert( nearVec( weapon.anglesDuringDraw:Forward(), -handAng:Forward() ),
+	"third-person barrel follows the hand pose" )
+assert( nearVec( weapon.anglesDuringDraw:Up(), handAng:Up() ),
+	"third-person rifle keeps the hand's roll" )
+assert( not nearVec( weapon.anglesDuringDraw:Forward(), -eyeAng:Forward() ),
+	"third-person barrel ignores the player's view angles" )
 assert( weapon.renderOrigin == nil and weapon.renderAngles == nil,
 	"render overrides are cleared after drawing" )
 assert( SWEP.DrawWorldModelTranslucent == SWEP.DrawWorldModel,

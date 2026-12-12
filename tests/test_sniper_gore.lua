@@ -1,5 +1,5 @@
--- A lethal Combine sniper headshot shrinks the death ragdoll's head bone to
--- zero, spawns blood and two non-skull body chunks. No extra ragdoll is
+-- A lethal Combine sniper headshot flags the victim for clientside head
+-- hiding, spawns blood and two non-skull body chunks. No extra ragdoll is
 -- created for the head. Damage and scoring are untouched.
 SERVER = true
 CLIENT = false
@@ -148,11 +148,14 @@ function attacker:IsPlayer() return true end
 local victim = {
 	lastHitGroup = HITGROUP_CHEST,
 	ragdoll = ragdoll,
+	nw2 = {},
 }
 function victim:IsPlayer() return true end
 function victim:LastHitGroup() return self.lastHitGroup end
 function victim:GetPos() return Vector( 10, 20, 30 ) end
 function victim:GetRagdollEntity() return self.ragdoll end
+function victim:SetNW2Bool( name, value ) self.nw2[ name ] = value end
+function victim:GetNW2Bool( name ) return self.nw2[ name ] == true end
 
 dofile( "gamemode/sv_gore.lua" )
 
@@ -174,16 +177,20 @@ runTimers( 0 )
 assert( ragdoll.boneScales[ 5 ] == nil and #gibModels == 0 and #effects == 0,
 	"non-sniper headshot does not spawn sniper gore" )
 
--- Lethal sniper headshot: head scaled to zero, blood and two body chunks.
+-- Lethal sniper headshot: flag the victim for clientside head hiding, plus
+-- blood and two body chunks. The server never touches the proxy ragdoll.
 attacker.GetActiveWeapon = function() return sniper end
 scale( victim, HITGROUP_HEAD )
 death( victim, sniper, attacker )
 assert( victim.conSniperGoreApplied == nil, "gore waits for the death ragdoll" )
+assert( victim:GetNW2Bool( "con_sniper_headless" ) == false,
+	"the headless flag waits until gore is applied" )
 runTimers( 0 )
 assert( victim.conSniperGoreApplied == true, "gore applies once the ragdoll exists" )
-local headScale = ragdoll.boneScales[ 5 ]
-assert( headScale and headScale.x == 0 and headScale.y == 0 and headScale.z == 0,
-	"death ragdoll head bone is scaled to zero" )
+assert( victim:GetNW2Bool( "con_sniper_headless" ) == true,
+	"the server flags the victim for clientside head hiding" )
+assert( next( ragdoll.boneScales ) == nil,
+	"the server never manipulates the hl2mp_ragdoll proxy" )
 assert( ragdollCreates == 0, "no extra ragdoll is spawned for the head" )
 assert( #gibModels == 2, "two body chunks are spawned" )
 for _, gib in ipairs( gibModels ) do
@@ -206,4 +213,14 @@ death( victim, sniper, attacker )
 runTimers( 0 )
 assert( #gibModels == 2 and ragdollCreates == 0, "gore applies only once per victim" )
 
-print( "Combine sniper lethal headshot gore, blood, zero-scaled head, non-skull body chunks and single-application guard passed" )
+-- Respawning clears the flag and guard so the next death is processed.
+victim.conSniperGoreApplied = true
+victim.conSniperGoreAttempts = 2
+local spawn = assert( hooks.PlayerSpawn.contention_sniper_headless_reset )
+spawn( victim )
+assert( victim.conSniperGoreApplied == nil and victim.conSniperGoreAttempts == nil,
+	"respawning clears the one-shot gore guard" )
+assert( victim:GetNW2Bool( "con_sniper_headless" ) == false,
+	"respawning clears the headless flag" )
+
+print( "Combine sniper lethal headshot gore, blood, clientside head flag, non-skull body chunks and single-application guard passed" )

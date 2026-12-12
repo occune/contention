@@ -352,6 +352,7 @@ assert( not hudBeamLine() and not hudDotRect(),
 local handPos = Vector( 90, 210, 290 )
 local remoteEyePos = Vector( 100, 200, 300 )
 local remoteAng = Angle( -15, 70, 3 )
+local handAng = Angle( 8, 95, -6 )
 local remoteAim = remoteAng:Forward()
 local remoteOwner = {
 	GetShootPos = function() return remoteEyePos end,
@@ -362,15 +363,15 @@ local remoteOwner = {
 		assert( name == "anim_attachment_RH", "the world laser uses the right hand" )
 		return 1
 	end,
-	GetAttachment = function() return { Pos = handPos, Ang = remoteAng } end,
+	GetAttachment = function() return { Pos = handPos, Ang = handAng } end,
 	Alive = function() return true end,
 }
 local remote = setmetatable( { owner = remoteOwner }, { __index = SWEP } )
 remote.GetOwner = function() return remoteOwner end
 remoteOwner.GetActiveWeapon = function() return remote end
 
-local worldPos = handPos + remoteAng:Forward() * 16 + remoteAng:Up() * 4
-local worldAng = Angle( -remoteAng.p, remoteAng.y + 180, -remoteAng.r )
+local worldPos = handPos + handAng:Forward() * 16 + handAng:Up() * 4
+local worldAng = Angle( -handAng.p, handAng.y + 180, -handAng.r )
 local worldMuzzle = SWEP.LaserMuzzle
 local expectedWorldMuzzle = worldPos + worldAng:Forward() * worldMuzzle.x
 	+ worldAng:Right() * worldMuzzle.y + worldAng:Up() * worldMuzzle.z

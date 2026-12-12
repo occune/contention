@@ -1,10 +1,12 @@
 -- Combine sniper lethal headshots -------------------------------------------
--- Presentation only. A lethal headshot from the Combine sniper shrinks the
--- death ragdoll's head bone to zero, throws a blood burst, and spawns a
--- couple of non-skull body chunks. No extra ragdoll is created for the head.
--- Damage, hit detection and scoring are untouched.
+-- Presentation only. A lethal headshot from the Combine sniper marks the
+-- victim so clients shrink the death ragdoll's head bone to zero, throws a
+-- blood burst, and spawns a couple of non-skull body chunks. No extra
+-- ragdoll is created for the head. Damage, hit detection and scoring are
+-- untouched.
 
 local SNIPER = "contention_sniper"
+local HEADLESS_FLAG = "con_sniper_headless"
 local HEAD_BONES = {
 	"ValveBiped.Bip01_Head1",
 	"ValveBiped.Bip01_Head",
@@ -20,7 +22,6 @@ local BODY_GIB_MODELS = {
 local BODY_GIBS = 2
 local MAX_GORE_ENTS = 16
 local goreEnts = {}
-local zero = Vector( 0, 0, 0 )
 
 local function track( ent, lifetime )
 	if not IsValid( ent ) then return end
@@ -131,9 +132,9 @@ local function applyGore( victim, ragdoll, dir )
 	end
 
 	bloodBurst( headPos, dir )
-	if headBone then
-		ragdoll:ManipulateBoneScale( headBone, zero )
-	end
+	-- Server bone scaling cannot reach the visible death ragdoll; tell each
+	-- client to hide the head on the ragdoll it actually renders.
+	victim:SetNW2Bool( HEADLESS_FLAG, true )
 	for _ = 1, BODY_GIBS do spawnGib( headPos, dir ) end
 	return true
 end
@@ -171,6 +172,16 @@ hook.Add( "ScalePlayerDamage", "contention_sniper_hitgroup_track", function( ply
 	if IsValid( ply ) and ply:IsPlayer() then
 		recentHitGroup[ ply ] = { group = hitgroup, at = CurTime() }
 	end
+end )
+
+-- The gore guard and the NW2 flag survive death, so clear both on respawn or
+-- the next corpse would be skipped (and flagged headless before it dies).
+hook.Add( "PlayerSpawn", "contention_sniper_headless_reset", function( ply )
+	if not IsValid( ply ) or not ply:IsPlayer() then return end
+	ply.conSniperGoreApplied = nil
+	ply.conSniperGoreAttempts = nil
+	recentHitGroup[ ply ] = nil
+	ply:SetNW2Bool( HEADLESS_FLAG, false )
 end )
 
 local function killingHitGroup( victim )
