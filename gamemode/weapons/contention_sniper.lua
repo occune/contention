@@ -67,6 +67,9 @@ SWEP.LaserMuzzle = { x = -2.55, y = 0, z = 2.92 }
 SWEP.LaserRange = 8192
 SWEP.LaserBeamWidth = 1
 SWEP.LaserDotSize = 10
+-- The scoped dot is drawn in screen space; 32 px keeps it readable without
+-- turning the scope lens into a blue wash.
+SWEP.LaserDotHudSize = 32
 
 -- Widening the FOV takes up to 0.2 s. Re-drawing the world-space beam while
 -- the lens is still narrow turns the additive beam into a full-screen flash,
@@ -74,9 +77,6 @@ SWEP.LaserDotSize = 10
 -- below covers the transition, so the laser never disappears.
 local LASER_RESUME_DELAY = 0.25
 local ZOOM_FOVS = { 0, 40, 18 }
--- Only the dot is drawn while scoped, at a fixed screen size, so the zoom
--- cannot turn the laser into a beam across the lens.
-local HUD_DOT_SIZE = 12
 
 -- Draw the scope mask directly instead of relying on the stock scope
 -- texture, whose texture ID and elliptical lens do not render consistently.
@@ -232,9 +232,10 @@ end
 
 local function drawHudDot( wep, x, y )
 	laserDotMat = laserDotMat or Material( wep.LaserDotMaterial )
+	local size = wep.LaserDotHudSize
 	surface.SetMaterial( laserDotMat )
 	surface.SetDrawColor( 255, 255, 255, 255 )
-	surface.DrawTexturedRect( x - HUD_DOT_SIZE / 2, y - HUD_DOT_SIZE / 2, HUD_DOT_SIZE, HUD_DOT_SIZE )
+	surface.DrawTexturedRect( x - size / 2, y - size / 2, size, size )
 end
 
 -- Other clients draw the beam from the visible world-model muzzle. The

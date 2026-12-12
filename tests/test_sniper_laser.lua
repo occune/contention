@@ -272,10 +272,12 @@ assert( not beam and not dot, "the world beam waits while the FOV returns" )
 clearHud()
 SWEP:DrawHUD()
 local target = traceArgs.endpos:ToScreen()
+local dotSize = SWEP.LaserDotHudSize
+assert( dotSize >= 32, "the scoped laser dot is at least 32 px" )
 local hudDot = hudDotRect()
 assert( hudDot, "the HUD dot covers the FOV return" )
-assert( near( hudDot.x, target.x - 6 ) and near( hudDot.y, target.y - 6 )
-	and near( hudDot.w, 12 ) and near( hudDot.h, 12 ),
+assert( near( hudDot.x, target.x - dotSize / 2 ) and near( hudDot.y, target.y - dotSize / 2 )
+	and near( hudDot.w, dotSize ) and near( hudDot.h, dotSize ),
 	"the HUD dot sits on the aim point at a fixed screen size" )
 assert( not hudBeamLine(), "the HUD transition draws no beam" )
 now = now + 0.26
@@ -314,8 +316,8 @@ SWEP:DrawHUD()
 target = traceArgs.endpos:ToScreen()
 hudDot = hudDotRect()
 assert( hudDot, "the scoped view keeps the first-person laser dot" )
-assert( near( hudDot.x, target.x - 6 ) and near( hudDot.y, target.y - 6 )
-	and near( hudDot.w, 12 ) and near( hudDot.h, 12 ),
+assert( near( hudDot.x, target.x - dotSize / 2 ) and near( hudDot.y, target.y - dotSize / 2 )
+	and near( hudDot.w, dotSize ) and near( hudDot.h, dotSize ),
 	"the scoped dot keeps its screen size at full zoom" )
 assert( not hudBeamLine(), "the scoped view draws no laser beam" )
 
