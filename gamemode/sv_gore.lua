@@ -1,7 +1,9 @@
 -- Combine sniper lethal headshots -------------------------------------------
 -- Presentation only. A lethal headshot from the Combine sniper hides the
--- head on the death ragdoll, throws a blood burst, and spawns a head piece
--- plus a few body gibs. Damage, hit detection and scoring are untouched.
+-- head on the death ragdoll, throws a blood burst, and spawns the victim's
+-- own detached head. Generic HL2 gib models are not used: their skulls and
+-- body chunks do not match the victim and read as clutter next to the corpse.
+-- Damage, hit detection and scoring are untouched.
 
 local SNIPER = "contention_sniper"
 local HEAD_BONES = {
@@ -9,16 +11,7 @@ local HEAD_BONES = {
 	"ValveBiped.Bip01_Head",
 	"ValveBiped.Head1",
 }
--- HL2 ships these four human gib chunks. There is no human head model, so
--- the detached head is a second ragdoll of the victim model with every bone
--- except the head scaled away.
-local GIB_MODELS = {
-	"models/gibs/hgibs.mdl",
-	"models/gibs/hgibs_rib.mdl",
-	"models/gibs/hgibs_spine.mdl",
-	"models/gibs/hgibs_scapula.mdl",
-}
-local MAX_GORE_ENTS = 32
+local MAX_GORE_ENTS = 16
 local goreEnts = {}
 local zero = Vector( 0, 0, 0 )
 
@@ -86,32 +79,11 @@ local function bloodBurst( pos, dir )
 	end
 end
 
-local function spawnGib( pos, dir )
-	if not ( ents and ents.Create ) then return end
-	local gib = ents.Create( "prop_physics" )
-	if not IsValid( gib ) then return end
-	gib:SetModel( GIB_MODELS[ math.random( #GIB_MODELS ) ] )
-	gib:SetPos( pos + Vector( math.Rand( -8, 8 ), math.Rand( -8, 8 ), math.Rand( -4, 8 ) ) )
-	gib:SetAngles( Angle( math.Rand( 0, 360 ), math.Rand( 0, 360 ), math.Rand( 0, 360 ) ) )
-	gib:Spawn()
-	if not IsValid( gib ) then return end
-	gib:Activate()
-	if gib.SetCollisionGroup and COLLISION_GROUP_DEBRIS then
-		gib:SetCollisionGroup( COLLISION_GROUP_DEBRIS )
-	end
-	local phys = gib.GetPhysicsObject and gib:GetPhysicsObject() or nil
-	if IsValid( phys ) then
-		phys:Wake()
-		phys:SetVelocity( dir * math.Rand( 120, 260 )
-			+ Vector( math.Rand( -80, 80 ), math.Rand( -80, 80 ), math.Rand( 40, 150 ) ) )
-		phys:AddAngleVelocity( Vector( math.Rand( -220, 220 ), math.Rand( -220, 220 ), math.Rand( -220, 220 ) ) )
-	end
-	track( gib, 22 )
-end
-
 -- A second ragdoll of the same model starts in the death pose position and
 -- keeps only its head bone visible. Physics still carries the whole skeleton,
--- so the head tumbles away from the body instead of hanging in the air.
+-- so the head tumbles away from the body instead of hanging in the air. The
+-- invisible bones keep their constraints but stop colliding and falling, so
+-- the visible head is the only part that catches on the world.
 local function spawnHeadPiece( victim, ragdoll, dir, targetHeadPos )
 	if not ( ents and ents.Create and victim.GetModel ) then return end
 	local head = ents.Create( "prop_ragdoll" )
@@ -152,9 +124,17 @@ local function spawnHeadPiece( victim, ragdoll, dir, targetHeadPos )
 	for i = 0, count - 1 do
 		local phys = head.GetPhysicsObjectNum and head:GetPhysicsObjectNum( i ) or nil
 		if IsValid( phys ) then
+			local bone = head.TranslatePhysBoneToBone and head:TranslatePhysBoneToBone( i ) or nil
+			local visible = bone == nil or bone == headBone
+			if not visible then
+				if phys.EnableCollisions then phys:EnableCollisions( false ) end
+				if phys.EnableGravity then phys:EnableGravity( false ) end
+			end
 			phys:Wake()
-			phys:AddVelocity( dir * math.Rand( 80, 180 ) + Vector( 0, 0, math.Rand( 70, 150 ) ) )
-			phys:AddAngleVelocity( Vector( math.Rand( -160, 160 ), math.Rand( -160, 160 ), math.Rand( -160, 160 ) ) )
+			if visible then
+				phys:AddVelocity( dir * math.Rand( 80, 180 ) + Vector( 0, 0, math.Rand( 70, 150 ) ) )
+				phys:AddAngleVelocity( Vector( math.Rand( -160, 160 ), math.Rand( -160, 160 ), math.Rand( -160, 160 ) ) )
+			end
 		end
 	end
 	track( head, 18 )
@@ -186,7 +166,6 @@ local function applyGore( victim, ragdoll, dir )
 		ragdoll:ManipulateBoneScale( headBone, zero )
 		spawnHeadPiece( victim, ragdoll, dir, headPos )
 	end
-	for _ = 1, math.random( 3, 5 ) do spawnGib( headPos, dir ) end
 	return true
 end
 
