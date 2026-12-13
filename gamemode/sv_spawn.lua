@@ -23,7 +23,22 @@ local function beaconAvailable( beacon, ply )
 	return ply:GetNWInt( "con_squad", 0 ) == beaconSquad
 end
 
-local function squadMateAvailable( member, ply )
+-- A teammate who took damage this recently cannot be spawned on: the deploy
+-- menu lists them as under fire and the server refuses the spawn.
+local SQUAD_HURT_BLOCK = 6
+
+if hook then
+	hook.Add( "PlayerHurt", "contention_spawn_hurt_stamp", function( victim )
+		if IsValid( victim ) then victim.conLastHurtAt = CurTime() end
+	end )
+end
+
+local function squadMateUnderFire( member )
+	return member.conLastHurtAt ~= nil and CurTime() - member.conLastHurtAt < SQUAD_HURT_BLOCK
+end
+CON.SquadMateUnderFire = squadMateUnderFire
+
+local function squadMateListed( member, ply )
 	if not IsValid( member ) or member == ply then return false end
 	if not ( member.IsPlayer and member:IsPlayer() ) then return false end
 	if not member:Alive() or member:Team() ~= ply:Team() then return false end
@@ -35,6 +50,31 @@ local function squadMateAvailable( member, ply )
 	if CON.OutOfWorld and CON.OutOfWorld( member:GetPos() ) then return false end
 	return true
 end
+
+local function squadMateAvailable( member, ply )
+	return squadMateListed( member, ply ) and not squadMateUnderFire( member )
+end
+
+-- An owned point the enemy is taking back (contested, or enemy capture
+-- progress running). Spawning on it would drop the player into the fight.
+local function pointUnderAttack( cp, teamId )
+	if not IsValid( cp ) or not cp.GetNWBool or cp:GetNWInt( "con_owner", 0 ) ~= teamId then return false end
+	if cp:GetNWBool( "con_contested", false ) then return true end
+	local capturing = cp:GetNWInt( "con_capturing", 0 )
+	return capturing ~= 0 and capturing ~= teamId and cp:GetNWFloat( "con_progress", 0 ) > 0
+end
+CON.PointUnderAttack = pointUnderAttack
+
+-- The capture point that governs a spawn entity (itself, or its link).
+local function governingPoint( ent )
+	if not IsValid( ent ) or not ent.GetClass then return nil end
+	if ent:GetClass() == "contention_capture_point" then return ent end
+	if ent:GetClass() ~= "contention_spawn_point" or not ent.GetNWEntity then return nil end
+	local link = ent:GetNWEntity( "con_link" )
+	if IsValid( link ) then return link end
+	return nil
+end
+CON.SpawnGoverningPoint = governingPoint
 
 -- Out-of-world: a position below the low extreme of the playfield is void.
 -- The line is the lowest navigation area minus 1500 units. gm_bigcity's
@@ -104,7 +144,7 @@ function CON.GetSpawnablesForPlayer( ply )
 	if ply.GetNWInt and ply:GetNWInt( "con_squad", 0 ) > 0 then
 		local mates = {}
 		for _, member in ipairs( player.GetAll() ) do
-			if squadMateAvailable( member, ply ) then
+			if squadMateListed( member, ply ) then
 				mates[ #mates + 1 ] = member
 			end
 		end
@@ -119,7 +159,9 @@ function CON.GetSpawnablesForPlayer( ply )
 		for _, member in ipairs( mates ) do
 			local nick = member.Nick and member:Nick() or "Squadmate"
 			local suffix = member:GetNWBool( "con_squad_leader", false ) and " (Lead)" or ""
-			table.insert( out, { ent = member, label = "Squad: " .. nick .. suffix, kind = "squad" } )
+			local blocked = squadMateUnderFire( member )
+			if blocked then suffix = suffix .. " - under fire" end
+			table.insert( out, { ent = member, label = "Squad: " .. nick .. suffix, kind = "squad", blocked = blocked } )
 		end
 	end
 	-- unclaimed neutral markers: open ground, listed so the deploy menu
@@ -127,6 +169,11 @@ function CON.GetSpawnablesForPlayer( ply )
 	for _, sp in ipairs( CON.Register.spawn ) do
 		if IsValid( sp ) and sp:GetNWInt( "con_team", 0 ) == 0 and spawnOpen( sp ) then
 			table.insert( out, { ent = sp, label = "Open ground spawn", kind = "spawn" } )
+		end
+	end
+	for _, entry in ipairs( out ) do
+		if entry.kind == "spawn" and pointUnderAttack( governingPoint( entry.ent ), teamId ) then
+			entry.label = entry.label .. " - contested"
 		end
 	end
 	return out
@@ -229,6 +276,69 @@ local function jitterSpawnPos( pos, ply, preferred )
 	return nil
 end
 
+-- Proximity spawn for a point under attack: rings outside the capture
+-- radius, on floor (a navigation area when the map has a mesh), with a clear
+-- line back to the point so the spot is not behind a wall or in sealed
+-- geometry, and a free standing hull. Directions away from the enemies on the
+-- point are tried first.
+local CONTESTED_RINGS = { 1.4, 1.8, 2.3, 2.9 }	-- x capture radius
+local CONTESTED_DIRS = 16
+
+local function contestedSpawnPos( cp, ply )
+	local center = cp:GetPos()
+	local radius = cp:GetNWFloat( "con_radius", 0 )
+	if radius <= 0 then radius = CON.GetConfig and CON.GetConfig( "CaptureRadius", 300 ) or 300 end
+	local ex, ey, n = 0, 0, 0
+	for _, other in ipairs( player.GetAll() ) do
+		if IsValid( other ) and other:Alive() and other:Team() ~= ply:Team() and CON.IsCombatTeam( other:Team() ) then
+			local p = other:GetPos()
+			if p:Distance( center ) < radius * 2 then
+				ex, ey, n = ex + p.x, ey + p.y, n + 1
+			end
+		end
+	end
+	local awayYaw = 0
+	if n > 0 then awayYaw = math.atan2( center.y - ey / n, center.x - ex / n ) end
+	local order = { 0 }
+	for i = 1, CONTESTED_DIRS / 2 do
+		order[ #order + 1 ] = i
+		order[ #order + 1 ] = -i
+	end
+	local useNav = navmesh and navmesh.IsLoaded and navmesh.IsLoaded()
+	for _, ringMult in ipairs( CONTESTED_RINGS ) do
+		local off = radius * ringMult
+		for _, step in ipairs( order ) do
+			local yaw = awayYaw + step * ( math.pi * 2 / CONTESTED_DIRS )
+			local probe = Vector( center.x + math.cos( yaw ) * off, center.y + math.sin( yaw ) * off, center.z )
+			local down = util.TraceLine( {
+				start = probe + Vector( 0, 0, 160 ),
+				endpos = probe - Vector( 0, 0, 260 ),
+				mask = MASK_SOLID,
+				filter = spawnTraceFilter,
+			} )
+			if down.Hit and not down.StartSolid and down.HitNormal.z >= 0.7 then
+				local cand = down.HitPos + Vector( 0, 0, 4 )
+				local walkable = true
+				if useNav then
+					walkable = IsValid( navmesh.GetNearestNavArea( cand, false, 96, false, true ) )
+				end
+				local sight = util.TraceLine( {
+					start = center + Vector( 0, 0, 48 ),
+					endpos = cand + Vector( 0, 0, 48 ),
+					mask = MASK_SOLID_BRUSHONLY,
+				} )
+				if walkable and not sight.Hit and not sight.StartSolid
+					and not ( CON.OutOfWorld and CON.OutOfWorld( cand ) )
+					and canSpawnAt( cand, ply, false ) then
+					return cand
+				end
+			end
+		end
+	end
+	return nil
+end
+CON.ContestedSpawnPos = contestedSpawnPos
+
 function CON.ChooseSpawnPos( ply )
 	local teamId = ply:Team()
 	local candidates, seen = {}, {}
@@ -300,8 +410,22 @@ function CON.ChooseSpawnPos( ply )
 
 	for _, preferred in ipairs( { true, false } ) do
 		for _, candidate in ipairs( candidates ) do
-			local pos = jitterSpawnPos( candidate.pos, ply, preferred )
+			local pos, ang = nil, candidate.ang
+			local cp = governingPoint( candidate.ent )
+			if cp and pointUnderAttack( cp, teamId ) then
+				-- Never on a point being retaken: its proximity, or not at all.
+				if candidate.nearPos == nil then
+					candidate.nearPos = contestedSpawnPos( cp, ply ) or false
+				end
+				if candidate.nearPos then
+					pos = candidate.nearPos
+					ang = Angle( 0, ( cp:GetPos() - pos ):Angle().y, 0 )
+				end
+			else
+				pos = jitterSpawnPos( candidate.pos, ply, preferred )
+			end
 			if pos then
+				candidate.ang = ang
 				spawnReservations[ ply ] = { pos = pos, expires = CurTime() + 0.5 }
 				return pos, candidate.ang, candidate.ent
 			end

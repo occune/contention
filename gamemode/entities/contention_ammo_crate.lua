@@ -11,11 +11,18 @@ if SERVER then
 
 local COOLDOWN_PER_PLAYER = 6
 
+-- The breakable HL2 supply crate (build 243 request), the same model the
+-- ammunition pack kit carries.
+local CRATE_MODEL = "models/items/item_item_crate.mdl"
+
 function ENT:Initialize()
-	self:SetModel( "models/items/ammocrate_smg1.mdl" )
+	self:SetModel( CRATE_MODEL )
 	self:SetMoveType( MOVETYPE_NONE )
 	self:SetSolid( SOLID_BBOX )
 	self:SetCollisionBounds( self:OBBMins(), self:OBBMaxs() )
+	-- Teammates walk through their own crate (ShouldCollide below); enemies
+	-- and bullets still hit it.
+	self:SetCustomCollisionCheck( true )
 	self.health = CON.GetConfig( "AmmoCrateHealth", 100 )
 	self:SetUseType( SIMPLE_USE )
 	self.uses = CON.GetConfig( "AmmoCrateUses", 6 )
@@ -82,3 +89,17 @@ function ENT:Use( activator )
 end
 
 end -- SERVER
+
+-- Shared so client prediction agrees: a crate never blocks its own team.
+if hook then
+	hook.Add( "ShouldCollide", "contention_ammo_crate_friendly", function( a, b )
+		local crate, other
+		if IsValid( a ) and a:GetClass() == "contention_ammo_crate" then crate, other = a, b
+		elseif IsValid( b ) and b:GetClass() == "contention_ammo_crate" then crate, other = b, a
+		else return end
+		if IsValid( other ) and other:IsPlayer() then
+			local owner = crate:GetNWInt( "con_owner", 0 )
+			if owner ~= 0 and other:Team() == owner then return false end
+		end
+	end )
+end

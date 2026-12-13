@@ -18,7 +18,7 @@ CON.TeamNames = {
 	[CON.TEAM_RESISTANCE] = "Resistance",
 }
 
-CON.BUILD = 242 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
+CON.BUILD = 243 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
 
 CON.Config = {
 	-- Round / tickets
@@ -55,6 +55,7 @@ CON.Config = {
 	GunshipDuration = 90,
 	GunshipSmokeLandingDelay = 10, -- marker plume pops this many seconds before the gunship arrives
 	GunshipSmokeDuration = 30,
+	HeadcrabSmokeLandingDelay = 6, -- headcrab shell lands this many seconds after its smoke marker pops
 
 	-- Assault stimulant
 	StimDuration = 8,

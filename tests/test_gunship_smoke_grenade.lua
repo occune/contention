@@ -62,6 +62,8 @@ local function makeEntity()
  end
  function ent:SetNWBool(key, value) self.nw[key] = value end
  function ent:SetNWFloat(key, value) self.nwFloat[key] = value end
+ function ent:SetNWString(key, value) self.nwStrings = self.nwStrings or {}; self.nwStrings[key] = value end
+ function ent:GetNWString(key, default) local v = (self.nwStrings or {})[key]; if v == nil then return default end return v end
  function ent:SetNWVector(key, value) self.nwVectors = self.nwVectors or {}; self.nwVectors[key] = value end
  function ent:GetNWVector(key) return (self.nwVectors or {})[key] end
  function ent:SetNWEntity(key, value) self.nwEntities = self.nwEntities or {}; self.nwEntities[key] = value end

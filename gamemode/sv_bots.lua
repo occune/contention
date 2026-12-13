@@ -839,6 +839,9 @@ local function eligibleTarget( ply, target )
 			and CON.IsCombatTeam( target:Team() ) and target:Team() ~= ply:Team()
 	end
 	if target.IsNPC and target:IsNPC() then
+		-- A knocked-over turret is harmless; do not waste fire on it.
+		if CON.TurretTipped and target.GetClass and target:GetClass() == "npc_turret_floor"
+			and CON.TurretTipped( target ) then return false end
 		local owner = target.GetNWInt and target:GetNWInt( "con_owner", 0 ) or 0
 		if CON.IsCombatTeam( owner ) and owner ~= ply:Team() then return true end
 		return isFeralSwarmNPC( target )
@@ -1473,7 +1476,11 @@ local function clearKitState( state )
 	state.kitThrowSpeed = nil
 	state.kitReach = nil
 	state.kitPulse = nil
+	state.kitHoldStart = nil
+	state.kitAmmoStart = nil
 end
+
+CON.Bots.FRAG_HOLD = 0.9
 
 -- Gravity as the projectile will actually feel it. Tests and early boot may
 -- not have the engine convar, so fall back to Source's stock value.
@@ -1525,6 +1532,8 @@ local function startKitUse( ply, state, wepClass, action, duration, opts )
 	state.kitThrowSpeed = opts.throwSpeed
 	state.kitReach = opts.reach
 	state.kitPulse = nil
+	state.kitHoldStart = nil
+	state.kitAmmoStart = ( wepClass == "weapon_frag" and ply.GetAmmoCount ) and ply:GetAmmoCount( "Grenade" ) or nil
 	state.kitSwapAt = CurTime() + duration
 	return true
 end
@@ -1628,6 +1637,39 @@ local function medkitCharged( ply, medWep, patient )
 	return wep:Clip1() >= need
 end
 
+-- Gadget spacing (build 243 report: five beacons on one point, two ammo
+-- packs at the spawn). Team-wide caps and minimum spacing keep bots from
+-- stacking the same deployable.
+local BOT_GADGET_RULES = {
+	contention_respawn_beacon = { teamCap = 2, spacing = 1600 },
+	contention_ammo_crate = { teamCap = 3, spacing = 1200 },
+}
+local BOT_BASE_KEEPOUT = 1200 -- no ammo pack this close to the team's base spawn
+
+function CON.Bots.GadgetRoom( teamId, class, pos )
+	local rule = BOT_GADGET_RULES[ class ]
+	if not rule or not ( ents and ents.FindByClass ) then return true end
+	local count = 0
+	for _, e in ipairs( ents.FindByClass( class ) ) do
+		if IsValid( e ) and e.GetNWInt and e:GetNWInt( "con_owner", 0 ) == teamId then
+			count = count + 1
+			if count >= rule.teamCap then return false end
+			if pos and e:GetPos():Distance( pos ) < rule.spacing then return false end
+		end
+	end
+	return true
+end
+
+function CON.Bots.NearTeamBase( teamId, pos, radius )
+	for _, sp in ipairs( CON.Register and CON.Register.spawn or {} ) do
+		if IsValid( sp ) and sp:GetNWInt( "con_team", 0 ) == teamId
+			and sp:GetPos():Distance( pos ) < radius then
+			return true
+		end
+	end
+	return false
+end
+
 local function lowOnReserveAmmo( ply )
 	if not ( ply.GetWeapons and ply.GetAmmoCount ) then return false end
 	for _, wep in ipairs( ply:GetWeapons() ) do
@@ -1657,6 +1699,14 @@ function CON.Bots.UpdateGadgets( ply, state )
 		clearKitState( state )
 		selectBestCombatWeapon( ply, target )
 		return
+	end
+
+	-- A frag is spent once its grenade count drops; switch back shortly
+	-- after so the throw animation finishes.
+	if state.fireKit and state.kitWeapon == "weapon_frag" and state.kitAmmoStart
+		and ply.GetAmmoCount and ply:GetAmmoCount( "Grenade" ) < state.kitAmmoStart then
+		state.kitAmmoStart = nil
+		state.kitSwapAt = math.min( state.kitSwapAt or now, now + 0.6 )
 	end
 
 	-- Maintain active beam gadgets (medkit / welder) until target is restored or threat closes in.
@@ -1777,7 +1827,9 @@ function CON.Bots.UpdateGadgets( ply, state )
 		-- The throw speed is 900 and source gravity is 600, so a flat throw
 		-- reaches about 1350 units. Keep the call inside that range and let
 		-- the shell cover the longer shots.
-		if ply:HasWeapon( "contention_gunship_smoke" ) and strikeDist >= 300 and strikeDist <= 1200 then
+		local airFree = not ( CON.AirSupport and CON.AirSupport.BotCanCall )
+			or CON.AirSupport.BotCanCall( myTeam )
+		if airFree and ply:HasWeapon( "contention_gunship_smoke" ) and strikeDist >= 300 and strikeDist <= 1200 then
 			local smokePitch = CON.Bots.BallisticPitch( ply:EyePos(), strikePos, 900 )
 			if smokePitch and startKitUse( ply, state, "contention_gunship_smoke", "throw_arc", 2.0, {
 				aimPos = strikePos, consumable = true, throwSpeed = 900,
@@ -1786,9 +1838,12 @@ function CON.Bots.UpdateGadgets( ply, state )
 			end
 		end
 
-		if ply:HasWeapon( "contention_headcrab_shell" ) and strikeDist >= 350 and strikeDist <= 2600 then
-			if startKitUse( ply, state, "contention_headcrab_shell", "aim_strike", 2.0, {
-				aimPos = strikePos, consumable = true,
+		-- The headcrab shell is a thrown smoke marker too (build 243).
+		local swarmFree = not ( CON.Swarm and CON.Swarm.Saturated ) or not CON.Swarm.Saturated()
+		if swarmFree and ply:HasWeapon( "contention_headcrab_shell" ) and strikeDist >= 350 and strikeDist <= 1200 then
+			local shellPitch = CON.Bots.BallisticPitch( ply:EyePos(), strikePos, 900 )
+			if shellPitch and startKitUse( ply, state, "contention_headcrab_shell", "throw_arc", 2.0, {
+				aimPos = strikePos, consumable = true, throwSpeed = 900,
 			} ) then
 				return
 			end
@@ -1807,9 +1862,11 @@ function CON.Bots.UpdateGadgets( ply, state )
 	-- 3. Support Ammunition Crate at the objective, never at the bot's own
 	-- spawn. The weapon reports the crate position for the callout.
 	local spawnPos = ply.conSpawnPos
-	local atSpawn = spawnPos and pos:Distance( spawnPos ) < 350
+	local atSpawn = ( spawnPos and pos:Distance( spawnPos ) < 600 )
+		or CON.Bots.NearTeamBase( myTeam, pos, BOT_BASE_KEEPOUT )
 	if ply:HasWeapon( "contention_ammo_kit" ) and not closeThreat and not atSpawn
-		and ( nearGoal or friendlyNearPosition( ply, pos, 450 ) or lowOnReserveAmmo( ply ) ) then
+		and CON.Bots.GadgetRoom( myTeam, "contention_ammo_crate", pos )
+		and ( nearGoal or ( friendlyNearPosition( ply, pos, 450 ) and lowOnReserveAmmo( ply ) ) ) then
 		if startKitUse( ply, state, "contention_ammo_kit", "place_ground", 2.0, {
 			aimPos = pos, consumable = true,
 		} ) then
@@ -1839,8 +1896,13 @@ function CON.Bots.UpdateGadgets( ply, state )
 	end
 
 	-- 5. Sniper Respawn Beacon near objectives or flanks
-	if ( nearGoal or ( IsValid( cp ) and cp:GetPos():Distance( pos ) < 850 ) ) and not closeThreat
-		and ply:HasWeapon( "contention_beacon_kit" ) and math.random( 2 ) == 1 then
+	-- Beacons go forward of the objective's approach, not on top of it, and
+	-- only where no teammate beacon already covers the area.
+	local cpDist = IsValid( cp ) and cp:GetPos():Distance( pos ) or nil
+	if cpDist and cpDist > 350 and cpDist < 1100 and not closeThreat
+		and ply:HasWeapon( "contention_beacon_kit" ) and math.random( 2 ) == 1
+		and not CON.Bots.NearTeamBase( myTeam, pos, BOT_BASE_KEEPOUT )
+		and CON.Bots.GadgetRoom( myTeam, "contention_respawn_beacon", pos ) then
 		if startKitUse( ply, state, "contention_beacon_kit", "place_ground", 2.0, {
 			consumable = true,
 		} ) then
@@ -1861,7 +1923,9 @@ function CON.Bots.UpdateGadgets( ply, state )
 		if nadeTarget then
 			local nadeDist = pos:Distance( nadeTarget )
 			if nadeDist >= 320 and nadeDist <= 1100 and not friendlyNearPosition( ply, nadeTarget, 240 ) then
-				if startKitUse( ply, state, "weapon_frag", "throw_arc", 1.5, { aimPos = nadeTarget } ) then
+				-- HL2's frag throws at about 1200 u/s; aim a little short of
+				-- that for its drag. The drive releases the pin (see Drive).
+				if startKitUse( ply, state, "weapon_frag", "throw_arc", 3.0, { aimPos = nadeTarget, throwSpeed = 1000 } ) then
 					return
 				end
 			end
@@ -2297,6 +2361,17 @@ function CON.Bots.Drive( ply, cmd )
 			if CON.Bots.KitNeedsTap( wep, state.kitUseSecondary ) then
 				state.kitPulse = not state.kitPulse
 				press = state.kitPulse
+			elseif state.kitWeapon == "weapon_frag" then
+				-- HL2's frag pulls the pin while the button is held and only
+				-- throws on release (build 243 report: bots held it until
+				-- the kit timed out and switched away with the pin pulled).
+				-- Hold for a moment once the frag is out, then let go.
+				if wep:GetClass() ~= "weapon_frag" then
+					press = false
+				else
+					state.kitHoldStart = state.kitHoldStart or CurTime()
+					press = CurTime() - state.kitHoldStart < CON.Bots.FRAG_HOLD
+				end
 			end
 			if press then cmd:SetButtons( bit.bor( cmd:GetButtons(), kitBtn ) ) end
 		else

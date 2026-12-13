@@ -1,8 +1,11 @@
 AddCSLuaFile()
 
--- Combine-only Support: calls a headcrab shell strike on the aimed spot.
--- Consumed on use. The shell arcs down and releases a real headcrab swarm
--- (loyal to the Combine for the loyalty window, then hostile to everyone).
+-- Combine-only Support: thrown smoke grenade that marks a headcrab shell
+-- strike, the same marker the gunship call uses (`contention_smoke_grenade`
+-- with `con_smoke_call` "headcrab"). The shell lands on the smoke a few
+-- seconds after it pops; the crabs climb out of the landed shell (loyal to
+-- the Combine for the loyalty window, then hostile to everyone). Consumed
+-- when thrown.
 
 SWEP.PrintName = "Headcrab Shell"
 SWEP.Author = "contention"
@@ -13,10 +16,12 @@ SWEP.ContentionGadget = true
 SWEP.Slot = 2
 SWEP.SlotPos = 4
 SWEP.AdminOnly = false
-SWEP.HoldType = "physgun"
-SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+SWEP.HoldType = "grenade"
+SWEP.ViewModel = "models/weapons/cstrike/c_eq_smokegrenade.mdl"
 SWEP.UseHands = true
-SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
+SWEP.WorldModel = "models/weapons/w_eq_smokegrenade.mdl"
+
+local THROW_SPEED = 900
 
 function SWEP:Initialize()
 	CON.KitInit( self )
@@ -26,27 +31,45 @@ function SWEP:Deploy()
 	return CON.KitDeploy( self )
 end
 
-if SERVER then
-
 function SWEP:PrimaryAttack()
+	-- Override weapon_base in both realms. Only the server creates the grenade.
+	if CLIENT then return end
 	local ply = self:GetOwner()
 	if not IsValid( ply ) or not ply:Alive() then return end
 	self:SetNextPrimaryFire( CurTime() + 1.2 )
 
 	if not CON.RequireTeam( ply, CON.TEAM_COMBINE, "This gear is Combine-only." ) then return end
 
-	local pos = CON.SupportTarget( ply )
-
-	-- The headcrab swarm module reaches its limit and refuses the call with
-	-- a chat line. The weapon stays until a shell is launched.
-	local shell = CON.Swarm.SpawnShell( ply, pos )
-	if IsValid( shell ) then
-		if CON.VoiceEvent then CON.VoiceEvent( ply, "pod" ) end
-		if CON.Bots and CON.Bots.SupportAction then
-			CON.Bots.SupportAction( ply, "headcrab", pos )
-		end
-		ply:StripWeapon( "contention_headcrab_shell" )
+	-- Refuse before the throw while the swarm cap is full; the weapon stays.
+	if CON.Swarm and CON.Swarm.Saturated and CON.Swarm.Saturated() then
+		CON.Chat( ply, "Shell swarm saturated - wait for the crabs to die off." )
+		return
 	end
-end
 
-end -- SERVER
+	local smoke = ents.Create( "contention_smoke_grenade" )
+	if not IsValid( smoke ) then return end
+
+	smoke:SetPos( ply:GetShootPos() + ply:GetAimVector() * 20 )
+	smoke:SetAngles( Angle( 0, 0, 0 ) )
+	smoke:SetOwner( ply )
+	smoke:SetNWEntity( "con_owner", ply )
+	smoke:SetNWInt( "con_team", ply:Team() )
+	smoke:SetNWString( "con_smoke_call", "headcrab" )
+	smoke:Spawn()
+	smoke:Activate()
+	smoke:SetCollisionGroup( COLLISION_GROUP_PROJECTILE )
+
+	local phys = smoke:GetPhysicsObject()
+	if not IsValid( phys ) then
+		smoke:Remove()
+		return
+	end
+
+	self:SendWeaponAnim( ACT_VM_THROW )
+	if CON.ShootAnim then CON.ShootAnim( ply ) end
+	phys:Wake()
+	phys:SetVelocity( ply:GetAimVector() * THROW_SPEED + ply:GetVelocity() )
+
+	if CON.VoiceEvent then CON.VoiceEvent( ply, "pod" ) end
+	ply:StripWeapon( "contention_headcrab_shell" )
+end

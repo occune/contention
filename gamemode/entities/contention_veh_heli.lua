@@ -41,10 +41,13 @@ AddCSLuaFile()
 --     "you dont have to render the playmodels when inside of a vehicle".
 --   * Weapons: the pilot fires rockets (`IN_ATTACK`, `rpg_missile` from the
 --     nose muzzle). The live request was to replace the pilot's cannon with
---     rockets. The gunner keeps the airboat cannon (`IN_ATTACK`) and the
---     belly mines (`IN_ATTACK2`). The mines spawn under the deck with full
---     velocity inheritance so they cannot cling to the hull. A solo pilot
---     inherits the mines only.
+--     rockets. The gunner keeps the airboat cannon (`IN_ATTACK`) and fires a
+--     TV-guided missile (`IN_ATTACK2`) that the gunner steers with the
+--     mouse from the missile's own camera. The belly mines were removed at
+--     the user's request (build 243).
+--   * Self-repair: a hull that takes no damage for `SELF_REPAIR_DELAY`
+--     seconds repairs itself at `SELF_REPAIR_RATE` of its maximum health per
+--     second until it is full or hit again.
 --   * Number keys 1 and 2 switch seats through `GM:PlayerButtonDown`.
 --   * Exiting players move outside the hull (`PlayerLeaveVehicle`). They
 --     inherit the full hull velocity at the exit frame and receive a short
@@ -173,8 +176,23 @@ local CANNON_WAVS = { "weapons/airboat/airboat_gun_energy1.wav", "weapons/airboa
 local CANNON_HEAT_PER_SHOT = 0.075
 local CANNON_HEAT_DECAY = 0.25
 local CANNON_VENT_LOCKOUT = 3.75
-local BOMB_LAUNCH = "weapons/mortar/mortar_fire1.wav"
-local BOMBFALL = "weapons/mortar/mortar_shell_incomming1.wav" -- (engine's misspelled name)
+
+-- TV-guided missile (gunner `IN_ATTACK2`). The gunner's camera rides the
+-- missile, and the mouse steers it: the server turns the missile toward the
+-- gunner's uploaded camera direction (`seat.con_tvaim`, unclamped by the
+-- turret gimbal) at a limited rate. One missile flies at a time; the cooldown
+-- starts when it detonates or burns out.
+local TV_MISSILE_SPEED = 1150	-- u/s, constant (slow enough to steer)
+local TV_MISSILE_TURN = math.rad( 95 )	-- max turn per second
+local TV_MISSILE_LIFE = 12	-- s of flight before it self-destructs
+local TV_MISSILE_COOLDOWN = 8	-- s after detonation before the next launch
+local TV_MISSILE_DAMAGE = 250
+local TV_MISSILE_GRACE = 0.35	-- s non-solid after launch so it clears the hull
+local TV_MISSILE_MUZZLE = Vector( 150, 0, -105 ) -- under the belly, clear of the mesh
+
+-- Self-repair (build 243 request): no damage for 45 seconds starts it.
+local SELF_REPAIR_DELAY = 45
+local SELF_REPAIR_RATE = 0.025	-- fraction of max health per second
 
 -- Pilot rocket audio: verified sound SCRIPT names - "Weapon_RPG.Single" is
 -- keyed in scripts/sounds/hl2_game_sounds_weapons.txt and "Missile.Ignite"
@@ -302,7 +320,8 @@ function ENT:Initialize()
 	self.cannonHeat = 0
 	self.cannonLockedUntil = 0
 	self.heatBookedPod = nil
-	self.nextBomb = 0
+	self.nextTV = 0
+	self.tvMissile = nil
 	self.nextRocket = 0
 	self.cannonSwap = false
 	self.conGrounded = nil -- set at the first Think: grounded spawn verdict
@@ -444,9 +463,8 @@ end
 -- to input because returned motion data applies only with a SIM flag above
 -- `SIM_NOTHING`, and manual velocity and angle changes inside
 -- `PhysicsSimulate` never controlled the hull. Then engine audio and the
--- weapons: the pilot fires rockets (`IN_ATTACK`; a solo pilot also keeps the
--- mines on `IN_ATTACK2`), and the gunner keeps the cannon (`IN_ATTACK`) and
--- the mines (`IN_ATTACK2`).
+-- weapons: the pilot fires rockets (`IN_ATTACK`), and the gunner keeps the
+-- cannon (`IN_ATTACK`) and the TV-guided missile (`IN_ATTACK2`).
 function ENT:Think()
 	-- Only the explicit server FrameAdvance below owns sequence advancement.
 	self.AutomaticFrameAdvance = false
@@ -469,6 +487,7 @@ function ENT:Think()
 	-- health until it dies or is repaired. This hull does not add a new damage
 	-- model or an engine fire.
 	CON.VehicleBurn( self, self:GetNWFloat( "con_vhp", -1 ), self:GetNWFloat( "con_vhpmax", 1500 ) )
+	self:UpdateSelfRepair( now, dt )
 
 	local pilot = self:GetOccupant( 1 )
 	local gunner = self:GetOccupant( 2 )
@@ -940,8 +959,8 @@ function ENT:Think()
 
 	-- Weapons: the pilot fires rockets on `IN_ATTACK` from the pilot weapon
 	-- pod (live request: replace the pilot cannon with rockets). The airboat
-	-- cannon and the belly mines belong to the gunner seat. A solo pilot still
-	-- inherits the mines on `IN_ATTACK2`.
+	-- cannon (`IN_ATTACK`) and the TV-guided missile (`IN_ATTACK2`) belong to
+	-- the gunner seat.
 	if IsValid( pilot ) and pilot:KeyDown( IN_ATTACK ) and now >= self.nextRocket then
 		-- `FireRocket` consumes the cooldown only on a real launch, so an
 		-- attempt into the rear arc costs no cooldown and can retry.
@@ -951,24 +970,17 @@ function ENT:Think()
 	-- Cool and fire the cannon even across gunner-seat changes; heat belongs
 	-- to the helicopter, not to an individual occupant.
 	self:UpdateCannonHeat( gunner, now, dt )
-	if IsValid( gunner ) then
-		if gunner:KeyDown( IN_ATTACK2 ) and now >= self.nextBomb then
-			self.nextBomb = now + 2.5
-			if self.SetNWFloat then self:SetNWFloat( "con_heli_bombt", self.nextBomb ) end
-			self:DropBomb( gunner )
-		end
-	elseif IsValid( pilot ) then
-		if pilot:KeyDown( IN_ATTACK2 ) and now >= self.nextBomb then
-			self.nextBomb = now + 2.5
-			if self.SetNWFloat then self:SetNWFloat( "con_heli_bombt", self.nextBomb ) end
-			self:DropBomb( pilot )
-		end
+	if IsValid( gunner ) and gunner:Alive() and gunner:KeyDown( IN_ATTACK2 )
+		and now >= ( self.nextTV or 0 ) and not IsValid( self.tvMissile ) then
+		self:FireTVMissile( gunner )
 	end
+	self:UpdateTVMissile( gunner, now, dt )
 
 	if self.conGrounded and not anyOccupant and not burning and not self.engineOn
 		and not self.criticalAlarmOn
 		and ( self.conRotorRate or 0 ) <= 0 and ( self.cannonHeat or 0 ) <= 0
-		and ( self.cannonLockedUntil or 0 ) == 0 then
+		and ( self.cannonLockedUntil or 0 ) == 0 and not IsValid( self.tvMissile )
+		and not self.conRepairing then
 		self:NextThink( now + 0.1 )
 	end
 
@@ -1123,36 +1135,127 @@ function ENT:FireRocket( shooter )
 	self:EmitSound( ROCKET_WAV, 100, math.random( 92, 100 ) )
 end
 
-function ENT:DropBomb( shooter )
-	-- Spawn under the deck, not at it. The old source (z -58) was at the
-	-- bottom plane of the hull (the hull extends to z -60), so the mine
-	-- spawned touching the collision mesh, stayed on the hull, and its contact
-	-- damage hit the helicopter (live report: the mine could stay on the
-	-- helicopter and damage it). About 50 units of clearance lets the first
-	-- physics step move it away.
-	local src = self:LocalToWorld( Vector( 0, 0, -110 ) )
-	local bomb = ents.Create( "grenade_helicopter" )
-	if not IsValid( bomb ) then
-		-- engine class unavailable on some builds: fall back to a bare
-		-- explosion audio cue so the keypress at least reads correctly
-		self:EmitSound( BOMB_LAUNCH, 90, math.random( 80, 100 ) )
-		print( "[Contention] Hunter-chopper: grenade_helicopter unavailable, bomb skipped." )
+-- Self-repair: health that drops records the damage moment (every source,
+-- including burn and crash damage, lowers `con_vhp`). After
+-- `SELF_REPAIR_DELAY` quiet seconds the hull repairs itself through the
+-- registry (`CON.Vehicles.Repair`, the welder's path) until it is full.
+function ENT:UpdateSelfRepair( now, dt )
+	local hp = self:GetNWFloat( "con_vhp", -1 )
+	local maxHp = self:GetNWFloat( "con_vhpmax", 1 )
+	if hp < 0 then return end
+	if self.conRepairLastHp and hp < self.conRepairLastHp - 0.001 then
+		self.conLastDamageAt = now
+	end
+	if self.conLastDamageAt == nil then self.conLastDamageAt = now end
+	local repairing = hp > 0 and hp < maxHp and not self:IsOnFire()
+		and now - self.conLastDamageAt >= SELF_REPAIR_DELAY
+	if repairing and CON.Vehicles and CON.Vehicles.Repair then
+		CON.Vehicles.Repair( self, maxHp * SELF_REPAIR_RATE * dt )
+		hp = self:GetNWFloat( "con_vhp", hp )
+	end
+	self.conRepairLastHp = hp
+	if self.conRepairing ~= repairing then
+		self.conRepairing = repairing
+		self:SetNWBool( "con_heli_repairing", repairing )
+	end
+end
+
+local function steerToward( cur, want, maxRad )
+	local dot = math.Clamp( cur:Dot( want ), -1, 1 )
+	local ang = math.acos( dot )
+	if ang <= maxRad or ang < 0.0001 then return want end
+	local t = maxRad / ang
+	local v = cur * ( 1 - t ) + want * t
+	if v:LengthSqr() < 0.0001 then return cur end
+	v:Normalize()
+	return v
+end
+
+function ENT:FireTVMissile( shooter )
+	local dir = CON.SeatCrosshairDir( shooter )
+	dir:Normalize()
+	local rocket = ents.Create( "rpg_missile" )
+	if not IsValid( rocket ) then
+		print( "[Contention] Hunter-chopper: rpg_missile unavailable, TV missile skipped." )
+		return false
+	end
+	local now = CurTime()
+	rocket:SetPos( self:LocalToWorld( TV_MISSILE_MUZZLE ) )
+	rocket:SetAngles( dir:Angle() )
+	rocket:SetOwner( shooter ) -- kill credit
+	rocket:Spawn()
+	-- Same after-spawn damage seed as the pilot rockets (`ROCKET_DAMAGE`).
+	rocket:SetSaveValue( "m_flDamage", TV_MISSILE_DAMAGE )
+	-- Launch grace: the missile passes through its own hull for a moment.
+	rocket:AddSolidFlags( FSOLID_NOT_SOLID )
+	rocket:SetVelocity( dir * TV_MISSILE_SPEED )
+	rocket.conTVDir = dir
+	rocket.conTVHeli = self
+	self.tvMissile = rocket
+	self.tvMissileOwner = shooter
+	self.tvMissileDies = now + TV_MISSILE_LIFE
+	self.tvMissileSolidAt = now + TV_MISSILE_GRACE
+	self:SetNWEntity( "con_heli_tvmissile", rocket )
+	self:SetNWFloat( "con_heli_tvt", 0 )
+	self:SetNWFloat( "con_heli_tvdies", self.tvMissileDies )
+	rocket:EmitSound( ROCKET_IGNITE, 90, math.random( 92, 100 ) )
+	self:EmitSound( ROCKET_WAV, 100, math.random( 80, 88 ) )
+	return true
+end
+
+function ENT:EndTVMissile( now )
+	self.tvMissile = nil
+	self.tvMissileOwner = nil
+	self.nextTV = now + TV_MISSILE_COOLDOWN
+	self:SetNWEntity( "con_heli_tvmissile", NULL )
+	self:SetNWFloat( "con_heli_tvt", self.nextTV )
+end
+
+-- Guidance: the missile turns toward the gunner's camera direction at a
+-- limited rate and keeps a constant speed. A gunner who leaves the seat
+-- leaves the missile flying straight. Past its life the missile detonates
+-- in the air.
+function ENT:UpdateTVMissile( gunner, now, dt )
+	local rocket = self.tvMissile
+	if rocket == nil then return end
+	if not IsValid( rocket ) then
+		self:EndTVMissile( now )
 		return
 	end
-	bomb:SetPos( src )
-	bomb:SetAngles( Angle( 0, self:GetAngles().y, 0 ) )
-	bomb:SetOwner( shooter )
-	bomb:Spawn()
-	local phys = self:GetPhysicsObject()
-	-- Full velocity inheritance (the old code used 0.35x damping). A damped
-	-- mine lags behind the hull motion, and the hull moves over the spawn
-	-- point. With full inheritance, the mine keeps the hull velocity exactly
-	-- and falls away cleanly, as a real aircraft release does.
-	local inherit = IsValid( phys ) and phys:GetVelocity() or vector_origin
-	bomb:SetVelocity( inherit + Vector( 0, 0, -170 ) )
-	bomb:EmitSound( BOMBFALL, 80, math.random( 90, 110 ) )
-	self:EmitSound( BOMB_LAUNCH, 95, math.random( 85, 100 ) )
+	if now >= ( self.tvMissileDies or 0 ) then
+		local pos = rocket:GetPos()
+		local attacker = IsValid( self.tvMissileOwner ) and self.tvMissileOwner or self
+		self:EndTVMissile( now )
+		rocket:Remove()
+		if CON.Explosion then CON.Explosion( pos, 220, TV_MISSILE_DAMAGE * 0.5, attacker, self ) end
+		return
+	end
+	if self.tvMissileSolidAt and now >= self.tvMissileSolidAt then
+		self.tvMissileSolidAt = nil
+		rocket:RemoveSolidFlags( FSOLID_NOT_SOLID )
+	end
+	local dir = rocket.conTVDir or rocket:GetForward()
+	local seat = IsValid( gunner ) and gunner:Alive() and gunner:GetVehicle() or nil
+	if IsValid( seat ) and seat == ( self.Pods and self.Pods[ 2 ] ) and seat.con_aim_owner == gunner then
+		local aim = seat.con_tvaim or seat.con_aim
+		if aim then dir = steerToward( dir, aim:Forward(), TV_MISSILE_TURN * dt ) end
+	end
+	rocket.conTVDir = dir
+	rocket:SetAngles( dir:Angle() )
+	rocket:SetVelocity( dir * TV_MISSILE_SPEED )
 end
+
+-- The gunner's camera rides the missile, which can fly beyond the gunner's
+-- own visibility set; keep the missile area networked to that gunner.
+hook.Add( "SetupPlayerVisibility", "contention_heli_tvmissile_pvs", function( ply )
+	if not ply:InVehicle() then return end
+	local seat = ply:GetVehicle()
+	local body = IsValid( seat ) and seat:GetNWEntity( "CombineVehicleParent" ) or nil
+	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
+	if body.tvMissileOwner == ply and IsValid( body.tvMissile ) then
+		AddOriginToPVS( body.tvMissile:GetPos() )
+	end
+end )
 
 -- Seat switching: number keys 1 and 2 while seated move to an empty seat
 -- without leaving the vehicle (exit and re-enter in the same tick). The orbit
@@ -1235,6 +1338,7 @@ hook.Add( "PlayerLeaveVehicle", "contention_heli_exit", function( ply, vehicle )
 	-- Never reuse a previous occupant's uploaded direction on re-entry.
 	if vehicle:GetNWString( "con_role", "" ) == "gunner" then
 		vehicle.con_aim = nil
+		vehicle.con_tvaim = nil
 		vehicle.con_aim_owner = nil
 	end
 
@@ -1478,14 +1582,28 @@ function ENT:Draw()
 	self:DrawModel()
 end
 
--- The pilot keeps the orbit view; the gunner looks from the cannon mount.
--- Both use the same smoothed aim and server uplink as the vehicle weapons.
+-- The gunner's TV-guided missile while it flies (nil otherwise).
+local function activeTVMissile( body )
+	if not IsValid( body ) or not body.GetNWEntity then return nil end
+	local rocket = body:GetNWEntity( "con_heli_tvmissile" )
+	if IsValid( rocket ) and not rocket:IsDormant() then return rocket end
+	return nil
+end
+
+-- The pilot keeps the orbit view; the gunner looks from the cannon mount,
+-- or from the nose of the TV-guided missile while it flies. All use the same
+-- smoothed aim and server uplink as the vehicle weapons.
 hook.Add( "CalcView", "contention_heli_3rdperson", function( ply, pos, ang, fov )
 	local seat = ply:GetVehicle()
 	if not IsValid( seat ) then return end
 	local body = seat:GetNWEntity( "CombineVehicleParent" )
 	if not IsValid( body ) or body:GetClass() ~= "contention_veh_heli" then return end
 	if isGunnerSeat( seat ) then
+		local rocket = activeTVMissile( body )
+		if rocket then
+			local aim = CON.VehicleViewAim( ply, seat, body, true )
+			return { origin = rocket:GetPos() + rocket:GetForward() * 24, angles = aim, fov = fov * 0.6, drawviewer = false }
+		end
 		local aim = CON.VehicleViewAim( ply, seat, body )
 		local outFov = CON.HeliGunnerZoom and ( fov * 0.45 ) or fov
 		return { origin = body:LocalToWorld( body.CannonMuzzle ), angles = aim, fov = outFov, drawviewer = false }
@@ -1506,6 +1624,7 @@ CON.HeliGunnerZoom = false
 
 local function activeHeliGunner()
 	local lp = LocalPlayer()
+	if not IsValid( lp ) then return nil, nil, nil end
 	if not IsValid( lp ) or not lp:Alive() or lp:GetNWBool( "con_editing", false ) or not lp:InVehicle() then
 		return nil, nil, nil
 	end
@@ -1540,7 +1659,7 @@ local heatMat = Material and Material( "models/debug/debugwhite" ) or nil
 hook.Add( "PostDrawOpaqueRenderables", "contention_heli_gunner_thermal", function( bDepth, bSkybox )
 	if bDepth or bSkybox or not gunnerShaderEnabled:GetBool() then return end
 	local lp, seat, body = activeHeliGunner()
-	if not lp then return end
+	if not lp or activeTVMissile( body ) then return end
 	local mode = OPTIC_MODES[ CON.HeliOpticMode or 1 ]
 	if not mode or ( mode.id ~= "thermal" and mode.id ~= "irnv" ) or not heatMat then return end
 
@@ -1577,9 +1696,20 @@ hook.Add( "PostDrawOpaqueRenderables", "contention_heli_gunner_thermal", functio
 end )
 
 hook.Add( "RenderScreenspaceEffects", "contention_heli_gunner_shader", function()
-	if not gunnerShaderEnabled:GetBool() then return end
-	local lp = activeHeliGunner()
+	local lp, _, body = activeHeliGunner()
 	if not lp then return end
+	if activeTVMissile( body ) then
+		-- TV seeker look: monochrome, high contrast, always on.
+		if DrawColorModify then
+			DrawColorModify( {
+				["$pp_colour_addr"] = 0, ["$pp_colour_addg"] = 0, ["$pp_colour_addb"] = 0,
+				["$pp_colour_brightness"] = -0.04, ["$pp_colour_contrast"] = 1.3,
+				["$pp_colour_colour"] = 0, ["$pp_colour_mulr"] = 0, ["$pp_colour_mulg"] = 0, ["$pp_colour_mulb"] = 0,
+			} )
+		end
+		return
+	end
+	if not gunnerShaderEnabled:GetBool() then return end
 	local mode = OPTIC_MODES[ CON.HeliOpticMode or 1 ] or OPTIC_MODES[ 1 ]
 
 	if DrawColorModify then
@@ -1600,9 +1730,76 @@ hook.Add( "RenderScreenspaceEffects", "contention_heli_gunner_shader", function(
 	end
 end )
 
+-- TV missile HUD: the gunner HUD's frame, heading tape and reticle language
+-- around the missile seeker, plus flight time and range to the aim point.
+local function drawTVMissileHud( lp, seat, body, rocket )
+	local w, h = ScrW(), ScrH()
+	local cx, cy = w / 2, h / 2
+	local hudCol = Color( 235, 240, 238, 235 )
+	local dimCol = Color( 235, 240, 238, 130 )
+	local warnCol = Color( 255, 80, 70, 235 )
+
+	surface.SetDrawColor( 0, 0, 0, 14 )
+	for sy = 0, h, 4 do surface.DrawRect( 0, sy, w, 1 ) end
+
+	local m, arm = 36, 26
+	surface.SetDrawColor( dimCol )
+	surface.DrawLine( m, m, m + arm, m ); surface.DrawLine( m, m, m, m + arm )
+	surface.DrawLine( w - m, m, w - m - arm, m ); surface.DrawLine( w - m, m, w - m, m + arm )
+	surface.DrawLine( m, h - m, m + arm, h - m ); surface.DrawLine( m, h - m, m, h - m - arm )
+	surface.DrawLine( w - m, h - m, w - m - arm, h - m ); surface.DrawLine( w - m, h - m, w - m, h - m - arm )
+
+	local aimAng = CON.VehicleViewAim( lp, seat, body, true )
+	local heading = ( 90 - aimAng.y ) % 360
+	local tapeW, tapeY = math.min( 440, w * 0.40 ), 76
+	surface.SetDrawColor( dimCol )
+	surface.DrawLine( cx - tapeW / 2, tapeY + 18, cx + tapeW / 2, tapeY + 18 )
+	for deg = 0, 355, 5 do
+		local delta = ( deg - heading + 180 ) % 360 - 180
+		if math.abs( delta ) <= 45 then
+			local tx = cx + delta * ( tapeW / 90 )
+			local major = deg % 15 == 0
+			surface.SetDrawColor( major and hudCol or dimCol )
+			surface.DrawLine( tx, tapeY + ( major and 10 or 14 ), tx, tapeY + 18 )
+			if major then
+				draw.SimpleText( string.format( "%03d", deg ), "DermaDefault", tx, tapeY, hudCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+			end
+		end
+	end
+	draw.SimpleText( "V", "DermaDefaultBold", cx, tapeY + 19, hudCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+
+	-- Seeker box with a centre cross, the gunner reticle at missile scale.
+	local box = 60
+	surface.SetDrawColor( hudCol )
+	surface.DrawOutlinedRect( cx - box, cy - box, box * 2, box * 2 )
+	surface.DrawLine( cx - box - 30, cy, cx - box, cy ); surface.DrawLine( cx + box, cy, cx + box + 30, cy )
+	surface.DrawLine( cx, cy - box - 30, cx, cy - box ); surface.DrawLine( cx, cy + box, cx, cy + box + 30 )
+	surface.DrawLine( cx - 8, cy, cx + 8, cy ); surface.DrawLine( cx, cy - 8, cx, cy + 8 )
+
+	local left = math.max( 0, body:GetNWFloat( "con_heli_tvdies", 0 ) - CurTime() )
+	local lx, ly = 48, h * 0.30
+	draw.SimpleText( "TV MISSILE", "DermaDefaultBold", lx, ly, hudCol, TEXT_ALIGN_LEFT )
+	draw.SimpleText( "MOUSE STEERS", "DermaDefault", lx, ly + 18, dimCol, TEXT_ALIGN_LEFT )
+	draw.SimpleText( string.format( "FUEL %.1fs", left ), "DermaDefaultBold", lx, ly + 42,
+		left <= 3 and warnCol or hudCol, TEXT_ALIGN_LEFT )
+	local pos = rocket:GetPos()
+	local tr = util.TraceLine( { start = pos, endpos = pos + aimAng:Forward() * 12000, filter = { rocket, body, seat, lp }, mask = MASK_SHOT } )
+	local rangeM = tr.Hit and math.floor( pos:Distance( tr.HitPos ) / 52.49 + 0.5 ) or nil
+	draw.SimpleText( rangeM and ( "RANGE " .. rangeM .. "m" ) or "RANGE ---m", "DermaDefaultBold", lx, ly + 66, hudCol, TEXT_ALIGN_LEFT )
+	draw.SimpleText( rangeM and ( rangeM .. "m" ) or "---m", "DermaDefault", cx, cy + box + 36, hudCol, TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
+	if math.sin( CurTime() * 6 ) > 0 then
+		draw.SimpleText( "LIVE", "DermaDefaultBold", w - 48, ly, warnCol, TEXT_ALIGN_RIGHT )
+	end
+end
+
 hook.Add( "HUDPaint", "contention_heli_gunner_hud", function()
 	local lp, seat, body = activeHeliGunner()
 	if not lp then return end
+	local rocket = activeTVMissile( body )
+	if rocket then
+		drawTVMissileHud( lp, seat, body, rocket )
+		return
+	end
 
 	local w, h = ScrW(), ScrH()
 	local cx, cy = w / 2, h / 2
@@ -1655,12 +1852,15 @@ hook.Add( "HUDPaint", "contention_heli_gunner_hud", function()
 	draw.SimpleText( mode.label, "DermaDefaultBold", lx, ly, hudCol, TEXT_ALIGN_LEFT )
 	draw.SimpleText( "[R] OPTICS", "DermaDefault", lx, ly + 18, dimCol, TEXT_ALIGN_LEFT )
 	draw.SimpleText( CON.HeliGunnerZoom and "ZOOM 2.2X  [SHIFT]" or "ZOOM 1.0X  [SHIFT]", "DermaDefaultBold", lx, ly + 42, hudCol, TEXT_ALIGN_LEFT )
-	local bombReadyAt = body:GetNWFloat( "con_heli_bombt", 0 )
-	local bombLeft = math.max( 0, bombReadyAt - CurTime() )
-	draw.SimpleText( bombLeft > 0 and string.format( "MINES %.1fs", bombLeft ) or "MINES READY",
-		"DermaDefaultBold", lx, ly + 66, bombLeft > 0 and dimCol or hudCol, TEXT_ALIGN_LEFT )
+	local tvReadyAt = body:GetNWFloat( "con_heli_tvt", 0 )
+	local tvLeft = math.max( 0, tvReadyAt - CurTime() )
+	draw.SimpleText( tvLeft > 0 and string.format( "TV MISSILE %.1fs", tvLeft ) or "TV MISSILE READY  [RMB]",
+		"DermaDefaultBold", lx, ly + 66, tvLeft > 0 and dimCol or hudCol, TEXT_ALIGN_LEFT )
 	draw.SimpleText( string.format( "HULL %d%%", math.ceil( hpFrac * 100 ) ),
 		"DermaDefaultBold", lx, ly + 90, hpFrac <= 0.5 and warnCol or hudCol, TEXT_ALIGN_LEFT )
+	if body:GetNWBool( "con_heli_repairing", false ) then
+		draw.SimpleText( "SELF-REPAIR", "DermaDefaultBold", lx, ly + 114, hudCol, TEXT_ALIGN_LEFT )
+	end
 
 	-- 4. Center roll/horizon arc.
 	local rollRad = math.rad( body:GetAngles().r )

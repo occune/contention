@@ -67,9 +67,16 @@ CON.Classes = {
 			[CON.TEAM_COMBINE] = 1,
 			[CON.TEAM_RESISTANCE] = 0,
 		},
+		-- Launcher choice (build 243): the Contention dumb-fire RPG or Half-Life
+		-- 2's own laser-guided RPG (`weapon_rpg`, homing on its laser dot). Both
+		-- carry four rockets (sv_gamemode HL2_RESERVES).
+		gadgets = {
+			[CON.TEAM_COMBINE] = { "contention_rpg", "weapon_rpg" },
+			[CON.TEAM_RESISTANCE] = { "contention_rpg", "weapon_rpg" },
+		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_turret_kit", "contention_welder", "contention_rpg", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_turret_kit", "contention_welder", "contention_rpg", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_turret_kit", "contention_welder", "contention_rpg", "weapon_rpg", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "contention_smg", "contention_shotgun", "weapon_pistol", "contention_turret_kit", "contention_welder", "contention_rpg", "weapon_rpg", "weapon_frag" },
 		},
 	},
 

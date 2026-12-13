@@ -584,8 +584,28 @@ local HL2_RESERVES = {
         -- The crossbow carries as many shots as the Combine sniper rifle:
         -- 1 loaded bolt + 41 reserve = 6 + 36 (contention_sniper).
         ["weapon_crossbow"] = 41,
-        ["weapon_slam"] = 2,
+        ["weapon_slam"] = 5,
+        -- The HL2 laser-guided launcher (Engineer option) carries as many
+        -- rockets as the Contention RPG: 1 loaded + 3 reserve. HL2's RPG has
+        -- no magazine, so all four sit in the reserve.
+        ["weapon_rpg"] = 4,
 }
+
+-- HL2 RPG rockets come from the engine launcher with the skill value
+-- sk_plr_dmg_rpg, which can differ from the Contention RPG's 200. Seed the
+-- same damage so the two launcher options hit equally hard.
+local HL2_RPG_DAMAGE = 200
+hook.Add( "OnEntityCreated", "contention_hl2_rpg_damage", function( ent )
+        if not IsValid( ent ) or ent:GetClass() ~= "rpg_missile" then return end
+        timer.Simple( 0, function()
+                if not IsValid( ent ) then return end
+                local owner = ent:GetOwner()
+                if not ( IsValid( owner ) and owner:IsPlayer() ) then return end
+                local wep = owner:GetActiveWeapon()
+                if not ( IsValid( wep ) and wep:GetClass() == "weapon_rpg" ) then return end
+                ent:SetSaveValue( "m_flDamage", HL2_RPG_DAMAGE )
+        end )
+end )
 
 function CON.GiveLoadout( ply )
         local classId = CON.GetEffectiveClassId( ply )
@@ -722,8 +742,36 @@ function CON.TurretRelations()
         end
 end
 
+-- A knocked-over floor turret lies harmless, and bots kept shooting at it
+-- (build 243 report). A tipped turret that nobody stands back up within
+-- TURRET_TIP_LIFETIME seconds is destroyed.
+local TURRET_TIP_LIFETIME = 45
+
+function CON.TurretTipped( t )
+        return IsValid( t ) and t.GetUp ~= nil and t:GetUp().z < 0.5
+end
+
+function CON.TurretTipCheck( now )
+        for _, t in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
+                if t:GetNWInt( "con_owner", 0 ) ~= 0 then
+                        if CON.TurretTipped( t ) then
+                                t.conTippedAt = t.conTippedAt or now
+                                if now - t.conTippedAt >= TURRET_TIP_LIFETIME then
+                                        local fx = EffectData()
+                                        fx:SetOrigin( t:WorldSpaceCenter() )
+                                        util.Effect( "Explosion", fx )
+                                        t:Remove()
+                                end
+                        else
+                                t.conTippedAt = nil
+                        end
+                end
+        end
+end
+
 timer.Create( "contention_turret_relations", 4, 0, function()
         CON.TurretRelations()
+        CON.TurretTipCheck( CurTime() )
 end )
 
 hook.Add( "EntityRemoved", "contention_turret_account", function( ent )
@@ -1124,7 +1172,7 @@ net.Receive( "con_support_gadget", function( _, ply )
         ply.conSupportGadget = id
         ply:SetNWString( "con_support_gadget", id )
         if ply:Alive() then
-                CON.Chat( ply, "Support gadget change applies on your next respawn." )
+                CON.Chat( ply, "Equipment change applies on your next respawn." )
         end
 end )
 
@@ -1148,6 +1196,14 @@ function CON.SendSpawnList( ply )
                 -- full knowledge is available.
                 net.WriteUInt( ( IsValid( e.ent ) and e.ent:EntIndex() or 0 ), 13 )
                 net.WriteString( e.label or "Spawn" )
+                -- Preview camera position for the deploy menu (protocol 7): the
+                -- marker or teammate eye, and whether the row is refused now.
+                local pos = vector_origin
+                if IsValid( e.ent ) then
+                        pos = ( e.ent.IsPlayer and e.ent:IsPlayer() ) and e.ent:EyePos() or ( e.ent:GetPos() + Vector( 0, 0, 64 ) )
+                end
+                net.WriteVector( pos )
+                net.WriteBool( e.blocked == true )
         end
         net.Send( ply )
 end
@@ -1180,7 +1236,7 @@ net.Receive( "con_spawn_sel", function( _, ply )
         -- form means the client never validated identity - a raw message could
         -- otherwise pick another team's bases or beacons straight off the wire)
         for _, e in ipairs( CON.GetSpawnablesForPlayer( ply ) or {} ) do
-                if e.ent == sp then
+                if e.ent == sp and not e.blocked then
                         ply.conSpawnChosen = sp
                         return
                 end

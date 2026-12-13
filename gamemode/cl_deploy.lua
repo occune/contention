@@ -10,6 +10,58 @@ CON.Deploy = {
 
 local lastToggleAt = 0
 
+-- Deploy style: the same dark angular panels, Roboto weight and cyan accent
+-- as the HUD (cl_hud.lua compass and status panels), so F4 reads as part of
+-- the game rather than a stock Derma window.
+CON.DeployStyle = {
+	bg = Color( 6, 11, 16, 236 ),
+	panel = Color( 16, 24, 32, 230 ),
+	hover = Color( 28, 40, 52, 240 ),
+	line = Color( 101, 200, 255, 60 ),
+	accent = Color( 101, 200, 255 ),
+	text = Color( 200, 210, 220 ),
+	dim = Color( 120, 132, 145 ),
+	on = Color( 101, 200, 255 ),
+	warn = Color( 255, 170, 80 ),
+	selectedBg = Color( 18, 52, 72, 240 ),
+}
+
+if CLIENT and surface and surface.CreateFont then
+	surface.CreateFont( "ConDeploy_title", { font = "Roboto", size = 22, weight = 700, extended = true } )
+	surface.CreateFont( "ConDeploy_head", { font = "Roboto", size = 15, weight = 700, extended = true } )
+	surface.CreateFont( "ConDeploy_button", { font = "Roboto", size = 16, weight = 700, extended = true } )
+	surface.CreateFont( "ConDeploy_big", { font = "Roboto", size = 28, weight = 700, extended = true } )
+end
+
+-- Flat button skin: dark plate, cyan rail and tint when its text colour says
+-- it is the chosen one (every picker keeps using SetTextColor for state).
+function CON.DeployStyle.Button( b, font )
+	local st = CON.DeployStyle
+	if b.SetFont then b:SetFont( font or "ConDeploy_button" ) end
+	b.Paint = function( pnl, w, h )
+		local col = pnl.GetTextColor and pnl:GetTextColor()
+		local chosen = col and col.r == st.on.r and col.g == st.on.g and col.b == st.on.b
+		local enabled = not pnl.IsEnabled or pnl:IsEnabled()
+		local bg = chosen and st.selectedBg or ( ( enabled and pnl:IsHovered() ) and st.hover or st.panel )
+		surface.SetDrawColor( bg )
+		surface.DrawRect( 0, 0, w, h )
+		surface.SetDrawColor( st.line )
+		surface.DrawOutlinedRect( 0, 0, w, h )
+		if chosen then
+			surface.SetDrawColor( st.accent )
+			surface.DrawRect( 0, 0, 3, h )
+		end
+		return false
+	end
+end
+
+function CON.DeployStyle.Title( label, text )
+	label:SetText( text )
+	label:SetFont( "ConDeploy_head" )
+	if label.SetTextColor then label:SetTextColor( CON.DeployStyle.accent ) end
+	label:SizeToContents()
+end
+
 -- Panel:Remove is deferred to the next frame. A close therefore marks the
 -- old frame for deletion while the shared state must already be clear. All
 -- close paths clear the state first so a stale OnRemove callback can never
@@ -32,12 +84,32 @@ function CON.Deploy.Build()
 	CON.Deploy.Close()
 	self.selectedClass = nil
 
-	local frameWidth = math.min( ScrW() - 40, 500 )
-	local frameHeight = math.min( ScrH() - 40, 640 )
+	local st = CON.DeployStyle
+	local frameWidth = math.min( ScrW() - 40, 780 )
+	local frameHeight = math.min( ScrH() - 40, 660 )
 	local frame = vgui.Create( "DFrame" )
 	frame:SetSize( frameWidth, frameHeight )
 	frame:SetPos( ( ScrW() - frameWidth ) / 2, ( ScrH() - frameHeight ) / 2 )
-	frame:SetTitle( "Deploy — choose class and spawn" )
+	frame:SetTitle( "" )
+	frame:ShowCloseButton( true )
+	if IsValid( frame.btnMaxim ) then frame.btnMaxim:SetVisible( false ) end
+	if IsValid( frame.btnMinim ) then frame.btnMinim:SetVisible( false ) end
+	frame:DockPadding( 10, 40, 10, 10 )
+	frame.Paint = function( pnl, w, h )
+		surface.SetDrawColor( st.bg )
+		surface.DrawRect( 0, 0, w, h )
+		surface.SetDrawColor( st.line )
+		surface.DrawOutlinedRect( 0, 0, w, h )
+		surface.SetDrawColor( st.accent )
+		surface.DrawRect( 0, 32, w, 2 )
+		draw.SimpleText( "DEPLOY", "ConDeploy_title", 12, 16, st.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+		local lp = LocalPlayer()
+		if IsValid( lp ) and CON.IsCombatTeam( lp:Team() ) then
+			draw.SimpleText( string.upper( CON.TeamName( lp:Team() ) ), "ConDeploy_head", 104, 17,
+				CON.TeamColor( lp:Team() ), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+		end
+		return true
+	end
 	frame:SetDeleteOnClose( true )
 	frame.OnClose = function( pnl )
 		if self.frame == pnl then CON.Deploy.Forget() end
@@ -61,22 +133,20 @@ function CON.Deploy.Build()
 
 	local leftScroll = frame:Add( "DScrollPanel" )
 	leftScroll:Dock( LEFT )
-	leftScroll:SetWide( 220 )
-	leftScroll:DockMargin( 6, 6, 2, 6 )
+	leftScroll:SetWide( 250 )
+	leftScroll:DockMargin( 0, 0, 8, 0 )
 	local left = leftScroll:Add( "DListLayout" )
 	left:Dock( TOP )
 
 	local right = frame:Add( "DListLayout" )
 	right:Dock( FILL )
-	right:DockMargin( 2, 6, 6, 6 )
+	right:DockMargin( 0, 0, 0, 0 )
 
 	local lp = LocalPlayer()
 
 	local clsTitle = left:Add( "DLabel" )
 	clsTitle:Dock( TOP )
-	clsTitle:SetText( "CLASSES" )
-	clsTitle:SetFont( "DermaDefaultBold" )
-	clsTitle:SizeToContents()
+	st.Title( clsTitle, "CLASS" )
 
 	-- declared before clickClass references it; assigned after the class
 	-- button block (the picker row docks below those buttons)
@@ -88,7 +158,7 @@ function CON.Deploy.Build()
 		net.WriteString( id )
 		net.SendToServer()
 		for _, b in ipairs( self.classButtons or {} ) do
-			b:SetTextColor( b.classId == id and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+			b:SetTextColor( b.classId == id and CON.DeployStyle.on or CON.DeployStyle.text )
 		end
 		if buildPrimRow then buildPrimRow( id ) end
 		if buildGadgetRow then buildGadgetRow( id ) end
@@ -100,10 +170,11 @@ function CON.Deploy.Build()
 		local b = left:Add( "DButton" )
 		b:Dock( TOP )
 		b:DockMargin( 0, 3, 0, 3 )
-		b:SetTall( 40 )
-		b:SetText( c.name )
+		b:SetTall( 36 )
+		b:SetText( string.upper( c.name ) )
+		st.Button( b )
 		b.classId = id
-		b:SetTextColor( ( lp:GetNWString( "con_class", "assault" ) == id ) and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+		b:SetTextColor( ( lp:GetNWString( "con_class", "assault" ) == id ) and st.on or st.text )
 		b.DoClick = function() clickClass( id ) end
 		table.insert( self.classButtons, b )
 	end
@@ -114,9 +185,7 @@ function CON.Deploy.Build()
 	local primTitle = left:Add( "DLabel" )
 	primTitle:Dock( TOP )
 	primTitle:DockMargin( 0, 10, 0, 0 )
-	primTitle:SetText( "PRIMARY" )
-	primTitle:SetFont( "DermaDefaultBold" )
-	primTitle:SizeToContents()
+	st.Title( primTitle, "PRIMARY" )
 
 	self.primButtons = {}
 	local primRow = left:Add( "DListLayout" )
@@ -127,7 +196,7 @@ function CON.Deploy.Build()
 		local prims = CON.GetPrimaries( self.selectedClass or lp:GetNWString( "con_class", "assault" ) )
 		local leading = ( chosen ~= "" and chosen ) or ( prims and prims[ 1 ] )
 		for _, b in ipairs( self.primButtons or {} ) do
-			b:SetTextColor( b.primClass == leading and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+			b:SetTextColor( b.primClass == leading and CON.DeployStyle.on or CON.DeployStyle.text )
 		end
 	end
 
@@ -144,13 +213,14 @@ function CON.Deploy.Build()
 			b:SetTall( 26 )
 			-- BF4-style short label:Contention/weapon prefixes stripped
 			b:SetText( string.upper( string.gsub( string.gsub( w, "^contention_", "" ), "^weapon_", "" ) ) )
+			CON.DeployStyle.Button( b )
 			b.primClass = w
 			b.DoClick = function( pnl )
 				net.Start( "con_prim" )
 				net.WriteString( w )
 				net.SendToServer()
 				for _, ob in ipairs( self.primButtons or {} ) do
-					ob:SetTextColor( ob == pnl and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+					ob:SetTextColor( ob == pnl and CON.DeployStyle.on or CON.DeployStyle.text )
 				end
 			end
 			table.insert( self.primButtons, b )
@@ -159,14 +229,13 @@ function CON.Deploy.Build()
 	end
 	buildPrimRow( lp:GetNWString( "con_class", "assault" ) )
 
-	-- Optional team gadget. The turret kit is Engineer equipment and is
-	-- deliberately absent; a class with one remaining option renders no row.
+	-- Optional equipment pick (Support team gadget, Engineer rocket launcher).
+	-- The turret kit is Engineer equipment and is deliberately absent; a class
+	-- with one remaining option renders no row.
 	local gadgetTitle = left:Add( "DLabel" )
 	gadgetTitle:Dock( TOP )
 	gadgetTitle:DockMargin( 0, 10, 0, 0 )
-	gadgetTitle:SetText( "SUPPORT GADGET" )
-	gadgetTitle:SetFont( "DermaDefaultBold" )
-	gadgetTitle:SizeToContents()
+	CON.DeployStyle.Title( gadgetTitle, "EQUIPMENT" )
 	local gadgetRow = left:Add( "DListLayout" )
 	gadgetRow:Dock( TOP )
 	self.gadgetButtons = {}
@@ -182,6 +251,8 @@ function CON.Deploy.Build()
 			contention_antlion_pheromone = "BUGBAIT",
 			contention_gunship_smoke = "GUNSHIP CALL",
 			contention_headcrab_shell = "HEADCRAB SHELL",
+			contention_rpg = "RPG",
+			weapon_rpg = "LASER-GUIDED RPG",
 		}
 		for _, weapon in ipairs( choices ) do
 			local b = gadgetRow:Add( "DButton" )
@@ -189,13 +260,14 @@ function CON.Deploy.Build()
 			b:DockMargin( 0, 2, 0, 2 )
 			b:SetTall( 26 )
 			b:SetText( labels[ weapon ] or weapon )
-			b:SetTextColor( weapon == selected and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+			CON.DeployStyle.Button( b )
+			b:SetTextColor( weapon == selected and CON.DeployStyle.on or CON.DeployStyle.text )
 			b.DoClick = function( pnl )
 				net.Start( "con_support_gadget" )
 				net.WriteString( weapon )
 				net.SendToServer()
 				for _, other in ipairs( self.gadgetButtons ) do
-					other:SetTextColor( other == pnl and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+					other:SetTextColor( other == pnl and CON.DeployStyle.on or CON.DeployStyle.text )
 				end
 			end
 			table.insert( self.gadgetButtons, b )
@@ -210,6 +282,7 @@ function CON.Deploy.Build()
 	teamBtn:DockMargin( 0, 10, 0, 3 )
 	teamBtn:SetTall( 38 )
 	teamBtn:SetText( "SWITCH TO " .. string.upper( CON.TeamName( otherTeam ) ) )
+	st.Button( teamBtn )
 	teamBtn:SetTextColor( CON.TeamColor( otherTeam ) )
 	teamBtn.DoClick = function()
 		net.Start( "con_team" )
@@ -223,14 +296,13 @@ function CON.Deploy.Build()
 		local eliteTitle = left:Add( "DLabel" )
 		eliteTitle:Dock( TOP )
 		eliteTitle:DockMargin( 0, 10, 0, 0 )
-		eliteTitle:SetText( "ELITE CLASSES" )
-		eliteTitle:SetFont( "DermaDefaultBold" )
-		eliteTitle:SizeToContents()
+		st.Title( eliteTitle, "ELITE CLASSES" )
 
 		local battlePointsLabel = left:Add( "DLabel" )
 		battlePointsLabel:Dock( TOP )
 		battlePointsLabel:SetText( "BATTLE POINTS: " .. lp:GetNWInt( "con_battle_points", 0 ) )
-		battlePointsLabel:SetTextColor( Color( 220, 230, 240 ) )
+		battlePointsLabel:SetFont( "ConDeploy_head" )
+		battlePointsLabel:SetTextColor( st.text )
 		battlePointsLabel:SizeToContents()
 		self.battlePointsLabel = battlePointsLabel
 
@@ -240,7 +312,7 @@ function CON.Deploy.Build()
 			local emptyLabel = left:Add( "DLabel" )
 			emptyLabel:Dock( TOP )
 			emptyLabel:SetText( "Pick a team first." )
-			emptyLabel:SetTextColor( Color( 130, 130, 130 ) )
+			emptyLabel:SetTextColor( st.dim )
 			emptyLabel:SizeToContents()
 		end
 		for _, eliteClass in ipairs( eliteClasses ) do
@@ -248,7 +320,8 @@ function CON.Deploy.Build()
 			button:Dock( TOP )
 			button:DockMargin( 0, 2, 0, 2 )
 			button:SetTall( 28 )
-			button:SetText( eliteClass.name .. "  " .. eliteClass.cost .. " Battle Points" )
+			button:SetText( string.upper( eliteClass.name ) .. "  " .. eliteClass.cost .. " BP" )
+			st.Button( button )
 			button.eliteClassId = eliteClass.id
 			button.cost = eliteClass.cost
 			button.DoClick = function()
@@ -268,6 +341,7 @@ function CON.Deploy.Build()
 		standardButton:DockMargin( 0, 2, 0, 2 )
 		standardButton:SetTall( 24 )
 		standardButton:SetText( "STANDARD CLASS" )
+		st.Button( standardButton )
 		standardButton.DoClick = function()
 			self.selectedClass = nil
 			if buildPrimRow then buildPrimRow( lp:GetNWString( "con_class", "assault" ) ) end
@@ -282,15 +356,25 @@ function CON.Deploy.Build()
 		self.eliteButtons = {}
 	end
 
+	-- Surroundings preview of the selected spawn row: a live render from the
+	-- point marker or the teammate's eyes, slowly panning around.
+	local preview = right:Add( "DPanel" )
+	preview:Dock( TOP )
+	preview:SetTall( math.max( 140, math.min( 230, frameHeight - 420 ) ) )
+	preview.Paint = function( pnl, w, h )
+		CON.Deploy.PaintPreview( pnl, w, h )
+		return true
+	end
+	self.preview = preview
+
 	local spTitle = right:Add( "DLabel" )
 	spTitle:Dock( TOP )
-	spTitle:SetText( "SPAWN POINTS" )
-	spTitle:SetFont( "DermaDefaultBold" )
-	spTitle:SizeToContents()
+	spTitle:DockMargin( 0, 8, 0, 2 )
+	st.Title( spTitle, "SPAWN POINTS" )
 
 	local scroll = right:Add( "DScrollPanel" )
 	scroll:Dock( TOP )
-	scroll:SetTall( 280 )
+	scroll:SetTall( math.max( 140, frameHeight - preview:GetTall() - 190 ) )
 
 	local list = vgui.Create( "DListLayout", scroll )
 	list:Dock( TOP )
@@ -312,7 +396,8 @@ function CON.Deploy.Build()
 	refreshBtn:DockMargin( 0, 4, 0, 4 )
 	refreshBtn:SetTall( 24 )
 	refreshBtn:SetText( "REFRESH LIST" )
-	refreshBtn:SetTextColor( Color( 40, 40, 40 ) )
+	st.Button( refreshBtn, "ConDeploy_head" )
+	refreshBtn:SetTextColor( st.dim )
 	refreshBtn.DoClick = refresh
 
 	local deploy = right:Add( "DButton" )
@@ -320,9 +405,9 @@ function CON.Deploy.Build()
 	deploy:DockMargin( 0, 8, 0, 0 )
 	deploy:DockPadding( 4, 4, 4, 4 )
 	deploy:SetTall( 44 )
-	deploy:SetFont( "DermaLarge" )
 	deploy:SetText( "DEPLOY" )
-	deploy:SetTextColor( Color( 40, 40, 40 ) )
+	st.Button( deploy, "ConDeploy_big" )
+	deploy:SetTextColor( st.on )
 	deploy.DoClick = function()
 		if self.deployPending then return end
 		if self.selectedClass then
@@ -362,10 +447,10 @@ function CON.Deploy.Build()
 			if button.eliteClassId then
 				local affordable = points >= button.cost
 				button:SetEnabled( affordable or choice == button.eliteClassId )
-				button:SetTextColor( choice == button.eliteClassId and Color( 120, 255, 120 )
-					or ( affordable and Color( 40, 40, 40 ) or Color( 130, 130, 130 ) ) )
+				button:SetTextColor( choice == button.eliteClassId and st.on
+					or ( affordable and st.text or st.dim ) )
 			else
-				button:SetTextColor( choice == "" and Color( 120, 255, 120 ) or Color( 40, 40, 40 ) )
+				button:SetTextColor( choice == "" and st.on or st.text )
 			end
 		end
 	end
@@ -397,8 +482,10 @@ CON.DeployListBuild = function( entries )
 	if not IsValid( self.frame ) or not IsValid( self.spawnList ) then return end
 	self.spawnList:Clear()
 
+	local st = CON.DeployStyle
 	local count = 0
 	self.spawnButtons = {}
+	self.spawnEntries = {}
 	local kindAccent = {
 		[ 1 ] = Color( 110, 125, 140 ),
 		[ 2 ] = Color( 70, 150, 235 ),
@@ -412,14 +499,19 @@ CON.DeployListBuild = function( entries )
 			row:DockMargin( 0, 2, 0, 2 )
 			row:SetTall( 26 )
 			row:SetText( e.label )
+			row:SetFont( "ConDeploy_button" )
 			row.spawnIdx = e.idx
+			self.spawnEntries[ e.idx ] = e
 			local accent = kindAccent[ e.kind ] or kindAccent[ 1 ]
+			if e.blocked then accent = st.warn end
 			row.Paint = function( pnl, w, h )
 				local selected = self.selectedIdx == pnl.spawnIdx
-				local bg = selected and Color( 36, 72, 46 )
-					or ( pnl:IsHovered() and Color( 52, 62, 74 ) or Color( 38, 46, 54 ) )
+				local bg = selected and st.selectedBg
+					or ( pnl:IsHovered() and st.hover or st.panel )
 				surface.SetDrawColor( bg )
 				surface.DrawRect( 0, 0, w, h )
+				surface.SetDrawColor( st.line )
+				surface.DrawOutlinedRect( 0, 0, w, h )
 				surface.SetDrawColor( accent )
 				surface.DrawRect( 0, 0, 4, h )
 			end
@@ -427,13 +519,28 @@ CON.DeployListBuild = function( entries )
 			-- chosen row stays green (matched by index, the same wire form
 			-- the server uses). Without this the highlight blinked off the
 			-- moment the refresh reprinted the list.
-			row:SetTextColor( ( e.idx == self.selectedIdx ) and Color( 140, 255, 140 ) or Color( 235, 240, 245 ) )
+			local function rowColor( idx )
+				local entry = self.spawnEntries[ idx ]
+				if entry and entry.blocked then return st.warn end
+				return idx == self.selectedIdx and st.on or st.text
+			end
+			row:SetTextColor( rowColor( e.idx ) )
+			-- Hovering previews the row; a click selects it. A teammate under
+			-- fire previews but cannot be picked (the server refuses it too).
+			row.OnCursorEntered = function() self.previewIdx = e.idx end
+			row.OnCursorExited = function() if self.previewIdx == e.idx then self.previewIdx = nil end end
 			row.DoClick = function()
+				self.previewIdx = nil
+				self.selectedPreviewIdx = e.idx
+				if e.blocked then
+					surface.PlaySound( "buttons/button10.wav" )
+					return
+				end
 				self.selectedIdx = e.idx
 				self.selectedSpawnLabel = e.label
 				for _, other in ipairs( self.spawnButtons or {} ) do
 					if IsValid( other ) then
-						other:SetTextColor( other.spawnIdx == e.idx and Color( 140, 255, 140 ) or Color( 235, 240, 245 ) )
+						other:SetTextColor( rowColor( other.spawnIdx ) )
 					end
 				end
 				net.Start( "con_spawn_sel" )
@@ -448,7 +555,7 @@ CON.DeployListBuild = function( entries )
 		local empty = self.spawnList:Add( "DLabel" )
 		empty:Dock( TOP )
 		empty:SetText( "No available spawn points." )
-		empty:SetTextColor( Color( 40, 40, 40 ) )
+		empty:SetTextColor( st.dim )
 		empty:SizeToContents()
 	end
 end
@@ -460,10 +567,61 @@ net.Receive( "con_spawnlist", function()
 		local kind = net.ReadUInt( 2 )
 		local idx = net.ReadUInt( 13 )
 		local label = net.ReadString()
-		table.insert( entries, { idx = idx, label = label, kind = kind } )
+		local pos = net.ReadVector()
+		local blocked = net.ReadBool()
+		table.insert( entries, { idx = idx, label = label, kind = kind, pos = pos, blocked = blocked } )
 	end
 	CON.DeployListBuild( entries )
 end )
+
+-- Surroundings preview. The camera sits at the row's preview position (the
+-- marker raised to eye height, or the teammate's eyes) and pans slowly so the
+-- player sees the approaches before committing. The world always renders;
+-- entities far outside the local PVS may be missing from the picture.
+function CON.Deploy.PaintPreview( pnl, w, h )
+	local self = CON.Deploy
+	local st = CON.DeployStyle
+	surface.SetDrawColor( st.panel )
+	surface.DrawRect( 0, 0, w, h )
+	local idx = self.previewIdx or self.selectedPreviewIdx or self.selectedIdx
+	local entry = idx and self.spawnEntries and self.spawnEntries[ idx ]
+	if not entry or not entry.pos or entry.pos == vector_origin then
+		draw.SimpleText( "SELECT A SPAWN TO PREVIEW", "ConDeploy_head", w / 2, h / 2, st.dim,
+			TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+	else
+		local origin = entry.pos
+		local ent = Entity( idx )
+		if IsValid( ent ) and ent:IsPlayer() then origin = ent:EyePos() end
+		local x, y = pnl:LocalToScreen( 0, 0 )
+		local yaw = ( RealTime() * 14 ) % 360
+		if IsValid( ent ) and ent:IsPlayer() then yaw = ent:EyeAngles().y + math.sin( RealTime() * 0.4 ) * 50 end
+		render.RenderView( {
+			origin = origin,
+			angles = Angle( 6, yaw, 0 ),
+			x = x, y = y, w = w, h = h,
+			fov = 80,
+			drawviewmodel = false,
+			drawhud = false,
+			dopostprocess = false,
+		} )
+		surface.SetDrawColor( 0, 0, 0, 150 )
+		surface.DrawRect( 0, h - 24, w, 24 )
+		draw.SimpleText( string.upper( entry.label or "" ), "ConDeploy_head", 8, h - 12,
+			entry.blocked and st.warn or st.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER )
+		if entry.blocked then
+			draw.SimpleText( "UNDER FIRE - SPAWN BLOCKED", "ConDeploy_head", w - 8, h - 12, st.warn,
+				TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER )
+		end
+	end
+	surface.SetDrawColor( st.line )
+	surface.DrawOutlinedRect( 0, 0, w, h )
+	surface.SetDrawColor( st.accent )
+	local c = 12
+	surface.DrawRect( 0, 0, c, 2 ); surface.DrawRect( 0, 0, 2, c )
+	surface.DrawRect( w - c, 0, c, 2 ); surface.DrawRect( w - 2, 0, 2, c )
+	surface.DrawRect( 0, h - 2, c, 2 ); surface.DrawRect( 0, h - c, 2, c )
+	surface.DrawRect( w - c, h - 2, c, 2 ); surface.DrawRect( w - 2, h - c, 2, c )
+end
 
 -- Only close after the server confirms that deployment was accepted.
 net.Receive( "con_deploy_result", function()
