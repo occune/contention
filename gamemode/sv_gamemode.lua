@@ -24,6 +24,8 @@ CON.Round = { state = 0, startedAt = 0, winner = 0, overAt = 0 } -- 0 warmup, 1 
 CON.Tickets = { [CON.TEAM_COMBINE] = 0, [CON.TEAM_RESISTANCE] = 0 }
 CON.Register = { capture = {}, spawn = {}, vehicle = {} } -- filled by entities
 
+resource.AddWorkshop("3739182697")
+
 local CFG = CON.Config
 local bleedAccum = 0
 
