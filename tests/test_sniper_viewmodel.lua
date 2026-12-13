@@ -100,69 +100,58 @@ end
 
 local aim = Angle( -20, 10, 0 )
 local aimVector = aim:Forward()
-local handAng = Angle( 12, 130, -8 )
 local eyePos = Vector( 100, 200, 300 )
 local shoulderGrip = eyePos + aimVector * 13 + aim:Right() * 7 - aim:Up() * 8
-local HAND_GRIP_FORWARD, HAND_GRIP_RIGHT, HAND_GRIP_UP = 4.5, -1.0, -1.5
-local function gripFromHand( pos )
-	return pos + handAng:Forward() * HAND_GRIP_FORWARD
-		+ handAng:Right() * HAND_GRIP_RIGHT + handAng:Up() * HAND_GRIP_UP
-end
 
--- The hand bone is the production source. The attachment is the fallback for
--- models without ValveBiped.Bip01_R_Hand.
-local function ownerWithHand( pos, useAttachment )
-	local owner = {
+-- The engine's right-hand attachment is authoritative. Even when a model
+-- exposes a ValveBiped hand bone, the weapon transform must not read it.
+local function ownerWithHand( pos, hasAttachment )
+	return {
 		EyePos = function() return eyePos end,
 		EyeAngles = function() return Angle( -20, 10, 4 ) end,
 		GetAimVector = function() return aimVector end,
+		LookupAttachment = function( self, name )
+			assert( name == "anim_attachment_RH", "third-person grip uses the right-hand weapon attachment" )
+			return hasAttachment == false and 0 or 1
+		end,
+		GetAttachment = function( self, attachment )
+			assert( attachment == 1, "the right-hand attachment is queried" )
+			return { Pos = pos }
+		end,
+		LookupBone = function()
+			error( "third-person rifle placement must not use a hand bone" )
+		end,
+		GetBoneMatrix = function()
+			error( "third-person rifle placement must not read a hand bone matrix" )
+		end,
 	}
-	if useAttachment then
-		owner.LookupAttachment = function( self, name )
-			assert( name == "anim_attachment_RH", "fallback grip uses the right hand" )
-			return 1
-		end
-		owner.GetAttachment = function() return { Pos = pos, Ang = handAng } end
-	else
-		owner.LookupBone = function( self, name )
-			assert( name == "ValveBiped.Bip01_R_Hand", "third-person grip uses the right hand bone" )
-			return 31
-		end
-		owner.GetBoneMatrix = function( self, bone )
-			assert( bone == 31, "the hand matrix comes from the right hand bone" )
-			return {
-				GetTranslation = function() return pos end,
-				GetAngles = function() return handAng end,
-			}
-		end
-	end
-	return owner
 end
 
--- A chest-height hand near the anchor keeps the grip in the fist.
+-- A chest-height attachment near the shoulder anchor keeps the grip in the
+-- fist and supplies the position directly, without wrist-axis offsets.
 local chestHand = shoulderGrip + aimVector * 3
-local chestGrip = gripFromHand( chestHand )
 local chestWeapon = makeWeapon( ownerWithHand( chestHand ) )
 chestWeapon:DrawWorldModel( 0 )
 assert( chestWeapon.drew, "third-person world model is drawn" )
-assert( nearVec( chestWeapon.originDuringDraw, chestGrip + aimVector * 18 + aim:Up() * 4 ),
-	"a chest-height hand holds the grip" )
+assert( nearVec( chestWeapon.originDuringDraw, chestHand + aimVector * 18 + aim:Up() * 4 ),
+	"the actual right-hand attachment holds the rifle grip" )
 
--- Models without the hand bone use the attachment with the same palm offset.
-local fallbackWeapon = makeWeapon( ownerWithHand( chestHand, true ) )
-fallbackWeapon:DrawWorldModel( 0 )
-assert( nearVec( fallbackWeapon.originDuringDraw, chestGrip + aimVector * 18 + aim:Up() * 4 ),
-	"the attachment fallback uses the same palm placement" )
-
--- A hip-height hand must not drag the rifle down with it.
+-- An attachment at hip height must not drag the long rifle through the waist.
 local hipHand = shoulderGrip - aim:Up() * 20
 local hipWeapon = makeWeapon( ownerWithHand( hipHand ) )
 hipWeapon:DrawWorldModel( 0 )
 local shoulderOrigin = shoulderGrip + aimVector * 18 + aim:Up() * 4
 assert( nearVec( hipWeapon.originDuringDraw, shoulderOrigin ),
-	"a hip-height hand falls back to the shoulder anchor" )
+	"a hip-height attachment falls back to the shoulder anchor" )
 assert( hipWeapon.originDuringDraw.z > hipHand.z + 12,
 	"the rifle stays at shoulder height instead of following the hip" )
+
+-- Models without the right-hand attachment use the same safe shoulder
+-- fallback rather than guessing a position from a bone.
+local missingAttachmentWeapon = makeWeapon( ownerWithHand( chestHand, false ) )
+missingAttachmentWeapon:DrawWorldModel( 0 )
+assert( nearVec( missingAttachmentWeapon.originDuringDraw, shoulderOrigin ),
+	"missing right-hand attachment falls back to the shoulder anchor" )
 
 assert( nearVec( chestWeapon.anglesDuringDraw:Forward(), aimVector * -1 ),
 	"the rifle's stock points away from the aim" )
