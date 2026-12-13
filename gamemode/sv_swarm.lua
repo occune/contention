@@ -48,6 +48,29 @@ function CON.Swarm.Cleanup()
 	CON.Swarm.scans = {}
 end
 
+-- Per-crab variety (build 243 request): every crab that leaves the shell
+-- rolls its own class, so one shell can carry a mix.
+local SWARM_CRAB_ROLL = {
+	{ class = "npc_headcrab", weight = 5 },
+	{ class = "npc_headcrab_fast", weight = 3 },
+	{ class = "npc_headcrab_black", weight = 2 },
+}
+local function RollCrabClass()
+	local total = 0
+	for _, e in ipairs( SWARM_CRAB_ROLL ) do total = total + e.weight end
+	local pick = math.random() * total
+	for _, e in ipairs( SWARM_CRAB_ROLL ) do
+		pick = pick - e.weight
+		if pick <= 0 then return e.class end
+	end
+	return SWARM_CRAB_ROLL[ 1 ].class
+end
+CON.Swarm.RollCrabClass = RollCrabClass
+
+function CON.Swarm.Saturated()
+	return CON.Swarm.CountAlive() + SWARM_HEADCRABS > SWARM_MAX_ALIVE
+end
+
 function CON.Swarm.CountAlive()
 	for i = #CON.Swarm.active, 1, -1 do
 		if not IsValid( CON.Swarm.active[ i ].ent ) then
@@ -119,7 +142,6 @@ end
 -- installation. It releases the crab to the ground ring when the cycle
 -- completes, or when the stall guard fires. Every outcome then returns to
 -- the old replacement behavior.
-local SHELL_CRAWL_SLACK = 2.0	-- stall guard: sequence window + this many seconds
 local SHELL_CRAWL_ATT = "headcrab"	-- the hull's crab attachment (the source's own)
 local SHELL_CRAWL = {}	-- probe results keyed by the crab's model (variants differ)
 
@@ -152,106 +174,120 @@ local function ProbeCrawlSequences( crab, model )
 	return found
 end
 
--- A refund crab's walk-out is released to the ground ring when the crawl
--- sequence completes. The stall guard also releases it when the cycle never
--- advances. A crab can therefore never stay inside the hull forever.
+-- THE CLIMB-OUT (build 243 request: "make headcrabs climb out of the shell,
+-- right now they just spawn close to the shell"). The replacement crab starts
+-- inside the landed shell at its hatch, climbs up to the lip, then hops in an
+-- arc to its ground spot. Lua drives the position on a parked AI
+-- (`MOVETYPE_NONE`, `NPC_STATE_SCRIPT`), so nothing depends on the engine
+-- canister schedule that crashed in build 120. The canister crawl sequence
+-- plays during the climb when the model has one, the run cycle otherwise.
+local CLIMB_TIME = 0.9	-- inside the hull up to the lip
+local HOP_TIME = 0.6	-- lip to the ground ring
+local HOP_HEIGHT = 36
+
 local function SwarmCrawlRelease( entry, now, dt )
 	local crab = entry.ent
 	if not IsValid( crab ) then return end
+	local c = entry.crawl
+	local t = now - c.started
 
-	-- drive the cycle ourselves: without a schedule the engine may never
-	-- advance the pose (the 117 stall), so the walk is OUR clock
-	local cycle = crab.GetCycle and crab:GetCycle() or 0
-	local nextCycle = cycle
-	if crab.SetCycle and entry.crawl.dur and entry.crawl.dur > 0 then
-		nextCycle = math.min( 1, cycle + dt / entry.crawl.dur )
-		crab:SetCycle( nextCycle )
+	if crab.SetCycle and crab.GetCycle and c.dur and c.dur > 0 then
+		crab:SetCycle( math.min( 1, crab:GetCycle() + dt / c.dur ) )
 	end
-	if nextCycle < 0.95 and now < entry.crawl.deadline then return end
 
-	local stalled = nextCycle < 0.95
+	if t < CLIMB_TIME then
+		crab:SetPos( LerpVector( t / CLIMB_TIME, c.inside, c.lip ) )
+		return
+	end
+	if t < CLIMB_TIME + HOP_TIME then
+		local f = ( t - CLIMB_TIME ) / HOP_TIME
+		local p = LerpVector( f, c.lip, c.ground )
+		p.z = p.z + math.sin( f * math.pi ) * HOP_HEIGHT
+		crab:SetPos( p )
+		return
+	end
+
+	crab:SetPos( c.ground )
+	if MOVETYPE_STEP then crab:SetMoveType( MOVETYPE_STEP ) end
 	crab:SetNPCState( NPC_STATE_IDLE )
-	crab:SetParent( nil )
-	crab:SetPos( entry.crawl.ground + Vector( 0, 0, 8 ) )
-	if entry.crawl.yaw then
-		crab:SetAngles( Angle( 0, entry.crawl.yaw, 0 ) )
-	end
 	entry.crawl = nil
-	print( stalled
-		and ( "[Contention] crawl-out stalled (" .. crab:GetClass()
-			.. ") - stall guard released the crab to the ground ring." )
-		or ( "[Contention] crab released from the hull after the crawl-out ("
-			.. crab:GetClass() .. ")." ) )
+end
+
+-- The shell a crab belongs to: the engine birth's parent when present,
+-- otherwise the nearest project shell to the mark.
+local function ShellFor( engineCrab, entry )
+	local hull = engineCrab.GetParent and engineCrab:GetParent() or nil
+	if IsValid( hull ) then return hull end
+	local best, bestDist = nil, 300 * 300
+	for _, c in ipairs( ents.FindByClass( "env_headcrabcanister" ) ) do
+		if c.GetNWInt and c:GetNWInt( "con_owner", 0 ) ~= 0 then
+			local d = c:GetPos():DistToSqr( entry.at )
+			if d < bestDist then best, bestDist = c, d end
+		end
+	end
+	return best
 end
 
 local function ReplacePinnedCrab( engineCrab, entry )
-	local class = engineCrab:GetClass() or "npc_headcrab"
+	local class = RollCrabClass()
 	local yaw = math.random( 0, 359 )
-	local spot = entry.at + Vector(
+	local hull = ShellFor( engineCrab, entry )
+	local base = IsValid( hull ) and hull:GetPos() or entry.at
+	local spot = base + Vector(
 		math.cos( math.rad( yaw ) ) * 90, math.sin( math.rad( yaw ) ) * 90, 0 )
 	local ground = util.TraceLine( {
 		start = spot + Vector( 0, 0, 256 ),
 		endpos = spot + Vector( 0, 0, -256 ),
 		mask = MASK_SOLID_BRUSHONLY,
 	} )
-
-	-- the engine birth's parent IS the landed canister hull
-	local hull = engineCrab.GetParent and engineCrab:GetParent() or nil
+	local groundPos = ( ground.Hit and ground.HitPos or spot ) + Vector( 0, 0, 8 )
 
 	local crab = ents.Create( class )
 	if not IsValid( crab ) then
-		print( "[Contention] canister crab (" .. class .. ") could not be refunded - the embryo is lost (shortage, not a crash)." )
+		print( "[Contention] canister crab (" .. class .. ") could not be created - the embryo is lost (shortage, not a crash)." )
 		return nil
 	end
 
-	-- Use the safe default first: born at the ring, fully spawned. The probe
-	-- must run on a spawned crab. A new create has no model, `GetModel()`
-	-- returns nil, and GMod's `tostring` throws on nil ("value expected", the
-	-- build 122 console record). The re-parent to the hatch below occurs on
-	-- this same server frame, so no position pop is visible.
-	crab:SetPos( ground.HitPos + Vector( 0, 0, 8 ) )
+	-- The hatch: the hull's own crab attachment (the engine birth perch).
+	local hatch
+	if IsValid( hull ) then
+		local attId = hull.LookupAttachment and hull:LookupAttachment( SHELL_CRAWL_ATT ) or 0
+		local att = attId and attId > 0 and hull:GetAttachment( attId ) or nil
+		hatch = att and att.Pos or ( hull:WorldSpaceCenter() + Vector( 0, 0, 16 ) )
+	else
+		hatch = groundPos + Vector( 0, 0, 24 )
+	end
+	local inside = hatch - Vector( 0, 0, 18 )
+	local lip = hatch + Vector( 0, 0, 14 )
+
+	crab:SetPos( inside )
+	crab:SetAngles( Angle( 0, yaw, 0 ) )
 	crab:Spawn()
 	crab:Activate()
+	crab:SetMoveType( MOVETYPE_NONE )
+	crab:SetNPCState( NPC_STATE_SCRIPT )
 
-	-- The walk-out: re-parent to the hatch, park the AI, and play the real
-	-- canister crawl. The probe is keyed by model because the variant roll
-	-- sends normal, fast, and poison crabs (different models) through this
-	-- code.
-	local crawlData = nil
-	if IsValid( hull ) then
-		local attId = hull.LookupAttachment
-			and hull:LookupAttachment( SHELL_CRAWL_ATT ) or 0
-		if attId and attId > 0 then
-			local model = crab.GetModel and crab:GetModel() or "unknown"
-			if SHELL_CRAWL[ model ] == nil then
-				SHELL_CRAWL[ model ] = ProbeCrawlSequences( crab, model )
-			end
-			local pool = SHELL_CRAWL[ model ]
-			if istable( pool ) and #pool > 0 then
-				local seq = pool[ math.random( #pool ) ]
-				local seqId = crab.LookupSequence
-					and crab:LookupSequence( seq ) or 0
-				if seqId and seqId > 0 then
-					crab:SetParent( hull, attId )
-					crab:SetLocalPos( vector_origin )
-					crab:SetLocalAngles( angle_zero )
-					crab:SetNPCState( NPC_STATE_SCRIPT )
-					crab:ResetSequence( seqId )
-					local dur = crab.SequenceDuration
-						and crab:SequenceDuration( seqId ) or 2.0
-					crawlData = { ground = ground.HitPos, yaw = yaw, dur = dur,
-						deadline = CurTime() + dur + SHELL_CRAWL_SLACK }
-					print( "[Contention] canister crab crawl-out playing ("
-						.. class .. "; sequence " .. seq .. ")." )
-				end
-			end
-		end
+	-- A spawned crab has its model; the probe runs once per model.
+	local model = crab.GetModel and crab:GetModel() or "unknown"
+	if SHELL_CRAWL[ model ] == nil then
+		SHELL_CRAWL[ model ] = ProbeCrawlSequences( crab, model )
+	end
+	local pool = SHELL_CRAWL[ model ]
+	local seqId
+	if istable( pool ) and #pool > 0 and crab.LookupSequence then
+		seqId = crab:LookupSequence( pool[ math.random( #pool ) ] )
+	end
+	if ( not seqId or seqId <= 0 ) and crab.SelectWeightedSequence and ACT_RUN then
+		seqId = crab:SelectWeightedSequence( ACT_RUN )
+	end
+	local dur = 1
+	if seqId and seqId > 0 then
+		crab:ResetSequence( seqId )
+		dur = crab.SequenceDuration and crab:SequenceDuration( seqId ) or 1
 	end
 
 	engineCrab:Remove()
-	print( "[Contention] canister crab replaced at the hull (" .. class
-		.. ") - pinned-crawl record." )
-	return crab, crawlData
+	return crab, { started = CurTime(), inside = inside, lip = lip, ground = groundPos, dur = dur }
 end
 
 -- The team assignment collector runs per frame while windows exist. The
@@ -286,11 +322,9 @@ hook.Add( "Think", "contention_swarm_signon", function()
 					-- dereference `GetMoveParent()`). The birth is refunded
 					-- instead. See the replacement note above
 					-- `ReplacePinnedCrab`.
-					local parent = ent.GetParent and ent:GetParent() or nil
-					local tagged, crawlData = ent, nil
-					if IsValid( parent ) then
-						tagged, crawlData = ReplacePinnedCrab( ent, entry )
-					end
+					-- Every birth is replaced: the replacement rolls its
+					-- own class and climbs out of the shell.
+					local tagged, crawlData = ReplacePinnedCrab( ent, entry )
 					if tagged ~= nil then
 						tagged:SetNWInt( "con_owner", entry.team )
 						tagged:SetNWEntity( "con_caller", entry.caller )

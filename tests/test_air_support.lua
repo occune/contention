@@ -183,8 +183,10 @@ gunship.GetEnemy = function() return followTarget end
 local patrolsBeforeFollow = #gunship.fires
 now = now + 1.1
 hooks.Think()
-assert( entry.followGoal and entry.followGoal.x == 2000 and entry.followGoal.z == 900,
-	"called-in gunship chooses a station above a distant enemy" )
+-- The station stays on a leash around the call point (1500 units), so the
+-- enemy at 2000 units pulls the station only to the leash edge.
+assert( entry.followGoal and entry.followGoal.x == 1500 and entry.followGoal.z == 900,
+	"called-in gunship chooses a station toward a distant enemy, within its leash" )
 assert( gunship.saveValues.m_vecDesiredPosition == entry.followGoal,
 	"called-in gunship re-anchors its desired position on the enemy" )
 assert( #gunship.fires == patrolsBeforeFollow + 1 and gunship.fires[ #gunship.fires ][ 1 ] == "StartPatrol",
@@ -194,10 +196,19 @@ hooks.Think()
 assert( #gunship.fires == patrolsBeforeFollow + 1,
 	"called-in gunship does not restart patrol for an unchanged goal" )
 
--- Expiry removes the gunship cleanly.
+-- Expiry: the gunship turns neutral and flies away, then despawns. It no
+-- longer counts as the team's active gunship once it is leaving.
 now = entry.expires
 hooks.Think()
-assert( gunship.removed and #CON.AirSupport.active == 0 )
+assert( entry.leaving and not gunship.removed, "expired gunship flies away instead of exploding" )
+assert( not CON.AirSupport.TeamBusy( entry.team ), "a leaving gunship frees the team's call" )
+for _ = 1, 200 do
+	if gunship.removed then break end
+	now = now + 0.1
+	hooks.Think()
+end
+assert( gunship.removed and #CON.AirSupport.active == 0, "leaving gunship despawns" )
+assert( not CON.AirSupport.BotCanCall( entry.team ), "bots wait after a gunship leaves" )
 
 -- Blocked sky fallback: spawns directly on station with native MoveType and StartPatrol.
 blockedAll = true

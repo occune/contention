@@ -4,6 +4,7 @@ local a=assert(s:find('local CANNON_HEAT_PER_SHOT',1,true)); local b=assert(s:fi
 local c=assert(s:find('function ENT:UpdateCannonHeat(',b,true)); local d=assert(s:find('function ENT:FireCannon(',c,true))
 local weaponStart=assert(s:find('\t-- Weapons: the pilot',b,true)); local weaponEnd=assert(s:find('\n\treturn true\nend',weaponStart,true))
 ENT={}; IN_ATTACK=1; IN_ATTACK2=2
+Vector=function(x,y,z) return {x=x,y=y,z=z} end
 local CANNON_WAVS={ 'cannon.wav' }
 function IsValid(e) return type(e)=='table' and not e.invalid end
 assert(loadstring('local CANNON_WAVS={"cannon.wav"}\n'..s:sub(a,b-1)..s:sub(c,d-1)))()
@@ -25,11 +26,14 @@ h.cannonHeat=0.8; h:UpdateCannonHeat(nil,lockedUntil+1.1,1); assert(math.abs(h.c
 h.fireOK=false; gunner.attack=true; h.nextShot=0; h:UpdateCannonHeat(gunner,lockedUntil+2,0); assert(math.abs(h.cannonHeat-0.55)<0.0001,'failed shot adds no heat')
 -- Exercise the actual Think weapon dispatch while the primary is locked.
 local dispatch=assert(loadstring('return function(self,pilot,gunner,now,dt)\n'..s:sub(weaponStart,weaponEnd-1)..'\nend'))()
-h.cannonHeat=1; h.cannonLockedUntil=100; h.nextRocket=0; h.nextBomb=0; h.nextShot=0; h.fireOK=true
-local prior=h.shots; h.bombs=0; h.rockets=0
-function h:DropBomb() self.bombs=self.bombs+1 end
+h.cannonHeat=1; h.cannonLockedUntil=100; h.nextRocket=0; h.nextTV=0; h.nextShot=0; h.fireOK=true
+local prior=h.shots; h.tvShots=0; h.rockets=0
+function h:FireTVMissile() self.tvShots=self.tvShots+1 end
+function h:UpdateTVMissile() end
 function h:FireRocket() self.rockets=self.rockets+1 end
 local both={Alive=function() return true end,KeyDown=function() return true end,GetVehicle=function() return pod end}
 dispatch(h,both,both,50,0.1)
-assert(h.shots==prior and h.bombs==1 and h.rockets==1,'heat lock must not block bombs or pilot rockets')
+assert(h.shots==prior and h.tvShots==1 and h.rockets==1,'heat lock must not block the TV missile or pilot rockets')
+h.tvMissile={}; dispatch(h,both,both,51,0.1)
+assert(h.tvShots==1,'only one TV missile flies at a time')
 print('Helicopter gunner heat, lockout, seat transitions and cooling passed')

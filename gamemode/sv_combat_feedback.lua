@@ -68,7 +68,7 @@ end
 
 local names = {
 	contention_smg = "SMG", contention_ar2 = "AR2", contention_shotgun = "Shotgun",
-	contention_sniper = "Sniper", contention_rpg = "RPG", weapon_pistol = "Pistol",
+	contention_sniper = "Sniper", contention_rpg = "RPG", weapon_rpg = "Laser RPG", weapon_pistol = "Pistol",
 	weapon_crossbow = "Crossbow", crossbow_bolt = "Crossbow", weapon_frag = "Grenade",
 	npc_grenade_frag = "Grenade", rpg_missile = "RPG",
 	weapon_slam = "SLAM", npc_tripmine = "SLAM", npc_satchel = "SLAM",

@@ -109,12 +109,12 @@ Both teams use the same four player classes.
 |---|---|---|
 | Assault | Contention submachine gun, stock medical kit, stimulant | Heals teammates. |
 | Support | Contention AR2 and ammunition pack. Resistance adds bugbait; Combine picks a gunship call or a headcrab shell. | Resupply, air support, or antlion support. |
-| Engineer | Contention submachine gun or Contention shotgun, welding tool, RPG, turret kit | Repairs vehicles and turrets. Fires rockets at vehicles and gunships. Deploys a turret. |
-| Sniper | Combine: Contention sniper rifle (circular scope, blue laser sight). Resistance: crossbow with the same 42 shots as the sniper rifle. Respawn beacon kit and HL2 SLAM. | Long-range fire, a temporary team spawn point and explosive traps. |
+| Engineer | Contention submachine gun or Contention shotgun, welding tool, RPG or laser-guided RPG, turret kit | Repairs vehicles and turrets. Fires rockets at vehicles and gunships. Deploys a turret. |
+| Sniper | Combine: Contention sniper rifle (circular scope, blue laser sight). Resistance: crossbow with the same 42 shots as the sniper rifle. Respawn beacon kit and HL2 SLAM (5 charges). | Long-range fire, a temporary team spawn point and explosive traps. |
 
 All player classes also carry a pistol and a fragmentation grenade. The Combine Engineer uses the Combine shotgunner player skin.
 
-The turret kit, ammunition pack, and respawn beacon kit use the stock Half-Life 2 SLAM holding pose. The beacon is carried as a citizen radio and the ammunition pack as a supply crate. The deployed beacon also uses the citizen radio model and plays looping radio chatter that both teams can hear. The first-person Combine sniper rifle is held by your team's c_ hands. The Combine Sniper uses the HL2 Combine sniper world model in both the world and first person, and projects HL2's blue sniper laser from the blue targeting lens on the rifle to the aim point, and every player sees it in first and third person. The first-person beam is replaced by a fixed-size 32 px laser dot while scoped, and the dot stays visible while the FOV returns after a zoom-out, reload or deploy, so the lens never flashes and the zoom never magnifies the beam. The Resistance Sniper carries HL2's stock crossbow, and the HUD lists it as weapon key 1.
+The turret kit, ammunition pack, and respawn beacon kit use the stock Half-Life 2 SLAM holding pose. The beacon is carried as a citizen radio and the ammunition pack as a supply crate. The placed ammunition pack is the breakable HL2 ammunition crate, and teammates walk through it. The deployed beacon also uses the citizen radio model and plays looping radio chatter that both teams can hear. The first-person Combine sniper rifle is held by your team's c_ hands. The Combine Sniper uses the HL2 Combine sniper world model in both the world and first person, and projects HL2's blue sniper laser from the blue targeting lens on the rifle to the aim point, and every player sees it in first and third person. The first-person beam is replaced by a fixed-size 32 px laser dot while scoped, and the dot stays visible while the FOV returns after a zoom-out, reload or deploy, so the lens never flashes and the zoom never magnifies the beam. The Resistance Sniper carries HL2's stock crossbow, and the HUD lists it as weapon key 1.
 
 The HUD orders carried weapons as primary, pistol, gadgets, then grenade, so the stock crossbow keeps the primary key even though the engine files it under the launcher bucket. Number keys and the mouse wheel switch directly; the HUD does not open a weapon selection menu and ignores the engine's `hud_fastswitch` setting.
 
@@ -132,17 +132,23 @@ Each team has elite classes. The Combine can select Elite Soldier. The Resistanc
 
 Select a standard class to cancel a pending elite selection. A team switch also cancels it. Elite classes are not part of the four standard class rows.
 
-Support always carries an ammunition pack. Combine Support picks either a gunship smoke call or a headcrab shell in the deploy menu; Resistance carries bugbait. The turret kit belongs to the Engineer class.
+Support always carries an ammunition pack. Combine Support picks either a gunship smoke call or a headcrab shell in the deploy menu EQUIPMENT row; Resistance carries bugbait. The turret kit belongs to the Engineer class. Engineers pick the Contention RPG or the stock Half-Life 2 laser-guided RPG in the same row. Both carry the same rocket count. The laser-guided rocket follows the laser dot while you hold the aim on the target.
+
+Headcrab shell is a Combine support item. Throw the smoke grenade at the target. The shell lands on the smoke six seconds after it pops. Headcrabs climb out of the shell one by one, and each crab is a random normal, fast or poison headcrab. The item is consumed when thrown.
 
 Bugbait is a Resistance support item. Throw it to summon three antlions that emerge from the ground near its impact. The antlions are friendly to the Resistance and hostile to the Combine. They expire after 90 seconds. The team limit is 12 active antlions.
 
-Gunship call is a Combine support item. Throw the smoke grenade at the target. It lands, emits a rising grey marker plume with a small orange flare at the canister. The gunship arrives ten seconds after the smoke starts. The item is consumed when thrown.
+Gunship call is a Combine support item. Throw the smoke grenade at the target. It lands, emits a rising grey marker plume with a small orange flare at the canister. The gunship arrives ten seconds after the smoke starts. It stays within 1500 units of the call point and flies back if it is dragged farther. When its time is up, it flies away and despawns. A team can have one called gunship at a time. The item is consumed when thrown.
 
-The ammunition pack resupplies nearby teammates when they need ammunition. Enemy damage can destroy it, while friendly damage is ignored.
+The ammunition pack resupplies nearby teammates when they need ammunition.
 
-F4 opens the deploy menu. The menu contains the standard class selection, the elite class selection, the Battle Point total, and the spawn point selection. If you change your player class while alive, the change applies on respawn. The menu also has a team-switch button. A team switch respawns you on the other team.
+A deployed turret that is knocked over must be set back on its legs within 45 seconds, or it is destroyed. Bots do not shoot knocked-over turrets. Enemy damage can destroy it, while friendly damage is ignored.
+
+F4 opens the deploy menu. The menu contains the standard class selection, the elite class selection, the Battle Point total, and the spawn point selection. Hover or select a spawn row to see a live preview of its surroundings. If you change your player class while alive, the change applies on respawn. The menu also has a team-switch button. A team switch respawns you on the other team.
 
 **Spawn availability:** A fixed-team spawn point belongs to that team. A neutral spawn point binds to the nearest capture point within range and belongs to that point's owner. An unclaimed neutral spawn point is open ground, and either team can use it as a last resort. Editor test maps with only spawn points deploy there. The F4 deploy menu lists these spawn points as "Open ground spawn".
+
+**Spawn safety:** A squad mate who took damage in the last six seconds is listed as "under fire" and you cannot spawn on them. An owned point that the enemy is retaking is listed as "contested". You spawn near it, outside the capture radius on open floor, not on the point itself.
 
 The F4 list is server-driven, so a marker that you place in the editor appears immediately. If no Contention spawn is available, the engine spawn applies. The server separates nearby spawn positions and logs a warning if it cannot guarantee separation.
 
@@ -153,8 +159,8 @@ The `con_deploy` console command opens the same menu if you rebound F4.
 | Vehicle | Team | Seats | Notes |
 |---|---|---|---|
 | Jeep (Tau Cannon) | Resistance | 1 (driver) | Driver: left-click fires. Hold right-click to charge. Release to fire. |
-| Combine APC | Combine | 5 (driver, gunner, 3 passengers) | Driver moves the vehicle. Gunner fires the top pulse turret and rockets. Press 1-5 to swap seats. |
-| Combat helicopter | Both | 2 (pilot, gunner) | Pilot: WASD thrust, jump or duck for altitude, left-click rockets. Gunner: pulse cannon and belly bombs. A solo pilot can drop bombs. |
+| Combine APC | Combine | 5 (driver, gunner, 3 passengers) | Driver moves the vehicle. Gunner fires the top pulse turret and rockets. Driver and gunner see from first person. Press 1-5 to swap seats. |
+| Combat helicopter | Both | 2 (pilot, gunner) | Pilot: WASD thrust, jump or duck for altitude, left-click rockets. Gunner: pulse cannon and a TV-guided missile. |
 
 Place vehicle spawn points in the editor. A destroyed vehicle respawns after a delay.
 
@@ -166,13 +172,17 @@ The jeep uses `scripts/vehicles/jeep.txt` when it is available and Garry's Mod's
 
 **Entering:** Press E while you stand at the vehicle. E on the jeep seats you as the driver. E on an APC or helicopter body routes to the first free seat in order. A full vehicle sends a chat message.
 
-**Seated:** APC occupants and the helicopter pilot get a third-person orbit camera with free mouse look. The helicopter gunner gets a first-person view from the cannon mount. The mode hides the helicopter hull only for that gunner's view. The hull cannot obstruct the sight.
+**Seated:** APC passengers and the helicopter pilot get a third-person orbit camera with free mouse look. The APC driver sees from the cab. The APC gunner sees from the turret with a simple reticle HUD. The helicopter gunner gets a first-person view from the cannon mount. The mode hides the helicopter hull only for that gunner's view. The hull cannot obstruct the sight.
 
 The cannon and camera follow the visible turret traverse. The traverse limit is 40 degrees left or right, 20 degrees up, and 90 degrees down relative to the hull. The main and tail rotors animate as the rotor spools up and down.
 
 Press the number key for a free seat. The APC uses keys 1-5. The helicopter uses keys 1-2. Press E to exit. The server moves you outside the hull. You do not reappear inside the physics mesh.
 
-The helicopter gunner cannon has an APC-style heat gauge. Sustained fire can overheat the cannon and lock it while it vents. Bombs and pilot weapons remain available. A seat change does not reset the heat.
+The helicopter gunner cannon has an APC-style heat gauge. Sustained fire can overheat the cannon and lock it while it vents. The TV missile and pilot weapons remain available. A seat change does not reset the heat.
+
+The helicopter gunner fires a TV-guided missile with right-click. The view switches to the missile camera, and the mouse steers the missile until it hits or runs out of fuel after 12 seconds. The next missile is ready 8 seconds after the last one ends.
+
+A helicopter that takes no damage for 45 seconds repairs itself slowly while it is not on fire.
 
 The vehicle HUD lists numbered seats as free, occupied, or unavailable. It marks your seat. Directional reticles for armed seats are off by default. Set the client console variable `con_vehicle_crosshair 1` to enable them. Set it to `0` to hide them. The reticles show the aim direction. They do not show the exact impact point of an offset muzzle, spread, or rockets.
 

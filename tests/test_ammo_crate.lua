@@ -14,10 +14,11 @@ ENT={}; dofile('gamemode/entities/contention_ammo_crate.lua')
 local crate=setmetatable({nw={}},{__index=ENT})
 function crate:SetModel(m) self.model=m end; function crate:SetMoveType() end; function crate:SetSolid() end
 function crate:OBBMins() return {} end; function crate:OBBMaxs() return {} end; function crate:SetCollisionBounds() end
-function crate:SetUseType() end; function crate:SetNWInt(k,v) self.nw[k]=v end; function crate:GetNWInt(k,d) return self.nw[k] or d end
+function crate:SetUseType() end; function crate:SetCustomCollisionCheck(v) self.customCollision=v end; function crate:SetNWInt(k,v) self.nw[k]=v end; function crate:GetNWInt(k,d) return self.nw[k] or d end
 function crate:GetPos() return position end; function crate:Remove() self.invalid=true end
 crate:Initialize(); crate:SetupForPlayer(friend)
-assert(crate.model=='models/items/ammocrate_smg1.mdl' and crate.health==100)
+assert(crate.model=='models/items/item_item_crate.mdl' and crate.health==100, 'ammo pack uses the breakable ammo crate model')
+assert(crate.customCollision==true, 'ammo pack opts into the friendly no-collide check')
 now=11; crate:Think(); assert(crate.uses==6 and not friend.sound, 'full ammo does not consume a use or play a sound')
 canRefill=true; now=12; crate:Think(); assert(crate.uses==5 and friend.sound=='items/ammo_pickup.wav', 'successful refill uses a one-shot pickup sound')
 now=13; crate:Use(friend); assert(crate.uses==5, 'cooldown prevents repeated use')

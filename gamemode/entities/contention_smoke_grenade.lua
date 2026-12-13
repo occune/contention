@@ -1,7 +1,9 @@
--- Combine gunship marker. The gunship call weapon throws this grenade. On
--- impact it settles, emits a rising grey smoke plume with a small orange
--- flare at the canister, and calls the gunship to that point. The call
--- arrives ten seconds after the smoke starts.
+-- Combine support marker. The gunship call and the headcrab shell weapons
+-- throw this grenade. On impact it settles, emits a rising grey smoke plume
+-- with a small orange flare at the canister, and calls the support to that
+-- point: the gunship arrives ten seconds after the smoke starts, the
+-- headcrab shell after `HeadcrabSmokeLandingDelay` seconds. The thrower sets
+-- the call kind in the `con_smoke_call` network string ("gunship" default).
 
 AddCSLuaFile()
 
@@ -69,6 +71,21 @@ function ENT:StartSmoke( pos )
 	self:SetNWBool( "con_smoking", true )
 
 	self:EmitSound( "weapons/smokegrenade/sg_explode.wav", 80, 100 )
+
+	if self:GetNWString( "con_smoke_call", "gunship" ) == "headcrab" then
+		if IsValid( owner ) and CON.Swarm and CON.Swarm.SpawnShell then
+			local delay = CON.GetConfig( "HeadcrabSmokeLandingDelay", 6 )
+			local marker = Vector( pos.x, pos.y, pos.z )
+			timer.Simple( delay, function()
+				if not IsValid( owner ) or ( owner.Team and owner:Team() ~= CON.TEAM_COMBINE ) then return end
+				CON.Swarm.SpawnShell( owner, marker )
+			end )
+			if CON.Bots and CON.Bots.SupportAction then
+				CON.Bots.SupportAction( owner, "headcrab", pos )
+			end
+		end
+		return
+	end
 
 	if IsValid( owner ) and CON.AirSupport and CON.AirSupport.SpawnGunship then
 		local delay = CON.GetConfig( "GunshipSmokeLandingDelay", 10 )

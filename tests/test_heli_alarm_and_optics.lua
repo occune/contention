@@ -101,6 +101,7 @@ local heli = setmetatable( {
 	SetNWBool = function( self, k, v ) self.nwBool[ k ] = v end,
 	GetNWBool = function( self, k, d ) return self.nwBool[ k ] or d end,
 	SetNWAngle = function( self, k, v ) self.nwAng[ k ] = v end,
+	GetNWBool = function( self, k, d ) return d end,
 	GetNWInt = function() return 0 end,
 	GetPos = function() return Vector( 0, 0, 200 ) end,
 	GetAngles = function() return Angle( 0, 0, 0 ) end,
@@ -137,7 +138,7 @@ local heli = setmetatable( {
 
 heli.aimYaw = 0; heli.aimPitch = 0; heli.visRoll = 0
 heli.nextShot = 0; heli.cannonHeat = 0; heli.cannonLockedUntil = 0
-heli.nextBomb = 0; heli.nextRocket = 0; heli.conGrounded = true
+heli.nextTV = 0; heli.nextRocket = 0; heli.conGrounded = true
 heli.conHadPilot = true; heli.conOccupiedUntil = 0
 
 -- Full HP: no alarms.
@@ -208,6 +209,7 @@ local body = {
 	LocalToWorld = function( _, p ) return p end,
 	WorldToLocalAngles = function( _, a ) return a end,
 	GetNWFloat = function( _, k, d ) return k == "con_vhp" and 400 or d end,
+	GetNWBool = function( _, k, d ) return d end,
 }
 local gunnerSeat = {
 	GetNWEntity = function() return body end,

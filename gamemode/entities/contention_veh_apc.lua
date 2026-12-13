@@ -202,6 +202,8 @@ net.Receive( "contention_setvehaim", function( _, ply )
 	local received = net.ReadAngle()
 	if IsValid( parent ) and parent:GetClass() == "contention_veh_heli"
 		and seat:GetNWString( "con_role", "" ) == "gunner" then
+		-- The TV-guided missile steers with the unclamped camera angle.
+		seat.con_tvaim = Angle( received.p, received.y, 0 )
 		received = CON.ClampHeliGunnerAim( parent, received )
 	end
 	seat.con_aim = received
@@ -450,6 +452,9 @@ function ENT:Think()
 	if gunner:KeyDown( IN_ATTACK2 ) and now >= self.nextRocket then
 		self.nextRocket = now + 4.5
 		self:LaunchRocket( gunner )
+		-- The gunner HUD shows the rocket cooldown from the firing pod.
+		local firingPod = gunner:GetVehicle()
+		if IsValid( firingPod ) then firingPod:SetNWFloat( "con_apc_rockett", self.nextRocket ) end
 	end
 
 	-- HEAT NETWORK STATE (client bar): the value is stored on the gunner's own
@@ -802,11 +807,95 @@ hook.Add( "PreDrawOpaqueRenderables", "contention_apc_gunrig", function( bDepth,
 	end
 end )
 
--- Third-person orbit for every occupant (engine driver + passengers): the
--- shared CON.VehicleOrbitView (sh_util CLIENT block) carries the camera,
--- the anti-clip trace and the con_aim uplink.
+-- Seat views (build 243 request): the driver and the gunner look in first
+-- person; the passengers keep the shared third-person orbit
+-- (`CON.VehicleOrbitView`, sh_util CLIENT block). Every view runs the same
+-- smoothed aim and `con_aim` uplink (`CON.VehicleViewAim`), so the turret
+-- still follows the gunner's camera.
+local GUNNER_EYE = Vector( 0, 28, 118 )	-- above the turret top bar (MUZZLE)
+local DRIVER_EYE_FALLBACK = Vector( 24, 62, 92 )
+
+local function apcSeatInfo( ply )
+	local seat = IsValid( ply ) and ply:GetVehicle() or nil
+	if not IsValid( seat ) then return nil end
+	local stub = seat.GetNWEntity and seat:GetNWEntity( "CombineVehicleParent" ) or nil
+	if not IsValid( stub ) or stub:GetClass() ~= "contention_veh_apc" then return nil end
+	local role
+	if seat:GetClass() == "prop_vehicle_apc" then
+		role = "driver"
+	elseif seat:GetNWString( "con_role", "" ) == "gunner" or seat:GetNWFloat( "con_seatnum", 0 ) == 2 then
+		role = "gunner"
+	else
+		role = "passenger"
+	end
+	local body = role == "driver" and seat or seat:GetParent()
+	if not IsValid( body ) then body = stub:GetParent() end
+	return seat, stub, body, role
+end
+CON.APCSeatInfo = apcSeatInfo
+
 hook.Add( "CalcView", "contention_apc_3rdperson", function( ply, pos, ang, fov )
-	return CON.VehicleOrbitView( ply, "contention_veh_apc", 250, 62, fov )
+	local seat, stub, body, role = apcSeatInfo( ply )
+	if not seat then return end
+	if role == "passenger" or not IsValid( body ) then
+		return CON.VehicleOrbitView( ply, "contention_veh_apc", 250, 62, fov )
+	end
+	local aim = CON.VehicleViewAim( ply, seat, stub )
+	local origin
+	if role == "driver" then
+		local att = body.LookupAttachment and body:LookupAttachment( "vehicle_driver_eyes" ) or 0
+		local data = att and att > 0 and body:GetAttachment( att ) or nil
+		origin = data and data.Pos or body:LocalToWorld( DRIVER_EYE_FALLBACK )
+	else
+		origin = body:LocalToWorld( GUNNER_EYE )
+	end
+	return { origin = origin, angles = aim, fov = fov, drawviewer = false }
+end )
+
+-- The local gunner's own hull would fill the first-person turret view; hide
+-- it for that viewer only. Every other viewer still renders the APC.
+local function hideHull() end
+hook.Add( "Think", "contention_apc_gunner_hull", function()
+	local _, _, gunnerBody, role = apcSeatInfo( LocalPlayer() )
+	local hidden = role == "gunner" and IsValid( gunnerBody ) and gunnerBody or nil
+	for _, body in ipairs( ents.FindByClass( "prop_vehicle_apc" ) ) do
+		if body == hidden then
+			if body.RenderOverride ~= hideHull then body.RenderOverride = hideHull end
+		elseif body.RenderOverride == hideHull then
+			body.RenderOverride = nil
+		end
+	end
+end )
+
+-- Basic gunner HUD (build 243): the helicopter gunner frame and reticle
+-- without telemetry or optics layers. Hull health and gun heat stay on the
+-- shared vehicle meters in cl_hud.
+hook.Add( "HUDPaint", "contention_apc_gunner_hud", function()
+	local lp = LocalPlayer()
+	if not IsValid( lp ) or not lp:Alive() or lp:GetNWBool( "con_editing", false ) then return end
+	local seat, _, _, role = apcSeatInfo( lp )
+	if role ~= "gunner" then return end
+	local w, h = ScrW(), ScrH()
+	local cx, cy = w / 2, h / 2
+	local hudCol = Color( 220, 245, 240, 230 )
+	local dimCol = Color( 220, 245, 240, 130 )
+
+	local m, arm = 36, 26
+	surface.SetDrawColor( dimCol )
+	surface.DrawLine( m, m, m + arm, m ); surface.DrawLine( m, m, m, m + arm )
+	surface.DrawLine( w - m, m, w - m - arm, m ); surface.DrawLine( w - m, m, w - m, m + arm )
+	surface.DrawLine( m, h - m, m + arm, h - m ); surface.DrawLine( m, h - m, m, h - m - arm )
+	surface.DrawLine( w - m, h - m, w - m - arm, h - m ); surface.DrawLine( w - m, h - m, w - m, h - m - arm )
+
+	surface.SetDrawColor( hudCol )
+	surface.DrawLine( cx - 18, cy, cx - 6, cy ); surface.DrawLine( cx + 6, cy, cx + 18, cy )
+	surface.DrawLine( cx, cy - 18, cx, cy - 6 ); surface.DrawLine( cx, cy + 6, cx, cy + 18 )
+
+	local lx, ly = 48, h * 0.30
+	draw.SimpleText( "AUTOCANNON  [LMB]", "DermaDefaultBold", lx, ly, hudCol, TEXT_ALIGN_LEFT )
+	local left = math.max( 0, seat:GetNWFloat( "con_apc_rockett", 0 ) - CurTime() )
+	draw.SimpleText( left > 0 and string.format( "ROCKET %.1fs", left ) or "ROCKET READY  [RMB]",
+		"DermaDefaultBold", lx, ly + 24, left > 0 and dimCol or hudCol, TEXT_ALIGN_LEFT )
 end )
 
 end -- CLIENT

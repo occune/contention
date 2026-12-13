@@ -46,6 +46,12 @@ function SWEP:PrimaryAttack()
 		CON.Chat( ply, "Air support already on station." )
 		return
 	end
+	-- Bots share one gunship per team and wait out a cooldown after the last
+	-- one is destroyed or leaves (build 243 report: bots called two at once).
+	if ply.IsBot and ply:IsBot() and CON.AirSupport.BotCanCall then
+		if not CON.AirSupport.BotCanCall( ply:Team() ) then return end
+		CON.AirSupport.ReserveCall( ply:Team() )
+	end
 
 	local smoke = ents.Create( "contention_smoke_grenade" )
 	if not IsValid( smoke ) then return end

@@ -371,12 +371,15 @@ if CLIENT then
 
         -- The same camera angles drive the APC and helicopter weapons on the
         -- server. Send once for each new seat session, even if the mouse has
-        -- not moved.
-        function CON.VehicleViewAim( ply, seat, body )
+        -- not moved. `free` drops the helicopter turret gimbal clamp; the
+        -- gunner steers the TV-guided missile with it.
+        function CON.VehicleViewAim( ply, seat, body, free )
                 local aim = ply:EyeAngles()
-                local heliGunner = body:GetClass() == "contention_veh_heli"
+                local heliGunner = not free and body:GetClass() == "contention_veh_heli"
                         and ( seat:GetNWString( "con_role", "" ) == "gunner" or seat:GetNWFloat( "con_seatnum", 0 ) == 2 )
-                if heliGunner then
+                if free then
+                        aim = Angle( math.Clamp( math.NormalizeAngle( aim.p ), -89, 89 ), aim.y, 0 )
+                elseif heliGunner then
                         aim = CON.ClampHeliGunnerAim( body, aim )
                 else
                         aim = Angle( math.Clamp( aim.p, -58, 62 ), aim.y, 0 )

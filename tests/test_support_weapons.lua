@@ -26,6 +26,7 @@ ents = {
   function ent:SetAngles(ang) self.ang = ang end
   function ent:SetOwner(owner) self.owner = owner end
   function ent:SetNWEntity(key, value) self.nw[key] = value end
+  function ent:SetNWString(key, value) self.nw[key] = value end
   function ent:SetNWInt(key, value) self.nw[key] = value end
   function ent:Spawn() self.spawned = true end
   function ent:Activate() self.activated = true end
@@ -89,14 +90,17 @@ assert(#voiced == 1 and voiced[1][1] == ply and voiced[1][2] == 'gunship',
 local shell = loadWeapon('gamemode/weapons/contention_headcrab_shell.lua')
 stripped = nil
 shell:PrimaryAttack()
-assert(launches.shell[1] == ply and launches.shell[2] == target and stripped == 'contention_headcrab_shell')
+-- The headcrab shell is a thrown smoke marker like the gunship call; the
+-- grenade itself calls the shell in when its smoke pops.
+assert(#created == 2 and created[2].cls == 'contention_smoke_grenade', 'headcrab shell throws a smoke grenade')
+assert(created[2].nw.con_smoke_call == 'headcrab', 'the smoke marks a headcrab strike')
+assert(created[2].owner == ply and created[2].velocity.y == 900, 'the marker is thrown at the aim')
+assert(stripped == 'contention_headcrab_shell', 'headcrab shell is consumed when thrown')
 assert(#voiced == 2 and voiced[2][1] == ply and voiced[2][2] == 'pod', 'headcrab shell call announces the pod')
-assert(#supportActions == 1 and supportActions[1].owner == ply
- and supportActions[1].action == 'headcrab' and supportActions[1].pos == target,
- 'spawned headcrab shell confirms the call at the shared support target')
+assert(launches.shell == nil and #supportActions == 0, 'the shell is not spawned until the smoke pops')
 created, launches, stripped, voiced = {}, {}, nil, {}
 CON.RequireTeam = function() return false end
 gunship:PrimaryAttack(); shell:PrimaryAttack()
 assert(#created == 0 and next(launches) == nil and stripped == nil and #voiced == 0, 'team gate prevents both launches')
-assert(#supportActions == 1, 'refused headcrab shell does not confirm a call')
+assert(#supportActions == 0, 'refused headcrab shell does not confirm a call')
 print('Gunship smoke and headcrab launch contracts passed')

@@ -1,5 +1,5 @@
 -- Air support ---------------------------------------------------------------
-CON.AirSupport = { active = {}, generation = 0 }
+CON.AirSupport = { active = {}, generation = 0, pending = {}, lastEnded = {}, reservedUntil = {} }
 
 if util and util.AddNetworkString then
 	util.AddNetworkString( "con_overwatch_vo" )
@@ -20,6 +20,22 @@ local FOLLOW_INTERVAL = 1.0
 local FOLLOW_GOAL_EPS = 256
 -- Do not try to follow an enemy into a room the gunship cannot fit through.
 local FOLLOW_MIN_CEILING = 500
+-- Leash (build 243 report: "gunship tends to fly away too far when engaging
+-- in a fight"). Follow stations stay within FOLLOW_LEASH of the call point.
+-- A gunship that the native chase AI drags past LEASH_RETURN is flown back
+-- to its station by the same corridor stepping as the fly-in.
+local FOLLOW_LEASH = 1500
+local LEASH_RETURN = 2100
+-- Departure (build 243: "make it fly away and despawn" instead of exploding
+-- at the end of its time on station): the gunship stops fighting, climbs
+-- and leaves along the longest clear corridor, then is removed quietly.
+local LEAVE_DIST = 4000
+local LEAVE_CLIMB = 500
+local LEAVE_MAX_TIME = 12
+-- Bots may only call one gunship per team at a time, and wait this long
+-- after their team's last gunship was destroyed or left.
+local BOT_CALL_COOLDOWN = 60
+local BOT_CALL_RESERVE = 20 -- a thrown smoke reserves the team call slot
 local HULL_MINS = Vector( -140, -140, -80 )
 local HULL_MAXS = Vector( 140, 140, 80 )
 
@@ -156,6 +172,15 @@ local function findFlyInRoute( caller, targetPos, maxDist )
 	return spawnPos, stationPos
 end
 
+local function clampToLeash( home, goal )
+	if not home then return goal end
+	local dx, dy = goal.x - home.x, goal.y - home.y
+	local d = math.sqrt( dx * dx + dy * dy )
+	if d <= FOLLOW_LEASH or d < 0.001 then return goal end
+	local k = FOLLOW_LEASH / d
+	return Vector( home.x + dx * k, home.y + dy * k, goal.z )
+end
+
 local function stepFlyIn( ent, curPos, targetPos, speed, dt )
 	local dist = flatDistance( curPos, targetPos )
 	if dist <= 0.001 or dt <= 0 then return dist, false end
@@ -195,6 +220,7 @@ local function followEnemy( entry, ent, now )
 	-- A target under a low roof is not worth chasing; the gunship cannot get
 	-- a firing angle through the ceiling either.
 	if goal.z - enemyPos.z < FOLLOW_MIN_CEILING then return end
+	goal = clampToLeash( entry.home, goal )
 	if entry.followGoal and flatDistance( entry.followGoal, goal ) <= FOLLOW_GOAL_EPS then return end
 
 	entry.followGoal = goal
@@ -213,6 +239,63 @@ function CON.AirSupport.Cleanup()
 		if IsValid( entry.ent ) then entry.ent:Remove() end
 	end
 	CON.AirSupport.active = {}
+	CON.AirSupport.pending = {}
+	CON.AirSupport.lastEnded = {}
+	CON.AirSupport.reservedUntil = {}
+end
+
+-- Team call gate for bots: one gunship per team (on station, inbound, or
+-- waiting on a thrown smoke) and a cooldown after the last one ended.
+function CON.AirSupport.TeamBusy( teamId )
+	for _, entry in ipairs( CON.AirSupport.active ) do
+		if entry.team == teamId and IsValid( entry.ent ) and not entry.leaving then return true end
+	end
+	if ( CON.AirSupport.pending[ teamId ] or 0 ) > 0 then return true end
+	return CurTime() < ( CON.AirSupport.reservedUntil[ teamId ] or 0 )
+end
+
+function CON.AirSupport.BotCanCall( teamId )
+	if CON.AirSupport.TeamBusy( teamId ) then return false end
+	local ended = CON.AirSupport.lastEnded[ teamId ]
+	return not ended or CurTime() >= ended + BOT_CALL_COOLDOWN
+end
+
+function CON.AirSupport.ReserveCall( teamId )
+	CON.AirSupport.reservedUntil[ teamId ] = CurTime() + BOT_CALL_RESERVE
+end
+
+local function markEnded( entry )
+	if entry.ended then return end
+	entry.ended = true
+	if entry.team then CON.AirSupport.lastEnded[ entry.team ] = CurTime() end
+end
+
+-- Stop fighting and pick an exit: the longest clear corridor away from the
+-- station, climbing as it goes.
+local function startLeaving( entry, ent, now )
+	entry.leaving = true
+	entry.leaveStarted = now
+	markEnded( entry )
+	if ent.AddEntityRelationship and player and player.GetAll then
+		for _, ply in ipairs( player.GetAll() ) do
+			ent:AddEntityRelationship( ply, D_NT, 99 )
+		end
+	end
+	if ent.SetEnemy then pcall( ent.SetEnemy, ent, NULL ) end
+	if ent.ClearEnemyMemory then ent:ClearEnemyMemory() end
+	local from = ent:GetPos()
+	local exitPos = findFlyInRoute( nil, entry.home or from, LEAVE_DIST )
+	if not exitPos or flatDistance( exitPos, from ) < FLY_IN_MIN then
+		exitPos = from + Vector( 0, 0, LEAVE_CLIMB * 2 )
+	else
+		exitPos = Vector( exitPos.x, exitPos.y, exitPos.z + LEAVE_CLIMB )
+	end
+	entry.exitPos = exitPos
+	if ent.SetMoveType and MOVETYPE_NONE then ent:SetMoveType( MOVETYPE_NONE ) end
+	if ent.SetAngles then
+		local yaw = math.deg( math.atan2( exitPos.y - from.y, exitPos.x - from.x ) )
+		ent:SetAngles( Angle( 8, yaw, 0 ) )
+	end
 end
 
 local function deployGunship( caller, teamId, spawnPos, stationPos, flyingIn, cfg )
@@ -263,6 +346,7 @@ local function deployGunship( caller, teamId, spawnPos, stationPos, flyingIn, cf
 		lastFlyThink = now,
 		origMoveType = origMoveType,
 		stationPos = stationPos,
+		home = stationPos,
 		team = teamId,
 	} )
 
@@ -317,8 +401,10 @@ function CON.AirSupport.SpawnGunship( caller, targetPos, arrivalDelay, skipCalle
 	CON.ChatAll( "The Combine have called in air support!" )
 
 	if holdTime > 0 and timer and timer.Simple then
+		CON.AirSupport.pending[ teamId ] = ( CON.AirSupport.pending[ teamId ] or 0 ) + 1
 		timer.Simple( holdTime, function()
 			if generation ~= ( CON.AirSupport.generation or 0 ) then return end
+			CON.AirSupport.pending[ teamId ] = math.max( 0, ( CON.AirSupport.pending[ teamId ] or 1 ) - 1 )
 			deployGunship( caller, teamId, spawnPos, stationPos, flyingIn, cfg )
 		end )
 		return nil
@@ -333,37 +419,69 @@ hook.Add( "Think", "contention_airsupport", function()
 		local entry = CON.AirSupport.active[ i ]
 		local ent = entry.ent
 		if not IsValid( ent ) then
+			markEnded( entry )
 			table.remove( CON.AirSupport.active, i )
 		else
 			local dt = math.max( 0, math.min( 0.1, now - ( entry.lastFlyThink or now ) ) )
 			entry.lastFlyThink = now
 
-			if not entry.arrived and entry.stationPos and ent.GetPos then
+			if entry.leaving then
+				local dist, blocked = stepFlyIn( ent, ent:GetPos(), entry.exitPos, FLY_IN_SPEED, dt )
+				if blocked then
+					-- climb straight up out of whatever is in the way
+					entry.exitPos = ent:GetPos() + Vector( 0, 0, LEAVE_CLIMB * 2 )
+					dist, blocked = stepFlyIn( ent, ent:GetPos(), entry.exitPos, FLY_IN_SPEED, dt )
+				end
+				if dist <= ARRIVAL_DIST or blocked or now - entry.leaveStarted >= LEAVE_MAX_TIME then
+					ent:Remove()
+					table.remove( CON.AirSupport.active, i )
+				end
+			elseif entry.returning then
 				local dist, blocked = stepFlyIn( ent, ent:GetPos(), entry.stationPos, FLY_IN_SPEED, dt )
-				local timedOut = entry.flyInStarted and ( now - entry.flyInStarted >= FLY_IN_MAX_TIME )
-				if dist <= ARRIVAL_DIST or blocked or timedOut then
-					entry.arrived = true
-					entry.expires = now + ( entry.duration or 90 )
+				if dist <= ARRIVAL_DIST or blocked or now - entry.returnStarted >= FLY_IN_MAX_TIME then
+					entry.returning = nil
+					entry.followGoal = nil
+					if ent.SetMoveType then ent:SetMoveType( entry.origMoveType or MOVETYPE_FLY ) end
 					if ent.SetSaveValue then
 						pcall( ent.SetSaveValue, ent, "m_vecDesiredPosition", entry.stationPos )
 					end
-					if ent.SetLocalVelocity then ent:SetLocalVelocity( Vector( 0, 0, 0 ) ) end
-					if ent.SetMoveType and ( entry.origMoveType or MOVETYPE_FLY ) then
-						ent:SetMoveType( entry.origMoveType or MOVETYPE_FLY )
-					end
 					if ent.Fire then ent:Fire( "StartPatrol", "", 0 ) end
 				end
-			end
+				if now >= entry.expires then startLeaving( entry, ent, now ) end
+			else
+				if not entry.arrived and entry.stationPos and ent.GetPos then
+					local dist, blocked = stepFlyIn( ent, ent:GetPos(), entry.stationPos, FLY_IN_SPEED, dt )
+					local timedOut = entry.flyInStarted and ( now - entry.flyInStarted >= FLY_IN_MAX_TIME )
+					if dist <= ARRIVAL_DIST or blocked or timedOut then
+						entry.arrived = true
+						entry.expires = now + ( entry.duration or 90 )
+						if ent.SetSaveValue then
+							pcall( ent.SetSaveValue, ent, "m_vecDesiredPosition", entry.stationPos )
+						end
+						if ent.SetLocalVelocity then ent:SetLocalVelocity( Vector( 0, 0, 0 ) ) end
+						if ent.SetMoveType and ( entry.origMoveType or MOVETYPE_FLY ) then
+							ent:SetMoveType( entry.origMoveType or MOVETYPE_FLY )
+						end
+						if ent.Fire then ent:Fire( "StartPatrol", "", 0 ) end
+					end
+				end
 
-			followEnemy( entry, ent, now )
+				followEnemy( entry, ent, now )
 
-			if now >= entry.expires then
-				local fx = EffectData()
-				fx:SetOrigin( ent:GetPos() )
-				fx:SetStart( ent:GetPos() + Vector( 0, 0, 100 ) )
-				util.Effect( "Explosion", fx )
-				ent:Remove()
-				table.remove( CON.AirSupport.active, i )
+				-- Leash: the native chase AI can still drag the gunship away
+				-- from its call point; fly it back to its station.
+				if entry.arrived and entry.home and ent.GetPos
+					and horizontalDistance( ent:GetPos(), entry.home ) > LEASH_RETURN then
+					entry.stationPos = clampToLeash( entry.home, entry.stationPos or entry.home )
+					entry.returning = true
+					entry.returnStarted = now
+					if ent.SetMoveType and MOVETYPE_NONE then ent:SetMoveType( MOVETYPE_NONE ) end
+				end
+
+				if now >= entry.expires then
+					startLeaving( entry, ent, now )
+				end
+
 			end
 		end
 	end
@@ -371,7 +489,7 @@ end )
 
 timer.Create( "contention_airsupport_relations", 4, 0, function()
 	for _, entry in ipairs( CON.AirSupport.active ) do
-		applyRelations( entry.ent, entry.team )
+		if not entry.leaving then applyRelations( entry.ent, entry.team ) end
 	end
 end )
 
@@ -379,7 +497,7 @@ hook.Add( "PlayerSpawn", "contention_airsupport_relations", function( ply )
 	if not IsValid( ply ) or not CON.IsCombatTeam or not CON.IsCombatTeam( ply:Team() ) then return end
 	for _, entry in ipairs( CON.AirSupport.active ) do
 		if IsValid( entry.ent ) and entry.ent.AddEntityRelationship then
-			entry.ent:AddEntityRelationship( ply, ply:Team() == entry.team and D_LI or D_HT, 99 )
+			entry.ent:AddEntityRelationship( ply, entry.leaving and D_NT or ( ply:Team() == entry.team and D_LI or D_HT ), 99 )
 		end
 	end
 end )
