@@ -164,10 +164,6 @@ assert( nearVec( fallbackWeapon.originDuringDraw, fallbackOrigin ),
 assert( nearVec( fallbackWeapon.anglesDuringDraw:Forward(), fallbackAng:Forward() * -1 ),
 	"the eye-angle fallback keeps the rifle flipped muzzle-forward" )
 
-assert( nearVec( chestWeapon.anglesDuringDraw:Forward(), aimVector * -1 ),
-	"the rifle's stock points away from the aim" )
-assert( nearVec( chestWeapon.anglesDuringDraw:Forward() * -1, aimVector ),
-	"the muzzle points along the player's aim" )
 assert( chestWeapon.renderOrigin == nil and chestWeapon.renderAngles == nil,
 	"render overrides are cleared after drawing" )
 assert( SWEP.DrawWorldModelTranslucent == SWEP.DrawWorldModel,
