@@ -379,13 +379,10 @@ local remote = setmetatable( { owner = remoteOwner }, { __index = SWEP } )
 remote.GetOwner = function() return remoteOwner end
 remoteOwner.GetActiveWeapon = function() return remote end
 
-local remoteAimAng = remoteAim:Angle()
--- The test hand is far below the shoulder anchor, so the rifle falls back
--- to the eye/aim shoulder placement instead of following the hip.
-local shoulderGrip = remoteEyePos + remoteAim * 13
-	+ remoteAimAng:Right() * 7 - remoteAimAng:Up() * 8
-local worldPos = shoulderGrip + remoteAim * 18 + remoteAimAng:Up() * 4
-local worldAng = Angle( -remoteAimAng.p, remoteAimAng.y + 180, -remoteAimAng.r )
+-- The third-person laser emitter must share the exact hand-anchored
+-- transform used by DrawWorldModel, including the hand's posed orientation.
+local worldPos = handPos + handAng:Forward() * 16 + handAng:Up() * 4
+local worldAng = Angle( -handAng.p, handAng.y + 180, -handAng.r )
 local worldMuzzle = SWEP.LaserMuzzle
 local expectedWorldMuzzle = worldPos + worldAng:Forward() * worldMuzzle.x
 	+ worldAng:Right() * worldMuzzle.y + worldAng:Up() * worldMuzzle.z
