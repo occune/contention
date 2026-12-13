@@ -31,7 +31,7 @@ end
 local function ApplyRelations( ent, teamId )
         CON.RelateNPCToPlayers( ent, teamId )
         -- Neutral vehicles stay neutral. Owned vehicles follow their owner team.
-        CON.RelateNPCToVehicles( ent, teamId, D_NT )
+        CON.RelateNPCToVehicles( ent, teamId, D_NU )
 end
 
 local function FindGround( targetPos, angle )

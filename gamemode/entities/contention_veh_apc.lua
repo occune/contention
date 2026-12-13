@@ -689,13 +689,13 @@ hook.Add( "PlayerLeaveVehicle", "contention_apc_exit", function( ply, vehicle )
 	local body = vehicle.GetNWEntity and vehicle:GetNWEntity( "CombineVehicleParent" ) or nil
 	if not IsValid( body ) or body:GetClass() ~= "contention_veh_apc" then return end
 
-	-- exit lock (0.5 s), engine seat only: the E press that ejects the
-	-- driver keeps travelling and can re-dispatch a mount on the
-	-- now-empty hull in the same tick - the lock is what the hull-mount
-	-- hook honors to refuse it. Pod leaves stay instant to re-use.
-	if vehicle == body.engine then
-		ply.conExitLock = CurTime() + 0.5
-	end
+	-- exit lock (0.5 s), every seat: the E press that ejects a rider keeps
+	-- travelling and can re-dispatch a mount on the hull in the same tick.
+	-- From a pod that press found the empty driver seat and re-mounted the
+	-- player there (live report: switch to gunner, press E, land back in
+	-- the driver seat). The hull-mount hook honors the lock to refuse it;
+	-- seat swaps re-enter directly and never pass through that hook.
+	ply.conExitLock = CurTime() + 0.5
 
 	local seatIdx = math.floor( vehicle:GetNWFloat( "con_seatnum", 1 ) )
 	local exitSpot = body.ExitOffsets and body.ExitOffsets[ seatIdx ] or body.ExitOffsets[ 1 ]

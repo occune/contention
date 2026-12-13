@@ -15,7 +15,7 @@ function V.__mul( a, b )
 end
 function Angle( p, y, r ) return { p = p, y = y, r = r } end
 MASK_SOLID_BRUSHONLY = 1
-D_LI, D_HT, D_NT = 1, 2, 3
+D_LI, D_HT, D_NU = 1, 2, 3
 
 local chats, vehicleCalls, playerCalls, created = {}, {}, {}, {}
 local combine = { Team = function() return 1 end }
@@ -93,7 +93,7 @@ for _, antlion in ipairs( created ) do
 end
 assert( #vehicleCalls == 3 )
 for _, call in ipairs( vehicleCalls ) do
-        assert( call.team == CON.TEAM_RESISTANCE and call.disposition == D_NT )
+        assert( call.team == CON.TEAM_RESISTANCE and call.disposition == D_NU )
 end
 assert( #playerCalls == 3 )
 for _, call in ipairs( playerCalls ) do

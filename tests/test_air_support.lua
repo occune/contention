@@ -30,7 +30,7 @@ MOVETYPE_FLY = 4
 CHAN_VOICE = 2
 D_LI = 3
 D_HT = 1
-D_NT = 4
+D_NU = 4
 DMG_BULLET = 2
 DMG_BLAST = 4
 
@@ -134,7 +134,7 @@ assert( gunship.pos.x < -3000 and gunship.pos.z == 900, "gunship moves to fly-in
 assert( gunship.moveType == MOVETYPE_NONE, "fly-in locks MoveType to prevent engine jitter" )
 assert( #relationsCalled == 1 and relationsCalled[ 1 ][ 1 ] == gunship and relationsCalled[ 1 ][ 2 ] == CON.TEAM_COMBINE,
 	"player relations apply immediately at spawn" )
-assert( #vehicleRelationsCalled == 1 and vehicleRelationsCalled[ 1 ][ 3 ] == D_NT,
+assert( #vehicleRelationsCalled == 1 and vehicleRelationsCalled[ 1 ][ 3 ] == D_NU,
 	"vehicle relations apply immediately at spawn" )
 assert( gunship.clearedMemory, "enemy memory cleared at spawn" )
 assert( gunship:GetNWInt( "con_owner", 0 ) == CON.TEAM_COMBINE, "gunship carries its owner team" )
@@ -374,3 +374,10 @@ assert( cappedShot.Damage == 3 and cappedShot.PlayerDamage == 1,
 	"fallback keeps the engine's post-cap 1-damage rounds" )
 
 print( "Gunship fly-in, smoke landing delay, relations, voice lines, arrival timer, aim and cleanup passed" )
+
+-- GMod has no D_NT; a nil disposition crashed AddEntityRelationship
+-- (build 243 fly-away). Only the engine's D_* names may appear.
+for _, path in ipairs( { "gamemode/sv_air_support.lua", "gamemode/sv_antlion_support.lua" } ) do
+	local f = assert( io.open( path, "r" ) ); local src = f:read( "*a" ); f:close()
+	assert( not src:find( "D_NT", 1, true ), path .. " uses the nonexistent D_NT" )
+end

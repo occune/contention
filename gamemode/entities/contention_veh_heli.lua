@@ -182,7 +182,7 @@ local CANNON_VENT_LOCKOUT = 3.75
 -- gunner's uploaded camera direction (`seat.con_tvaim`, unclamped by the
 -- turret gimbal) at a limited rate. One missile flies at a time; the cooldown
 -- starts when it detonates or burns out.
-local TV_MISSILE_SPEED = 1150	-- u/s, constant (slow enough to steer)
+local TV_MISSILE_SPEED = 575	-- u/s, constant (halved from 1150 for steering)
 local TV_MISSILE_TURN = math.rad( 95 )	-- max turn per second
 local TV_MISSILE_LIFE = 12	-- s of flight before it self-destructs
 local TV_MISSILE_COOLDOWN = 8	-- s after detonation before the next launch
