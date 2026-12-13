@@ -82,10 +82,9 @@ for i = 1, #views do
 		"viewmodel stays upright while pitching" )
 end
 
--- Third person: keep the grip in the right hand when the hold pose carries it
--- at chest height, but seat the rifle at the right shoulder when the animation
--- drops the hand to the hip. The heading always follows the player's aim, not
--- the hand axes, which change with the hold animation.
+-- Third person: place the rifle relative to the right-hand attachment.
+-- Its model origin needs a raised offset because the mesh sits low relative
+-- to the origin; keep orientation tied to the attachment.
 local function makeWeapon( owner )
 	return setmetatable( {
 		owner = owner,
@@ -134,7 +133,7 @@ local chestHand = Vector( 110, 210, 280 )
 local chestWeapon = makeWeapon( ownerWithHand( chestHand ) )
 chestWeapon:DrawWorldModel( 0 )
 assert( chestWeapon.drew, "third-person world model is drawn" )
-local handOrigin = chestHand + handAng:Forward() * 16 + handAng:Up() * 4
+local handOrigin = chestHand + handAng:Forward() * 16 + handAng:Up() * 16
 assert( nearVec( chestWeapon.originDuringDraw, handOrigin ),
 	"the rifle origin is offset from the right-hand attachment" )
 assert( nearVec( chestWeapon.anglesDuringDraw:Forward(), handAng:Forward() * -1 ),
@@ -160,7 +159,7 @@ local fallbackOwner = {
 local fallbackWeapon = makeWeapon( fallbackOwner )
 fallbackWeapon:DrawWorldModel( 0 )
 local fallbackGrip = eyePos + fallbackAng:Right() * 6 - fallbackAng:Up() * 6
-local fallbackOrigin = fallbackGrip + fallbackAng:Forward() * 16 + fallbackAng:Up() * 4
+local fallbackOrigin = fallbackGrip + fallbackAng:Forward() * 16 + fallbackAng:Up() * 16
 assert( nearVec( fallbackWeapon.originDuringDraw, fallbackOrigin ),
 	"missing right-hand attachment uses the eye-angle fallback" )
 assert( nearVec( fallbackWeapon.anglesDuringDraw:Forward(), fallbackAng:Forward() * -1 ),
