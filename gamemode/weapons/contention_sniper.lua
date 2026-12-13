@@ -105,6 +105,11 @@ function SWEP:Deploy()
 end
 
 function SWEP:OnRemove()
+	if CLIENT and IsValid( self.ContentionWorldModel ) then
+		self.ContentionWorldModel:Remove()
+		self.ContentionWorldModel = nil
+	end
+
 	local ply = self:GetOwner()
 	if IsValid( ply ) then
 		ply:SetFOV( 0, 0.1 )
@@ -184,22 +189,37 @@ function SWEP:GetWorldModelTransform( owner )
 	return pos, Angle( -aim.p, aim.y + 180, -aim.r )
 end
 
+-- Draw a dedicated clientside model. The SWEP entity itself stays at
+-- its networked weapon position; changing its render-origin override has
+-- proved unreliable for this weapon's third-person model. Explicitly moving
+-- a no-draw ClientsideModel makes the rendered transform unambiguous.
 function SWEP:DrawWorldModel( flags )
-	local owner = self:GetOwner()
-	if not IsValid( owner ) then
-		self:DrawModel( flags )
-		return
+	local worldModel = self.ContentionWorldModel
+	if not IsValid( worldModel ) then
+		worldModel = ClientsideModel( self.WorldModel, RENDERGROUP_OPAQUE )
+		if not IsValid( worldModel ) then return end
+		worldModel:SetNoDraw( true )
+		self.ContentionWorldModel = worldModel
 	end
 
-	local pos, ang = self:GetWorldModelTransform( owner )
-	self:SetRenderOrigin( pos )
-	self:SetRenderAngles( ang )
-	self:DrawModel( flags )
-	self:SetRenderOrigin( nil )
-	self:SetRenderAngles( nil )
+	local owner = self:GetOwner()
+	local pos, ang
+	if IsValid( owner ) then
+		pos, ang = self:GetWorldModelTransform( owner )
+	else
+		pos, ang = self:GetPos(), self:GetAngles()
+	end
+
+	worldModel:SetPos( pos )
+	worldModel:SetAngles( ang )
+	worldModel:SetupBones()
+	worldModel:DrawModel( flags )
 end
 
-SWEP.DrawWorldModelTranslucent = SWEP.DrawWorldModel
+-- The Combine sniper model is opaque; drawing the same clientside model in
+-- both render passes would make it appear doubled.
+function SWEP:DrawWorldModelTranslucent()
+end
 
 -- Temporary client-side diagnostic for third-person placement. Run
 -- "con_sniper_debug" in the client console while a player has the Combine
