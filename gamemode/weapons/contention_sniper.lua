@@ -203,90 +203,92 @@ SWEP.DrawWorldModelTranslucent = SWEP.DrawWorldModel
 -- Temporary client-side diagnostic for third-person placement. Run
 -- "con_sniper_debug" in the client console while a player has the Combine
 -- sniper equipped. This avoids requiring lua_run_cl / sv_allowcslua.
-concommand.Add( "con_sniper_debug", function()
-	local prefix = "[Contention sniper debug] "
-	local found = 0
-
-	local function value( v )
-		if v == nil then return "unavailable" end
-		return tostring( v )
-	end
-
-	local function read( ent, method, ... )
-		if not IsValid( ent ) or not ent[ method ] then return nil, "unsupported" end
-		local ok, a, b = pcall( ent[ method ], ent, ... )
-		if not ok then return nil, "error: " .. tostring( a ) end
-		return a, b
-	end
-
-	print( prefix .. "build " .. value( CON and CON.BUILD ) .. "; scanning active weapons..." )
-	for _, ply in ipairs( player.GetAll() ) do
-		if IsValid( ply ) then
-			local wep = ply:GetActiveWeapon()
-			if IsValid( wep ) and wep:GetClass() == "contention_sniper" then
-				found = found + 1
-				if ply.SetupBones then ply:SetupBones() end
-
-				local model = read( ply, "GetModel" )
-				local hold = read( wep, "GetHoldType" )
-				local sequence = read( ply, "GetSequence" )
-				local sequenceName = sequence and read( ply, "GetSequenceName", sequence )
-				local activity = sequence and read( ply, "GetSequenceActivity", sequence )
-				local cycle = read( ply, "GetCycle" )
-				local playback = read( ply, "GetPlaybackRate" )
-				local aim = read( ply, "GetAimVector" )
-				local eyeAngles = read( ply, "EyeAngles" )
-				local eyePos = read( ply, "EyePos" )
-
-				local attachmentID = read( ply, "LookupAttachment", "anim_attachment_RH" )
-				local attachment = attachmentID and attachmentID > 0
-					and read( ply, "GetAttachment", attachmentID ) or nil
-				local boneID = read( ply, "LookupBone", "ValveBiped.Bip01_R_Hand" )
-				local boneMatrix = boneID and boneID >= 0
-					and read( ply, "GetBoneMatrix", boneID ) or nil
-				local bonePos = boneMatrix and boneMatrix:GetTranslation() or nil
-				local boneAng = boneMatrix and boneMatrix:GetAngles() or nil
-
-				local worldPos, worldAng
-				if wep.GetWorldModelTransform then
-					local ok, pos, ang = pcall( wep.GetWorldModelTransform, wep, ply )
-					if ok then worldPos, worldAng = pos, ang
-					else worldPos = "ERROR: " .. tostring( pos ) end
-				end
-
-				print( prefix .. "----- player " .. found .. " -----" )
-				print( prefix .. "name/model: " .. value( ply:Nick() ) .. " / " .. value( model ) )
-				print( prefix .. "weapon/hold: " .. value( wep:GetClass() ) .. " / " .. value( hold ) )
-				print( prefix .. "sequence/activity/cycle/rate: " .. value( sequence ) .. " / "
-					.. value( sequenceName ) .. " / " .. value( activity ) .. " / "
-					.. value( cycle ) .. " / " .. value( playback ) )
-				print( prefix .. "eye pos/angles: " .. value( eyePos ) .. " / " .. value( eyeAngles ) )
-				print( prefix .. "aim vector: " .. value( aim ) )
-				print( prefix .. "RH attachment id/pos/ang: " .. value( attachmentID ) .. " / "
-					.. value( attachment and attachment.Pos ) .. " / "
-					.. value( attachment and attachment.Ang ) )
-				print( prefix .. "R hand bone id/pos/ang: " .. value( boneID ) .. " / "
-					.. value( bonePos ) .. " / " .. value( boneAng ) )
-				print( prefix .. "scripted rifle pos/ang: " .. value( worldPos ) .. " / " .. value( worldAng ) )
-
-				if attachment and attachment.Pos and worldPos and isvector( worldPos ) then
-					print( prefix .. "attachment-to-model-origin distance: "
-						.. value( attachment.Pos:Distance( worldPos ) ) )
+if concommand and concommand.Add then
+	concommand.Add( "con_sniper_debug", function()
+		local prefix = "[Contention sniper debug] "
+		local found = 0
+	
+		local function value( v )
+			if v == nil then return "unavailable" end
+			return tostring( v )
+		end
+	
+		local function read( ent, method, ... )
+			if not IsValid( ent ) or not ent[ method ] then return nil, "unsupported" end
+			local ok, a, b = pcall( ent[ method ], ent, ... )
+			if not ok then return nil, "error: " .. tostring( a ) end
+			return a, b
+		end
+	
+		print( prefix .. "build " .. value( CON and CON.BUILD ) .. "; scanning active weapons..." )
+		for _, ply in ipairs( player.GetAll() ) do
+			if IsValid( ply ) then
+				local wep = ply:GetActiveWeapon()
+				if IsValid( wep ) and wep:GetClass() == "contention_sniper" then
+					found = found + 1
+					if ply.SetupBones then ply:SetupBones() end
+	
+					local model = read( ply, "GetModel" )
+					local hold = read( wep, "GetHoldType" )
+					local sequence = read( ply, "GetSequence" )
+					local sequenceName = sequence and read( ply, "GetSequenceName", sequence )
+					local activity = sequence and read( ply, "GetSequenceActivity", sequence )
+					local cycle = read( ply, "GetCycle" )
+					local playback = read( ply, "GetPlaybackRate" )
+					local aim = read( ply, "GetAimVector" )
+					local eyeAngles = read( ply, "EyeAngles" )
+					local eyePos = read( ply, "EyePos" )
+	
+					local attachmentID = read( ply, "LookupAttachment", "anim_attachment_RH" )
+					local attachment = attachmentID and attachmentID > 0
+						and read( ply, "GetAttachment", attachmentID ) or nil
+					local boneID = read( ply, "LookupBone", "ValveBiped.Bip01_R_Hand" )
+					local boneMatrix = boneID and boneID >= 0
+						and read( ply, "GetBoneMatrix", boneID ) or nil
+					local bonePos = boneMatrix and boneMatrix:GetTranslation() or nil
+					local boneAng = boneMatrix and boneMatrix:GetAngles() or nil
+	
+					local worldPos, worldAng
+					if wep.GetWorldModelTransform then
+						local ok, pos, ang = pcall( wep.GetWorldModelTransform, wep, ply )
+						if ok then worldPos, worldAng = pos, ang
+						else worldPos = "ERROR: " .. tostring( pos ) end
+					end
+	
+					print( prefix .. "----- player " .. found .. " -----" )
+					print( prefix .. "name/model: " .. value( ply:Nick() ) .. " / " .. value( model ) )
+					print( prefix .. "weapon/hold: " .. value( wep:GetClass() ) .. " / " .. value( hold ) )
+					print( prefix .. "sequence/activity/cycle/rate: " .. value( sequence ) .. " / "
+						.. value( sequenceName ) .. " / " .. value( activity ) .. " / "
+						.. value( cycle ) .. " / " .. value( playback ) )
+					print( prefix .. "eye pos/angles: " .. value( eyePos ) .. " / " .. value( eyeAngles ) )
+					print( prefix .. "aim vector: " .. value( aim ) )
+					print( prefix .. "RH attachment id/pos/ang: " .. value( attachmentID ) .. " / "
+						.. value( attachment and attachment.Pos ) .. " / "
+						.. value( attachment and attachment.Ang ) )
+					print( prefix .. "R hand bone id/pos/ang: " .. value( boneID ) .. " / "
+						.. value( bonePos ) .. " / " .. value( boneAng ) )
+					print( prefix .. "scripted rifle pos/ang: " .. value( worldPos ) .. " / " .. value( worldAng ) )
+	
+					if attachment and attachment.Pos and worldPos and isvector( worldPos ) then
+						print( prefix .. "attachment-to-model-origin distance: "
+							.. value( attachment.Pos:Distance( worldPos ) ) )
+					end
 				end
 			end
 		end
-	end
-
-	if found == 0 then
-		local lp = LocalPlayer()
-		local active = IsValid( lp ) and lp:GetActiveWeapon() or nil
-		print( prefix .. "No active contention_sniper found. Local active weapon: "
-			.. value( IsValid( active ) and active:GetClass() or nil ) )
-	else
-		print( prefix .. "Found " .. found .. " active Combine sniper(s)." )
-	end
-	print( prefix .. "end; copy all [Contention sniper debug] lines from this client console." )
-end )
+	
+		if found == 0 then
+			local lp = LocalPlayer()
+			local active = IsValid( lp ) and lp:GetActiveWeapon() or nil
+			print( prefix .. "No active contention_sniper found. Local active weapon: "
+				.. value( IsValid( active ) and active:GetClass() or nil ) )
+		else
+			print( prefix .. "Found " .. found .. " active Combine sniper(s)." )
+		end
+		print( prefix .. "end; copy all [Contention sniper debug] lines from this client console." )
+	end )
+end
 
 local laserBeamMat
 local laserDotMat
