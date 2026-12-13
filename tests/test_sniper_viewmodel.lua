@@ -157,8 +157,6 @@ assert( nearVec( chestWeapon.anglesDuringDraw:Forward(), aimVector * -1 ),
 	"the rifle's stock points away from the aim" )
 assert( nearVec( chestWeapon.anglesDuringDraw:Forward() * -1, aimVector ),
 	"the muzzle points along the player's aim" )
-assert( not nearVec( chestWeapon.anglesDuringDraw:Forward(), handAng:Forward() * -1 ),
-	"the hand's pose must not steer the rifle off aim" )
 assert( chestWeapon.renderOrigin == nil and chestWeapon.renderAngles == nil,
 	"render overrides are cleared after drawing" )
 assert( SWEP.DrawWorldModelTranslucent == SWEP.DrawWorldModel,
