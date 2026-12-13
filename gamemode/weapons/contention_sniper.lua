@@ -161,7 +161,16 @@ if CLIENT then
 -- The rifle mesh sits low relative to its model origin, so lift that origin
 -- above the attachment to bring the receiver and grip into the raised RPG pose.
 local WORLD_GRIP_FORWARD = 16
-local WORLD_GRIP_UP = 16
+local WORLD_GRIP_UP_DEFAULT = 5
+local worldGripUp = CreateClientConVar(
+	"con_sniper_grip_up", tostring( WORLD_GRIP_UP_DEFAULT ), true, false,
+	"Vertical offset for the Combine sniper world model relative to the right hand.",
+	-20, 30
+)
+
+local function getWorldGripUp()
+	return worldGripUp and worldGripUp:GetFloat() or WORLD_GRIP_UP_DEFAULT
+end
 
 -- The world model and its laser share this transform so the beam always
 -- starts at the visible blue targeting lens, including on other clients.
@@ -176,7 +185,7 @@ function SWEP:GetWorldModelTransform( owner )
 	if hand then
 		local handAng = hand.Ang
 		local pos = hand.Pos + handAng:Forward() * WORLD_GRIP_FORWARD
-			+ handAng:Up() * WORLD_GRIP_UP
+			+ handAng:Up() * getWorldGripUp()
 		return pos, Angle( -handAng.p, handAng.y + 180, -handAng.r )
 	end
 
@@ -185,7 +194,7 @@ function SWEP:GetWorldModelTransform( owner )
 	-- heuristic: never override a valid hand attachment with a guessed pose.
 	local aim = owner:EyeAngles()
 	local gripPos = owner:EyePos() + aim:Right() * 6 - aim:Up() * 6
-	local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * WORLD_GRIP_UP
+	local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * getWorldGripUp()
 	return pos, Angle( -aim.p, aim.y + 180, -aim.r )
 end
 
@@ -290,6 +299,7 @@ if concommand and concommand.Add then
 					print( prefix .. "R hand bone id/pos/ang: " .. value( boneID ) .. " / "
 						.. value( bonePos ) .. " / " .. value( boneAng ) )
 					print( prefix .. "scripted rifle pos/ang: " .. value( worldPos ) .. " / " .. value( worldAng ) )
+					print( prefix .. "client grip-up offset: " .. value( getWorldGripUp() ) .. " (set with con_sniper_grip_up)" )
 	
 					if attachment and attachment.Pos and worldPos and isvector( worldPos ) then
 						print( prefix .. "attachment-to-model-origin distance: "
