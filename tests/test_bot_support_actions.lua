@@ -176,4 +176,62 @@ assert( CON.Bots.BallisticPitch( eye, Vector( 1400, 0, 0 ), 900, 600 ) == nil,
 assert( type( CON.Bots.BallisticPitch( eye, Vector( 800, 0, 100 ), 900, 600 ) ) == "number",
 	"elevated target inside range has a ballistic solution" )
 
-print( "Bot support action gating, real-position callouts and ballistic pitch passed" )
+-- Semi-automatic scripted kits fire once per press, so bots tap them; the
+-- engine frag grenade and automatic kits keep the held button.
+local scripted = function( auto ) return {
+	IsScripted = function() return true end,
+	Primary = { Automatic = auto }, Secondary = { Automatic = false },
+} end
+assert( CON.Bots.KitNeedsTap( scripted( false ), false ), "semi-automatic kit is tapped" )
+assert( CON.Bots.KitNeedsTap( scripted( true ), true ), "non-automatic secondary (medkit self heal) is tapped" )
+assert( not CON.Bots.KitNeedsTap( scripted( true ), false ), "automatic kit keeps the held button" )
+assert( not CON.Bots.KitNeedsTap( { IsScripted = function() return false end }, false ),
+	"engine weapons (frag grenade) keep the held button" )
+
+-- The sandbox medical kit reaches 64 units, so the bot walks right up to
+-- its patient, and it starts a heal only with enough charge.
+local medic = makeBot( "BC-03", CON.TEAM_COMBINE )
+local medkit = { charge = 100, GetClass = function() return "weapon_medkit" end }
+function medkit:Clip1() return self.charge end
+medic.weapons.weapon_medkit = medkit
+local patient = makeBot( "BC-04", CON.TEAM_COMBINE )
+patient.pos = Vector( 900, 0, 0 )
+medic.pos = Vector( 800, 0, 0 )
+function patient:Health() return 50 end
+allPlayers = { medic, patient }
+local medState = { nextSpecial = now + 100 }
+CON.Bots.UpdateGadgets( medic, medState )
+assert( medState.kitAction == "heal_beam" and medState.kitTarget == patient, "medic starts healing the wounded teammate" )
+assert( medState.kitReach and medState.kitReach < 64, "medic closes inside the medical kit's 64 unit reach" )
+medkit.charge = 5
+medState = { nextSpecial = now + 100 }
+CON.Bots.UpdateGadgets( medic, medState )
+assert( medState.kitAction == nil, "medic waits for the kit to recharge instead of holding a refused heal" )
+
+-- Travel lanes: intermediate waypoints shift sideways inside their nav area,
+-- climbs and the final goal keep their centers, and two bots get distinct
+-- lanes.
+local areas = {}
+local function area( id, sx, sy )
+	areas[ id ] = { GetSizeX = function() return sx end, GetSizeY = function() return sy end,
+		GetZ = function( _, p ) return 0 end }
+end
+area( 1, 400, 400 ); area( 2, 400, 400 ); area( 3, 40, 40 ); area( 4, 400, 400 )
+navmesh.GetNavAreaByID = function( id ) return areas[ id ] end
+local pts = { Vector( 0, 0, 0 ), Vector( 400, 0, 0 ), Vector( 800, 0, 0 ), Vector( 1200, 0, 0 ), Vector( 1600, 0, 0 ) }
+local ids = { 1, 2, 3, 4, 4 }
+local spread = CON.Bots.SpreadPath( { lane = 1 }, pts, ids, { false, false, false, false, false } )
+assert( math.abs( spread[ 2 ].y ) > 100 and math.abs( spread[ 2 ].y ) <= 140, "wide area waypoint moves onto the lane" )
+assert( spread[ 2 ].x == 400, "lane offset is perpendicular to travel" )
+assert( math.abs( spread[ 3 ].y ) < 16, "narrow area keeps the walk line centered" )
+assert( spread[ 5 ] == pts[ 5 ], "final goal point is not shifted" )
+assert( pts[ 2 ].y == 0, "the cached center route is not modified" )
+local other = CON.Bots.SpreadPath( { lane = -1 }, pts, ids, {} )
+assert( other[ 2 ].y * spread[ 2 ].y < 0, "opposite lanes walk on opposite sides" )
+local climb = CON.Bots.SpreadPath( { lane = 1 }, pts, ids, { false, false, true, false, false } )
+assert( climb[ 2 ] == pts[ 2 ] and climb[ 3 ] == pts[ 3 ], "jump legs keep their centers" )
+local lanes = { CON.Bots.NextLane(), CON.Bots.NextLane(), CON.Bots.NextLane() }
+assert( math.abs( lanes[ 1 ] - lanes[ 2 ] ) > 0.4 and math.abs( lanes[ 2 ] - lanes[ 3 ] ) > 0.4,
+	"consecutive bots get well separated lanes" )
+
+print( "Bot support action gating, real-position callouts, ballistic pitch, kit taps, medic reach and travel lanes passed" )

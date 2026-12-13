@@ -152,9 +152,23 @@ end
 -- Reset the match into the pre-round hold without opening it. The countdown
 -- runs after this reset so every live combatant is already on the fresh
 -- loadout with the primary in hand while the start presentation plays.
+-- Entities the gamemode builds from its saved map data. game.CleanUpMap
+-- would delete them with everything else, so the round reset keeps them.
+CON.CleanupKeepClasses = {
+        "contention_capture_point",
+        "contention_spawn_point",
+        "contention_vehicle_spawn",
+}
+
 function CON.PrepareRoundStart()
         bleedAccum = 0
         CON.CleanupDynamic()
+        -- Reset the map itself: props moved or broken, doors, debris,
+        -- ragdolls and decals from the last round all return to the map's
+        -- initial state.
+        if game and game.CleanUpMap then
+                game.CleanUpMap( false, CON.CleanupKeepClasses )
+        end
         CON.Tickets[ CON.TEAM_COMBINE ] = CFG.StartTickets
         CON.Tickets[ CON.TEAM_RESISTANCE ] = CFG.StartTickets
         CON.UpdateTicketGlobals()
@@ -182,7 +196,9 @@ function CON.PrepareRoundStart()
                 end
                 -- Battle Points and elite selections belong to one round.
                 if CON.ClearEliteState then CON.ClearEliteState( ply, true ) end
-                if CON.IsCombatTeam( ply:Team() ) and ( ply:IsBot() or ( ply:Alive() and not ply.conAwaitFirstDeploy ) ) then ply:Spawn() end
+                -- Everyone on a combat team comes back, the dead included. Only
+                -- a fresh join still choosing a class waits for their deploy.
+                if CON.IsCombatTeam( ply:Team() ) and ( ply:IsBot() or not ply.conAwaitFirstDeploy ) then ply:Spawn() end
         end
 end
 
@@ -565,7 +581,10 @@ end )
 local HL2_RESERVES = {
         ["weapon_pistol"] = 72,
         ["weapon_frag"] = 3,
-        ["weapon_crossbow"] = 10,
+        -- The crossbow carries as many shots as the Combine sniper rifle:
+        -- 1 loaded bolt + 41 reserve = 6 + 36 (contention_sniper).
+        ["weapon_crossbow"] = 41,
+        ["weapon_slam"] = 2,
 }
 
 function CON.GiveLoadout( ply )
@@ -724,6 +743,9 @@ local REFILL = {
         ["357"] = 18,
         ["Pistol"] = 72,
         ["Grenade"] = 3,
+        -- The crossbow reloads one bolt at a time, so its reserve refills to
+        -- the sniper rifle's 18 reserve plus 5 of its 6 round magazine.
+        ["XBowBolt"] = 23,
 }
 
 function CON.RefillPlayerAmmo( ply )
@@ -803,7 +825,30 @@ function GM:PlayerSpawn( ply )
         ply:SetNWFloat( "con_diedat", 0 )
         ply:UnSpectate()
         ply:GodDisable()
+        CON.EquipClass( ply )
 
+        local pos, ang, spawnSource = CON.ChooseSpawnPos( ply )
+        if pos then
+                ply:SetPos( pos )
+                ply:SetAngles( ang or angle_zero )
+                ply:SetEyeAngles( ang or angle_zero )
+                CON.ScoreBeaconSpawn( ply, spawnSource )
+        end
+        -- Bots use this to avoid dropping supplies on their own spawn pad.
+        if pos then ply.conSpawnPos = pos end
+        ply.conSpawnChosen = nil
+
+        -- A player who deploys during the countdown joins the ready-up hold
+        -- with everyone else.
+        CON.LockForRoundStart( ply )
+        hook.Run( "ContentionPlayerSpawned", ply )
+end
+
+-- Apply the selected class to a living body: model, hands, speeds, health
+-- and loadout. PlayerSpawn runs it before placing the player, and a class
+-- change at a respawn point runs it in place (CON.ChangeClassInPlace).
+function CON.EquipClass( ply )
+        local teamId = ply:Team()
         -- An elite selection applies to this life only. The helper deducts the
         -- cost and clears the selection before the loadout is built.
         local eliteId = CON.TakeEliteForSpawn and CON.TakeEliteForSpawn( ply ) or nil
@@ -835,22 +880,39 @@ function GM:PlayerSpawn( ply )
         ply.conOverlapSince = nil
 
         CON.GiveLoadout( ply )
+end
 
-        local pos, ang, spawnSource = CON.ChooseSpawnPos( ply )
-        if pos then
-                ply:SetPos( pos )
-                ply:SetAngles( ang or angle_zero )
-                ply:SetEyeAngles( ang or angle_zero )
-                CON.ScoreBeaconSpawn( ply, spawnSource )
+-- Class changes at a respawn point. A living player who presses DEPLOY used
+-- to be killed so the new class applied on the respawn. Standing within this
+-- distance of one of their own spawn options (team base, owned point or
+-- beacon; squad mates do not count), the new class applies on the spot.
+local CLASS_CHANGE_RADIUS = 350
+
+function CON.RespawnPointNear( ply, radius )
+        if not IsValid( ply ) or not CON.GetSpawnablesForPlayer then return nil end
+        radius = radius or CLASS_CHANGE_RADIUS
+        local pos = ply:GetPos()
+        for _, e in ipairs( CON.GetSpawnablesForPlayer( ply ) or {} ) do
+                if e.kind ~= "squad" and IsValid( e.ent ) and e.ent:GetPos():Distance( pos ) <= radius then
+                        return e.ent
+                end
         end
-        -- Bots use this to avoid dropping supplies on their own spawn pad.
-        if pos then ply.conSpawnPos = pos end
-        ply.conSpawnChosen = nil
+        return nil
+end
 
-        -- A player who deploys during the countdown joins the ready-up hold
-        -- with everyone else.
-        CON.LockForRoundStart( ply )
-        hook.Run( "ContentionPlayerSpawned", ply )
+-- True when the change was applied in place. A player who picked a
+-- different spawn point in the deploy menu still redeploys there.
+function CON.ChangeClassInPlace( ply )
+        if not IsValid( ply ) or not ply:Alive() then return false end
+        if ply.InVehicle and ply:InVehicle() then return false end
+        local near = CON.RespawnPointNear( ply )
+        if not near then return false end
+        if IsValid( ply.conSpawnChosen ) and ply.conSpawnChosen ~= near then return false end
+        ply.conSpawnChosen = nil
+        CON.EquipClass( ply )
+        if CON.SelectPrimaryWeapon then CON.SelectPrimaryWeapon( ply ) end
+        CON.Chat( ply, "Class changed at the respawn point." )
+        return true
 end
 
 function GM:PlayerSetHandsModel( ply, ent )
@@ -1039,7 +1101,7 @@ net.Receive( "con_class", function( _, ply )
         if CON.ClearEliteChoice and CON.ClearEliteChoice( ply ) then
                 CON.Chat( ply, "Elite class selection cleared. The standard class applies on your next respawn." )
         end
-        if ply:Alive() then
+        if ply:Alive() and not CON.RespawnPointNear( ply ) then
                 CON.Chat( ply, "Class change applies on your next respawn." )
         end
 end )
@@ -1192,6 +1254,11 @@ net.Receive( "con_deploy", function( _, ply )
                 deployResult( ply, false, "Finish the map edit before deploying." )
                 return
         end
+        -- At a respawn point the new class applies without a death.
+        if CON.ChangeClassInPlace( ply ) then
+                deployResult( ply, true )
+                return
+        end
         ply.conRedeploy = true
         ply:Kill()
         deployResult( ply, true )
@@ -1213,10 +1280,17 @@ end
 -- Admin console commands ----------------------------------------------------
 concommand.Add( "con_restart", function( ply )
         if IsValid( ply ) and not ply:IsAdmin() then return end
-        -- Admin override: skip the population wait but keep the ready-up
-        -- countdown and its start presentation.
-        CON.WaitForRound( true )
-        CON.CenterNotifyAll( "Round restarting", 3 )
+        -- The restart ends the current round and re-enters the waiting hold.
+        -- It honours con_quota: the countdown and the round start only once
+        -- both sides field the required players.
+        CON.WaitForRound( false )
+        if CON.TeamsReadyForRound() then
+                CON.CenterNotifyAll( "Round restarting", 3 )
+        else
+                CON.CenterNotifyAll( "Round restarting - waiting for players", 3 )
+                CON.ChatAll( string.format( "Round restart: the round starts when both sides field %d players (con_quota).",
+                        CON.GetRoundQuota() ) )
+        end
 end )
 
 -- Fallback: overwritten by sv_bots when it loads.

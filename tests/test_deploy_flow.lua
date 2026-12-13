@@ -35,4 +35,19 @@ callbacks.con_deploy(nil,p); assert(not reply.accepted and not p.conReady, 'earl
 now=110; timers.contention_respawn_sweep(); assert(p.spawned==1, 'human does not auto-deploy at menu time')
 callbacks.con_deploy(nil,p); GM:PlayerDeathThink(p); assert(p.spawned==2, 'human deploys after menu delay')
 p.alive=false; p.bot=true; p.conReady=false; p.conDiedAt=now; now=114; timers.contention_respawn_sweep(); assert(p.spawned==3, 'bots retain automatic respawn')
-print('Join observer and manual respawn flow passed')
+-- At a respawn point, DEPLOY with a new class re-equips in place instead of
+-- killing the player. Away from it, or toward another spawn, it redeploys.
+local function vec(x) return {x=x,Distance=function(self,o) return math.abs(self.x-o.x) end} end
+local base={pos=vec(0),GetPos=function(self) return self.pos end}
+local far={pos=vec(5000),GetPos=function(self) return self.pos end}
+CON.GetSpawnablesForPlayer=function() return {{ent=base,kind='spawn'},{ent=far,kind='spawn'}} end
+local equipped=0; CON.EquipClass=function() equipped=equipped+1 end; CON.SelectPrimaryWeapon=function() end
+local h={team=1,alive=true,pos=vec(120),Team=function(self) return self.team end,IsBot=function() return false end,
+ Alive=function(self) return self.alive end,GetPos=function(self) return self.pos end,InVehicle=function() return false end,
+ GetNWBool=function() return false end,Kill=function(self) self.killed=true; self.alive=false end}
+players={h}
+callbacks.con_deploy(nil,h); assert(reply.accepted and not h.killed and equipped==1, 'class change at a respawn point does not kill')
+h.conSpawnChosen=far; callbacks.con_deploy(nil,h); assert(h.killed and h.conRedeploy, 'choosing another spawn still redeploys')
+h.alive=true; h.killed=nil; h.conRedeploy=nil; h.conSpawnChosen=nil; h.pos=vec(2000)
+callbacks.con_deploy(nil,h); assert(h.killed and equipped==1, 'away from respawn points the change applies on respawn')
+print('Join observer, manual respawn flow and in-place class change passed')

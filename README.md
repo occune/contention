@@ -36,7 +36,7 @@ The mode does not create bots at round start. You must create them.
 ### Create Bots
 
 - **Editor:** Run `con_edit`. Open the **Bot spawner** section. Select the team and the count. Press **SPAWN BOTS**. The queue adds that many bots to the selected team. Press **DELETE ALL BOTS** to remove all bots on the server.
-- **Console:** `con_bots 3` creates three bots on each team. `con_bots 2 4` creates two Combine bots and four Resistance bots. `con_restart` restarts the round through the countdown.
+- **Console:** `con_bots 3` creates three bots on each team. `con_bots 2 4` creates two Combine bots and four Resistance bots. `con_restart` restarts the round through the countdown once both teams meet `con_quota`.
 
 ### Bot Behavior
 
@@ -46,7 +46,7 @@ Bot-only squads follow a team plan. While enemy capture points remain, squads sp
 
 ## Round Flow
 
-- `con_restart` is an admin override. It bypasses the player minimum, but still runs the ten-second countdown and start presentation.
+- `con_restart` ends the current round and returns to the waiting state. It does not bypass the player minimum: the ten-second countdown and start presentation run once both teams field `con_quota` players. Every round start respawns all dead players and resets the map (props, doors and debris) with `game.CleanUpMap()`.
 - The round timer waits for both teams. Each team must have at least `con_quota` combat players (10 by default). Humans and bots count. Change the server setting at any time; the same count applies to both teams. The requirement is clamped on small servers.
 - When both sides are full, the match resets: tickets and capture points are restored, and live combatants respawn with their primary weapon selected.
 - A ten-second countdown then starts. The HUD shows the remaining seconds on a dark banner, and a short tick plays for each of the last five. Movement and weapon input are locked while the countdown runs but the camera still turns: players play a cosmetic reload gesture, one fighter per team calls a rally line, and the Overwatch dispatcher broadcasts an order line to both sides so every player hears it.
@@ -57,7 +57,7 @@ Bot-only squads follow a team plan. While enemy capture points remain, squads sp
 - When a team holds more capture points than the other team, the other team loses tickets.
 - A team loses when its tickets reach 0. The team with the most tickets wins when the timer ends. If the teams have equal tickets, the round ends in a draw.
 - **Joining and respawn:** Choose a team, then select a class and spawn point in the deploy menu. Press DEPLOY to enter the match. After death, the deploy menu opens after 10 seconds. Players do not respawn until they press DEPLOY.
-- **Redeploy:** While alive, DEPLOY is a redeploy request. It costs one death (one ticket). The player respawns at the selected point after the respawn delay. The editor session must end first.
+- **Redeploy:** While alive, DEPLOY is a redeploy request. It costs one death (one ticket). Standing within 350 units of one of your own spawn points or beacons, DEPLOY applies the selected class on the spot instead, without a death, unless you picked a different spawn point. The player respawns at the selected point after the respawn delay. The editor session must end first.
 
 ### Combat Feedback
 
@@ -110,11 +110,11 @@ Both teams use the same four player classes.
 | Assault | Contention submachine gun, stock medical kit, stimulant | Heals teammates. |
 | Support | Contention AR2 and ammunition pack. Resistance adds bugbait; Combine picks a gunship call or a headcrab shell. | Resupply, air support, or antlion support. |
 | Engineer | Contention submachine gun or Contention shotgun, welding tool, RPG, turret kit | Repairs vehicles and turrets. Fires rockets at vehicles and gunships. Deploys a turret. |
-| Sniper | Combine: Contention sniper rifle (circular scope, blue laser sight). Resistance: crossbow. Respawn beacon kit. | Long-range fire and a temporary team spawn point. |
+| Sniper | Combine: Contention sniper rifle (circular scope, blue laser sight). Resistance: crossbow with the same 42 shots as the sniper rifle. Respawn beacon kit and HL2 SLAM. | Long-range fire, a temporary team spawn point and explosive traps. |
 
 All player classes also carry a pistol and a fragmentation grenade. The Combine Engineer uses the Combine shotgunner player skin.
 
-The turret kit, ammunition pack, and respawn beacon kit use the stock Half-Life 2 SLAM holding pose. The beacon is carried as a citizen radio and the ammunition pack as a supply crate. The deployed beacon also uses the citizen radio model. The Combine Sniper uses the HL2 Combine sniper world model in both the world and first person, and projects HL2's blue sniper laser from the blue targeting lens on the rifle to the aim point, and every player sees it in first and third person. The first-person beam is replaced by a fixed-size 32 px laser dot while scoped, and the dot stays visible while the FOV returns after a zoom-out, reload or deploy, so the lens never flashes and the zoom never magnifies the beam. The Resistance Sniper carries HL2's stock crossbow, and the HUD lists it as weapon key 1.
+The turret kit, ammunition pack, and respawn beacon kit use the stock Half-Life 2 SLAM holding pose. The beacon is carried as a citizen radio and the ammunition pack as a supply crate. The deployed beacon also uses the citizen radio model and plays looping radio chatter that both teams can hear. The first-person Combine sniper rifle is held by your team's c_ hands. The Combine Sniper uses the HL2 Combine sniper world model in both the world and first person, and projects HL2's blue sniper laser from the blue targeting lens on the rifle to the aim point, and every player sees it in first and third person. The first-person beam is replaced by a fixed-size 32 px laser dot while scoped, and the dot stays visible while the FOV returns after a zoom-out, reload or deploy, so the lens never flashes and the zoom never magnifies the beam. The Resistance Sniper carries HL2's stock crossbow, and the HUD lists it as weapon key 1.
 
 The HUD orders carried weapons as primary, pistol, gadgets, then grenade, so the stock crossbow keeps the primary key even though the engine files it under the launcher bucket. Number keys and the mouse wheel switch directly; the HUD does not open a weapon selection menu and ignores the engine's `hud_fastswitch` setting.
 
