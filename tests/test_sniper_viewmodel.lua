@@ -5,8 +5,28 @@
 -- must flip it around the view up axis, not just add 180 to yaw.
 CLIENT = true
 function AddCSLuaFile() end
-function IsValid( ent ) return ent ~= nil end
+function IsValid( ent ) return ent ~= nil and not ent.removed end
 hook = { Add = function() end }
+RENDERGROUP_OPAQUE = 0
+local clientsideModels = {}
+function ClientsideModel( path, renderGroup )
+	local model = { path = path, renderGroup = renderGroup }
+	function model:GetModel() return self.path end
+	function model:SetNoDraw( value ) self.noDraw = value end
+	function model:SetPos( value ) self.pos = value end
+	function model:SetAngles( value ) self.ang = value end
+	function model:SetupBones() self.bonesSetUp = true end
+	function model:DrawModel( flags )
+		self.drawn = true
+		self.drawFlags = flags
+		self.drawPos = self.pos
+		self.drawAng = self.ang
+	end
+	function model:SetSkin( value ) self.skin = value end
+	function model:Remove() self.removed = true end
+	clientsideModels[ #clientsideModels + 1 ] = model
+	return model
+end
 local registeredCommands = {}
 concommand = { Add = function( name, fn ) registeredCommands[ name ] = fn end }
 function math.Clamp( value, low, high ) return math.max( low, math.min( high, value ) ) end
@@ -89,13 +109,9 @@ local function makeWeapon( owner )
 	return setmetatable( {
 		owner = owner,
 		GetOwner = function( self ) return self.owner end,
-		SetRenderOrigin = function( self, pos ) self.renderOrigin = pos end,
-		SetRenderAngles = function( self, ang ) self.renderAngles = ang end,
-		DrawModel = function( self )
-			self.drew = true
-			self.originDuringDraw = self.renderOrigin
-			self.anglesDuringDraw = self.renderAngles
-		end,
+		GetModel = function() return "models/weapons/w_combine_sniper.mdl" end,
+		GetSkin = function() return 0 end,
+		DrawModel = function( self ) self.fallbackDrew = true end,
 	}, { __index = SWEP } )
 end
 
@@ -132,15 +148,20 @@ end
 local chestHand = Vector( 110, 210, 280 )
 local chestWeapon = makeWeapon( ownerWithHand( chestHand ) )
 chestWeapon:DrawWorldModel( 0 )
-assert( chestWeapon.drew, "third-person world model is drawn" )
+local chestProxy = chestWeapon.ContentionWorldModel
+assert( chestProxy and chestProxy.drawn, "third-person proxy model is drawn" )
+assert( chestProxy.noDraw and chestProxy.bonesSetUp,
+	"proxy is hidden from automatic drawing and has bones rebuilt before DrawModel" )
+assert( chestProxy.path == "models/weapons/w_combine_sniper.mdl",
+	"proxy uses the Combine sniper world model" )
 local handOrigin = chestHand + handAng:Forward() * 16 + handAng:Up() * 16
-assert( nearVec( chestWeapon.originDuringDraw, handOrigin ),
+assert( nearVec( chestProxy.drawPos, handOrigin ),
 	"the rifle origin is offset from the right-hand attachment" )
-assert( nearVec( chestWeapon.anglesDuringDraw:Forward(), handAng:Forward() * -1 ),
+assert( nearVec( chestProxy.drawAng:Forward(), handAng:Forward() * -1 ),
 	"the rifle's muzzle follows the right-hand attachment orientation" )
-assert( nearVec( chestWeapon.anglesDuringDraw:Up(), handAng:Up() ),
+assert( nearVec( chestProxy.drawAng:Up(), handAng:Up() ),
 	"the rifle keeps the right-hand attachment roll" )
-assert( not nearVec( chestWeapon.anglesDuringDraw:Forward(), aimVector * -1 ),
+assert( not nearVec( chestProxy.drawAng:Forward(), aimVector * -1 ),
 	"player aim does not replace the hand attachment orientation" )
 
 -- Missing hand attachment: use the known eye-angle fallback, not a bone.
@@ -158,15 +179,16 @@ local fallbackOwner = {
 }
 local fallbackWeapon = makeWeapon( fallbackOwner )
 fallbackWeapon:DrawWorldModel( 0 )
+local fallbackProxy = fallbackWeapon.ContentionWorldModel
 local fallbackGrip = eyePos + fallbackAng:Right() * 6 - fallbackAng:Up() * 6
 local fallbackOrigin = fallbackGrip + fallbackAng:Forward() * 16 + fallbackAng:Up() * 16
-assert( nearVec( fallbackWeapon.originDuringDraw, fallbackOrigin ),
+assert( nearVec( fallbackProxy.drawPos, fallbackOrigin ),
 	"missing right-hand attachment uses the eye-angle fallback" )
-assert( nearVec( fallbackWeapon.anglesDuringDraw:Forward(), fallbackAng:Forward() * -1 ),
+assert( nearVec( fallbackProxy.drawAng:Forward(), fallbackAng:Forward() * -1 ),
 	"the eye-angle fallback keeps the rifle flipped muzzle-forward" )
 
-assert( chestWeapon.renderOrigin == nil and chestWeapon.renderAngles == nil,
-	"render overrides are cleared after drawing" )
+assert( not chestWeapon.fallbackDrew,
+	"owned sniper draws the independent clientside proxy, not the carried SWEP entity" )
 assert( SWEP.DrawWorldModelTranslucent == SWEP.DrawWorldModel,
 	"translucent passes use the same third-person placement" )
 assert( type( registeredCommands.con_sniper_debug ) == "function",
