@@ -8,7 +8,12 @@ SWEP.Base = "contention_base"
 SWEP.PrintName = "Contention Sniper"
 SWEP.Slot = 0
 SWEP.SlotPos = 1
-SWEP.HoldType = "ar2"
+-- The rifle is long and scoped, so it needs a shouldered carry pose. The
+-- ar2 run pose keeps the right hand at hip height, which drags the stock
+-- through the torso. HL2's RPG pose puts the right hand at chest height and
+-- the stock against the right shoulder while idle and running; the sniper's
+-- world-model transform below then lines the grip up with that hand.
+SWEP.HoldType = "rpg"
 -- HL2 ships no v_/c_ Combine sniper, so the world model doubles as the
 -- first-person viewmodel. It has no hand bones, so GMod hands stay off.
 SWEP.ViewModel = "models/weapons/w_combine_sniper.mdl"

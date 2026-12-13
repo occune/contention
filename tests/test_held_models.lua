@@ -16,6 +16,8 @@ assert( sniper.ViewModel == "models/weapons/w_combine_sniper.mdl",
 	"Combine Sniper reuses that model in first person" )
 assert( sniper.UseHands == false,
 	"Combine Sniper disables c_ hands because the world model has no hand bones" )
+assert( sniper.HoldType == "rpg",
+	"Combine Sniper uses the shouldered RPG pose so the stock stays at the shoulder" )
 assert( sniper.Primary.Sound == "npc/sniper/sniper1.wav",
 	"Combine Sniper fires with the HL2 sniper sound" )
 assert( sniper.Primary.ReloadSound == "npc/sniper/reload1.wav",

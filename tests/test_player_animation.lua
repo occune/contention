@@ -28,8 +28,8 @@ dofile( "gamemode/sh_player_anim.lua" )
 assert( type( GM.TranslateActivity ) == "function",
 	"the standalone gamemode must provide GM:TranslateActivity" )
 
--- A weapon hold pose wins: this is the translation that puts the Combine
--- sniper into the ar2 idle/run set instead of the unarmed set.
+-- A weapon hold pose wins: this is the translation that puts a held weapon
+-- into its idle/run set instead of the unarmed set.
 local holdActivity = 500
 local armed = {
 	TranslateWeaponActivity = function( self, act )
