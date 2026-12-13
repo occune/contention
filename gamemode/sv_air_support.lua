@@ -105,7 +105,7 @@ end
 local function applyRelations( ent, teamId )
 	if not IsValid( ent ) or not ( ent.IsNPC and ent:IsNPC() ) then return end
 	if CON.RelateNPCToPlayers then CON.RelateNPCToPlayers( ent, teamId ) end
-	if CON.RelateNPCToVehicles then CON.RelateNPCToVehicles( ent, teamId, D_NT ) end
+	if CON.RelateNPCToVehicles then CON.RelateNPCToVehicles( ent, teamId, D_NU ) end
 end
 
 local function stationAbove( targetPos )
@@ -278,7 +278,7 @@ local function startLeaving( entry, ent, now )
 	markEnded( entry )
 	if ent.AddEntityRelationship and player and player.GetAll then
 		for _, ply in ipairs( player.GetAll() ) do
-			ent:AddEntityRelationship( ply, D_NT, 99 )
+			ent:AddEntityRelationship( ply, D_NU, 99 )
 		end
 	end
 	if ent.SetEnemy then pcall( ent.SetEnemy, ent, NULL ) end
@@ -426,6 +426,10 @@ hook.Add( "Think", "contention_airsupport", function()
 			entry.lastFlyThink = now
 
 			if entry.leaving then
+				-- an interrupted startLeaving must not strand a nil exit
+				if not entry.exitPos then
+					entry.exitPos = ent:GetPos() + Vector( 0, 0, LEAVE_CLIMB * 2 )
+				end
 				local dist, blocked = stepFlyIn( ent, ent:GetPos(), entry.exitPos, FLY_IN_SPEED, dt )
 				if blocked then
 					-- climb straight up out of whatever is in the way
@@ -497,7 +501,7 @@ hook.Add( "PlayerSpawn", "contention_airsupport_relations", function( ply )
 	if not IsValid( ply ) or not CON.IsCombatTeam or not CON.IsCombatTeam( ply:Team() ) then return end
 	for _, entry in ipairs( CON.AirSupport.active ) do
 		if IsValid( entry.ent ) and entry.ent.AddEntityRelationship then
-			entry.ent:AddEntityRelationship( ply, entry.leaving and D_NT or ( ply:Team() == entry.team and D_LI or D_HT ), 99 )
+			entry.ent:AddEntityRelationship( ply, entry.leaving and D_NU or ( ply:Team() == entry.team and D_LI or D_HT ), 99 )
 		end
 	end
 end )
