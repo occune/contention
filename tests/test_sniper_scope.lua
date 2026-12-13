@@ -5,7 +5,8 @@
 CLIENT = true
 SERVER = false
 function AddCSLuaFile() end
-hook = { Add = function() end }
+local hooks = {}
+hook = { Add = function( name, id, fn ) hooks[ name .. "/" .. id ] = fn end }
 
 local screenW, screenH = 1600, 900
 function ScrW() return screenW end
@@ -137,8 +138,12 @@ local function checkScope()
 end
 
 -- The first zoom level must fill the screen with a circular lens.
+-- SWEP:DrawHUD paints after every HUDPaint hook, so the scope must not
+-- draw there or it covers the Contention HUD while aiming down sights.
 SWEP.zoomLevel = 1
 SWEP:DrawHUD()
+assert( #draws == 0, "the scope does not paint over the HUD from DrawHUD" )
+SWEP:DrawScopeOverlay()
 checkScope()
 assert( textureRequests == 0, "the scope no longer depends on a scope texture" )
 
@@ -146,12 +151,32 @@ assert( textureRequests == 0, "the scope no longer depends on a scope texture" )
 -- must still reach the corners when the other dimension is larger.
 screenW, screenH = 2560, 1080
 draws = {}
-SWEP:DrawHUD()
+SWEP:DrawScopeOverlay()
 checkScope()
 
 screenW, screenH = 1080, 1920
 draws = {}
-SWEP:DrawHUD()
+SWEP:DrawScopeOverlay()
 checkScope()
+
+-- The scope draws from HUDPaintBackground, beneath the HUDPaint layer.
+local scopeHook = assert( hooks[ "HUDPaintBackground/contention_sniper_scope" ],
+	"the scope mask draws in the HUD background pass" )
+local alive = true
+local lp = { Alive = function() return alive end }
+lp.GetActiveWeapon = function() return SWEP end
+function LocalPlayer() return lp end
+draws = {}
+scopeHook()
+checkScope()
+alive = false
+draws = {}
+scopeHook()
+assert( #draws == 0, "a dead player gets no scope overlay" )
+SWEP.zoomLevel = 0
+alive = true
+draws = {}
+scopeHook()
+assert( #draws == 0, "hipfire gets no scope overlay" )
 
 print( "Combine sniper scope lens passed" )
