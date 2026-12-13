@@ -105,6 +105,10 @@ function SWEP:Deploy()
 end
 
 function SWEP:OnRemove()
+	if CLIENT and IsValid( self.ContentionWorldModel ) then
+		self.ContentionWorldModel:Remove()
+		self.ContentionWorldModel = nil
+	end
 	local ply = self:GetOwner()
 	if IsValid( ply ) then
 		ply:SetFOV( 0, 0.1 )
@@ -153,15 +157,12 @@ if CLIENT then
 -- Third-person placement: use the engine's right-hand weapon attachment
 -- for both position and orientation. The attachment is authored for held
 -- weapons, so do not replace its axes with player aim or a hand-bone matrix.
--- The rifle mesh sits low relative to its model origin, so lift that origin
--- above the attachment to bring the receiver and grip into the raised RPG pose.
 local WORLD_GRIP_FORWARD = 16
 local WORLD_GRIP_UP = 16
 
--- The world model and its laser share this transform so the beam always
--- starts at the visible blue targeting lens, including on other clients.
--- The model's local +X points from the muzzle to the stock, so flip it around
--- the attachment's up axis to put the muzzle out in front of the hand.
+-- The world model and its laser share this transform. The model's local +X
+-- points from the muzzle to the stock, so flip it around the attachment's up
+-- axis to put the muzzle out in front of the hand.
 function SWEP:GetWorldModelTransform( owner )
 	local attachment
 	if owner.LookupAttachment and owner.GetAttachment then
@@ -175,13 +176,36 @@ function SWEP:GetWorldModelTransform( owner )
 		return pos, Angle( -handAng.p, handAng.y + 180, -handAng.r )
 	end
 
-	-- Models without a right-hand weapon attachment use the familiar eye
-	-- anchor. This is only a missing-attachment fallback, not an animation
-	-- heuristic: never override a valid hand attachment with a guessed pose.
+	-- Missing-attachment fallback only; a valid hand pose always wins.
 	local aim = owner:EyeAngles()
 	local gripPos = owner:EyePos() + aim:Right() * 6 - aim:Up() * 6
 	local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * WORLD_GRIP_UP
 	return pos, Angle( -aim.p, aim.y + 180, -aim.r )
+end
+
+-- Use an independent clientside model rather than shifting the carried SWEP
+-- entity with SetRenderOrigin/SetRenderAngles. Rebuild its bones after setting
+-- the transform, as required when a model is drawn at a custom position.
+local function getWorldModelProxy( weapon )
+	local path = weapon:GetModel()
+	local model = weapon.ContentionWorldModel
+	if not IsValid( model ) or model:GetModel() ~= path then
+		if IsValid( model ) then model:Remove() end
+		model = ClientsideModel( path, RENDERGROUP_OPAQUE )
+		if not IsValid( model ) then return nil end
+		model:SetNoDraw( true )
+		weapon.ContentionWorldModel = model
+	end
+
+	if weapon.GetSkin and model.SetSkin then model:SetSkin( weapon:GetSkin() ) end
+	if weapon.GetNumBodyGroups and weapon.GetBodygroup and model.SetBodygroup then
+		for group = 0, weapon:GetNumBodyGroups() - 1 do
+			model:SetBodygroup( group, weapon:GetBodygroup( group ) )
+		end
+	end
+	if weapon.GetColor and model.SetColor then model:SetColor( weapon:GetColor() ) end
+	if weapon.GetMaterial and model.SetMaterial then model:SetMaterial( weapon:GetMaterial() ) end
+	return model
 end
 
 function SWEP:DrawWorldModel( flags )
@@ -191,12 +215,13 @@ function SWEP:DrawWorldModel( flags )
 		return
 	end
 
+	local model = getWorldModelProxy( self )
+	if not IsValid( model ) then return end
 	local pos, ang = self:GetWorldModelTransform( owner )
-	self:SetRenderOrigin( pos )
-	self:SetRenderAngles( ang )
-	self:DrawModel( flags )
-	self:SetRenderOrigin( nil )
-	self:SetRenderAngles( nil )
+	model:SetPos( pos )
+	model:SetAngles( ang )
+	model:SetupBones()
+	model:DrawModel( flags )
 end
 
 SWEP.DrawWorldModelTranslucent = SWEP.DrawWorldModel
