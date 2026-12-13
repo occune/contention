@@ -150,51 +150,35 @@ end
 
 if CLIENT then
 
--- In third person the engine draws this world model at the rifle's center,
--- which leaves most of it buried in the player. Use Garry's Mod's actual
--- right-hand weapon attachment for the grip position. Do not derive the grip
--- from the hand bone: bone origins and axes vary with the player model and
--- animation, while anim_attachment_RH is the engine's weapon attachment.
--- Some HL2MP run and idle cycles still drop that attachment to the hip. In
--- that case, keep the long rifle at a shoulder anchor instead of dragging it
--- across the waist and through the torso.
-local WORLD_GRIP_FORWARD = 18
+-- Third-person placement: use the engine's right-hand weapon attachment
+-- for both position and orientation. The attachment is authored for held
+-- weapons, so do not replace its axes with player aim or a hand-bone matrix:
+-- those can diverge from the actual pose and leave the rifle across the waist.
+local WORLD_GRIP_FORWARD = 16
 local WORLD_GRIP_UP = 4
-local SHOULDER_GRIP_FORWARD = 13
-local SHOULDER_GRIP_RIGHT = 7
-local SHOULDER_GRIP_DOWN = 8
-
-local function lerpVector( t, a, b )
-	return a + ( b - a ) * t
-end
 
 -- The world model and its laser share this transform so the beam always
 -- starts at the visible blue targeting lens, including on other clients.
--- The model's local +X points from the muzzle to the stock, so flip it
--- around the aim's up axis to send the barrel out of the hand.
+-- The model's local +X points from the muzzle to the stock, so flip it around
+-- the attachment's up axis to put the muzzle out in front of the hand.
 function SWEP:GetWorldModelTransform( owner )
-	local aim = owner:GetAimVector():Angle()
-	local eye = owner:EyePos()
-	local shoulderGrip = eye + aim:Forward() * SHOULDER_GRIP_FORWARD
-		+ aim:Right() * SHOULDER_GRIP_RIGHT - aim:Up() * SHOULDER_GRIP_DOWN
-
-	local handPos
+	local attachment
 	if owner.LookupAttachment and owner.GetAttachment then
-		local attachment = owner:LookupAttachment( "anim_attachment_RH" )
-		local hand = attachment and attachment > 0 and owner:GetAttachment( attachment )
-		handPos = hand and hand.Pos
+		attachment = owner:LookupAttachment( "anim_attachment_RH" )
+	end
+	local hand = attachment and attachment > 0 and owner:GetAttachment( attachment )
+	if hand then
+		local handAng = hand.Ang
+		local pos = hand.Pos + handAng:Forward() * WORLD_GRIP_FORWARD
+			+ handAng:Up() * WORLD_GRIP_UP
+		return pos, Angle( -handAng.p, handAng.y + 180, -handAng.r )
 	end
 
-	local gripPos = shoulderGrip
-	if handPos then
-		-- A chest-height attachment is close to the RPG shoulder anchor, so
-		-- it keeps the model's grip in the fist. A hip-height attachment is
-		-- far enough away to select the stable shoulder placement instead.
-		local distance = handPos:Distance( shoulderGrip )
-		local handWeight = 1 - math.Clamp( ( distance - 8 ) / 8, 0, 1 )
-		gripPos = lerpVector( handWeight, shoulderGrip, handPos )
-	end
-
+	-- Models without a right-hand weapon attachment use the familiar eye
+	-- anchor. This is only a missing-attachment fallback, not an animation
+	-- heuristic: never override a valid hand attachment with a guessed pose.
+	local aim = owner:EyeAngles()
+	local gripPos = owner:EyePos() + aim:Right() * 6 - aim:Up() * 6
 	local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * WORLD_GRIP_UP
 	return pos, Angle( -aim.p, aim.y + 180, -aim.r )
 end
