@@ -59,6 +59,31 @@ local function nearVec( a, b )
 	return near( a.x, b.x ) and near( a.y, b.y ) and near( a.z, b.z )
 end
 
+local nextClientModelId = 0
+local clientModelsCreated = {}
+RENDERGROUP_OPAQUE = 0
+function ClientsideModel( modelPath, renderGroup )
+	nextClientModelId = nextClientModelId + 1
+	local model = {
+		modelPath = modelPath,
+		renderGroup = renderGroup,
+		createdId = nextClientModelId,
+	}
+	function model:SetNoDraw( value ) self.noDraw = value end
+	function model:SetPos( pos ) self.pos = pos end
+	function model:SetAngles( ang ) self.ang = ang end
+	function model:SetupBones() self.bonesSetup = true end
+	function model:DrawModel( flags )
+		self.drawCount = ( self.drawCount or 0 ) + 1
+		self.drawFlags = flags
+		self.posDuringDraw = self.pos
+		self.angDuringDraw = self.ang
+	end
+	function model:Remove() self.removed = true end
+	clientModelsCreated[ #clientModelsCreated + 1 ] = model
+	return model
+end
+
 SWEP = {}
 dofile( "gamemode/weapons/contention_sniper.lua" )
 
@@ -89,13 +114,8 @@ local function makeWeapon( owner )
 	return setmetatable( {
 		owner = owner,
 		GetOwner = function( self ) return self.owner end,
-		SetRenderOrigin = function( self, pos ) self.renderOrigin = pos end,
-		SetRenderAngles = function( self, ang ) self.renderAngles = ang end,
-		DrawModel = function( self )
-			self.drew = true
-			self.originDuringDraw = self.renderOrigin
-			self.anglesDuringDraw = self.renderAngles
-		end,
+		GetPos = function() return Vector( 1, 2, 3 ) end,
+		GetAngles = function() return Angle( 0, 0, 0 ) end,
 	}, { __index = SWEP } )
 end
 
@@ -132,16 +152,25 @@ end
 local chestHand = Vector( 110, 210, 280 )
 local chestWeapon = makeWeapon( ownerWithHand( chestHand ) )
 chestWeapon:DrawWorldModel( 0 )
-assert( chestWeapon.drew, "third-person world model is drawn" )
 local handOrigin = chestHand + handAng:Forward() * 16 + handAng:Up() * 16
-assert( nearVec( chestWeapon.originDuringDraw, handOrigin ),
-	"the rifle origin is offset from the right-hand attachment" )
-assert( nearVec( chestWeapon.anglesDuringDraw:Forward(), handAng:Forward() * -1 ),
-	"the rifle's muzzle follows the right-hand attachment orientation" )
-assert( nearVec( chestWeapon.anglesDuringDraw:Up(), handAng:Up() ),
-	"the rifle keeps the right-hand attachment roll" )
-assert( not nearVec( chestWeapon.anglesDuringDraw:Forward(), aimVector * -1 ),
+local renderedModel = chestWeapon.ContentionWorldModel
+assert( renderedModel and renderedModel.modelPath == SWEP.WorldModel,
+	"third-person sniper draws a dedicated clientside copy of its world model" )
+assert( renderedModel.noDraw and renderedModel.renderGroup == RENDERGROUP_OPAQUE,
+	"clientside world model is hidden from automatic drawing and uses the opaque pass" )
+assert( nearVec( renderedModel.posDuringDraw, handOrigin ),
+	"the explicit clientside model position is offset from the right-hand attachment" )
+assert( nearVec( renderedModel.angDuringDraw:Forward(), handAng:Forward() * -1 ),
+	"the clientside model muzzle follows the right-hand attachment orientation" )
+assert( nearVec( renderedModel.angDuringDraw:Up(), handAng:Up() ),
+	"the clientside model keeps the right-hand attachment roll" )
+assert( not nearVec( renderedModel.angDuringDraw:Forward(), aimVector * -1 ),
 	"player aim does not replace the hand attachment orientation" )
+assert( renderedModel.bonesSetup and renderedModel.drawCount == 1,
+	"the clientside model refreshes its bones before drawing" )
+chestWeapon:DrawWorldModel( 0 )
+assert( chestWeapon.ContentionWorldModel == renderedModel and renderedModel.drawCount == 2,
+	"the clientside world model is reused between draws" )
 
 -- Missing hand attachment: use the known eye-angle fallback, not a bone.
 local fallbackAng = Angle( -20, 10, 4 )
@@ -160,15 +189,31 @@ local fallbackWeapon = makeWeapon( fallbackOwner )
 fallbackWeapon:DrawWorldModel( 0 )
 local fallbackGrip = eyePos + fallbackAng:Right() * 6 - fallbackAng:Up() * 6
 local fallbackOrigin = fallbackGrip + fallbackAng:Forward() * 16 + fallbackAng:Up() * 16
-assert( nearVec( fallbackWeapon.originDuringDraw, fallbackOrigin ),
-	"missing right-hand attachment uses the eye-angle fallback" )
-assert( nearVec( fallbackWeapon.anglesDuringDraw:Forward(), fallbackAng:Forward() * -1 ),
-	"the eye-angle fallback keeps the rifle flipped muzzle-forward" )
+assert( nearVec( fallbackWeapon.ContentionWorldModel.posDuringDraw, fallbackOrigin ),
+	"missing right-hand attachment positions the explicit clientside model at the eye-angle fallback" )
+assert( nearVec( fallbackWeapon.ContentionWorldModel.angDuringDraw:Forward(), fallbackAng:Forward() * -1 ),
+	"the eye-angle fallback keeps the clientside model flipped muzzle-forward" )
 
-assert( chestWeapon.renderOrigin == nil and chestWeapon.renderAngles == nil,
-	"render overrides are cleared after drawing" )
-assert( SWEP.DrawWorldModelTranslucent == SWEP.DrawWorldModel,
-	"translucent passes use the same third-person placement" )
+assert( type( SWEP.DrawWorldModelTranslucent ) == "function"
+	and SWEP.DrawWorldModelTranslucent ~= SWEP.DrawWorldModel,
+	"opaque and translucent passes are handled separately" )
+local drawCountBeforeTranslucent = renderedModel.drawCount
+chestWeapon:DrawWorldModelTranslucent()
+assert( renderedModel.drawCount == drawCountBeforeTranslucent,
+	"opaque world model is not drawn a second time in the translucent pass" )
+
+local droppedWeapon = makeWeapon( nil )
+droppedWeapon:DrawWorldModel( 0 )
+assert( nearVec( droppedWeapon.ContentionWorldModel.posDuringDraw, Vector( 1, 2, 3 ) ),
+	"dropped sniper uses its entity position" )
+assert( droppedWeapon.ContentionWorldModel.angDuringDraw.y == 0,
+	"dropped sniper uses its entity angles" )
+
+local removedModel = chestWeapon.ContentionWorldModel
+chestWeapon.owner = nil
+chestWeapon:OnRemove()
+assert( removedModel.removed and chestWeapon.ContentionWorldModel == nil,
+	"the dedicated clientside model is removed with its weapon" )
 assert( type( registeredCommands.con_sniper_debug ) == "function",
 	"the client console exposes the sniper transform diagnostic" )
 
