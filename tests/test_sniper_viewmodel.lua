@@ -188,10 +188,10 @@ clientConVars.con_sniper_grip_up:SetFloat( 5 )
 chestWeapon:DrawWorldModel( 0 )
 assert( nearVec( renderedModel.posDuringDraw, handOrigin ),
 	"restoring the grip-height convar restores the model position" )
-assert( renderedModel.bonesSetup and renderedModel.drawCount == 4,
+assert( renderedModel.bonesSetup and renderedModel.drawCount == 3,
 	"the clientside model refreshes its bones before drawing" )
 chestWeapon:DrawWorldModel( 0 )
-assert( chestWeapon.ContentionWorldModel == renderedModel and renderedModel.drawCount == 2,
+assert( chestWeapon.ContentionWorldModel == renderedModel and renderedModel.drawCount == 4,
 	"the clientside world model is reused between draws" )
 
 -- Missing hand attachment: use the known eye-angle fallback, not a bone.
