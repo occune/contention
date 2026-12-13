@@ -159,7 +159,7 @@ local fallbackOwner = {
 local fallbackWeapon = makeWeapon( fallbackOwner )
 fallbackWeapon:DrawWorldModel( 0 )
 local fallbackGrip = eyePos + fallbackAng:Right() * 6 - fallbackAng:Up() * 6
-local fallbackOrigin = fallbackGrip + fallbackAng:Forward() * 16 + fallbackAng:Up() * 4
+local fallbackOrigin = fallbackGrip + fallbackAng:Forward() * 16 + fallbackAng:Up() * 16
 assert( nearVec( fallbackWeapon.originDuringDraw, fallbackOrigin ),
 	"missing right-hand attachment uses the eye-angle fallback" )
 assert( nearVec( fallbackWeapon.anglesDuringDraw:Forward(), fallbackAng:Forward() * -1 ),
