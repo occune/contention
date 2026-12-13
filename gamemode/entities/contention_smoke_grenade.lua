@@ -72,7 +72,29 @@ function ENT:StartSmoke( pos )
 
 	self:EmitSound( "weapons/smokegrenade/sg_explode.wav", 80, 100 )
 
-	if self:GetNWString( "con_smoke_call", "gunship" ) == "headcrab" then
+	-- Both calls come down from above: a marker under a roof cancels the
+	-- call and hands the gadget back (build 247).
+	local call = self:GetNWString( "con_smoke_call", "gunship" )
+	if IsValid( owner ) and CON.OpenSkyAbove then
+		local need = call == "headcrab" and CON.SKY_CLEAR_SHELL or CON.SKY_CLEAR_GUNSHIP
+		local badSite = owner.IsBot and owner:IsBot() and CON.Bots and CON.Bots.StrikeSiteValid
+			and not CON.Bots.StrikeSiteValid( owner, pos )
+		if badSite or not CON.OpenSkyAbove( pos, need ) then
+			local refund = call == "headcrab" and "contention_headcrab_shell" or "contention_gunship_smoke"
+			if CON.AirSupport and CON.AirSupport.reservedUntil and call ~= "headcrab" then
+				CON.AirSupport.reservedUntil[ owner:Team() ] = 0
+			end
+			if not badSite then
+				CON.Chat( owner, "No open sky over the smoke - the call is cancelled. Throw it into the open." )
+			end
+			if owner:Alive() and not owner:HasWeapon( refund ) then owner:Give( refund ) end
+			self.smokeEnds = CurTime() + 4
+			self:SetNWFloat( "con_smoke_end", self.smokeEnds )
+			return
+		end
+	end
+
+	if call == "headcrab" then
 		if IsValid( owner ) and CON.Swarm and CON.Swarm.SpawnShell then
 			local delay = CON.GetConfig( "HeadcrabSmokeLandingDelay", 6 )
 			local marker = Vector( pos.x, pos.y, pos.z )

@@ -27,6 +27,66 @@ function CON.VoiceEvent( ply, context )
         return CON.Voice.Try( ply, context )
 end
 
+-- Summon gadgets (gunship call, headcrab shell, bugbait) stay locked for the
+-- first `SummonLockout` seconds of the round (build 247). The server
+-- publishes the unlock time as a global so the HUD can count it down.
+CON.SummonGadgets = {
+        contention_gunship_smoke = true,
+        contention_headcrab_shell = true,
+        contention_antlion_pheromone = true,
+}
+
+function CON.SummonUnlockAt()
+        if SERVER then
+                if not CON.Round or CON.Round.state ~= 1 then return 0 end
+                return ( CON.Round.startedAt or 0 ) + CON.GetConfig( "SummonLockout", 300 )
+        end
+        return GetGlobalFloat( "con_summon_unlock", 0 )
+end
+
+function CON.SummonLockRemaining()
+        return math.max( 0, CON.SummonUnlockAt() - CurTime() )
+end
+
+-- Server side of the lock: refuses with a chat line naming the wait.
+function CON.SummonAllowed( ply )
+        local left = CON.SummonLockRemaining()
+        if left <= 0 then return true end
+        if SERVER and IsValid( ply ) and CON.Chat then
+                CON.Chat( ply, string.format( "Support summons unlock in %d:%02d.",
+                        math.floor( math.ceil( left ) / 60 ), math.ceil( left ) % 60 ) )
+        end
+        return false
+end
+
+-- Open sky above a support marker (build 247: the gunship and the headcrab
+-- shell came down through roofs). The probe climbs from just above the mark
+-- and passes when it reaches the skybox or climbs `minClear` units without
+-- meeting a ceiling. Two side probes keep a skylight or a gap in a roof from
+-- passing a covered spot.
+CON.SKY_PROBE = 4096
+function CON.OpenSkyAbove( pos, minClear )
+        if not ( util and util.TraceLine and pos ) then return true end
+        minClear = minClear or 0
+        local offsets = { Vector( 0, 0, 0 ), Vector( 40, 0, 0 ), Vector( 0, 40, 0 ) }
+        local open = 0
+        for _, off in ipairs( offsets ) do
+                local start = pos + off + Vector( 0, 0, 24 )
+                local tr = util.TraceLine( {
+                        start = start,
+                        endpos = start + Vector( 0, 0, CON.SKY_PROBE ),
+                        mask = MASK_SOLID_BRUSHONLY,
+                } )
+                if not tr.StartSolid and ( not tr.Hit or tr.HitSky
+                        or ( tr.HitPos.z - start.z ) >= minClear ) then
+                        open = open + 1
+                end
+        end
+        return open >= 2
+end
+CON.SKY_CLEAR_GUNSHIP = 700 -- the gunship's station sits up to 900 units over the mark
+CON.SKY_CLEAR_SHELL = 1500 -- the shell dives a 1440 unit column
+
 -- Applies damage with a DamageInfo so attacker/inflictor credit works.
 function CON.Damage( target, amount, attacker, inflictor, dmgType )
         if not IsValid( target ) or amount <= 0 then return end
@@ -111,6 +171,90 @@ function CON.KitDeploy( swep )
         swep:SendWeaponAnim( ACT_VM_DRAW )
         swep:SetNextPrimaryFire( CurTime() + 0.3 )
         return true
+end
+
+-- Held-prop viewmodels (build 247 request: no kit keeps the generic SLAM or
+-- tool gun viewmodel). Each kit borrows a stock c_ viewmodel for its hands
+-- and animations, hides that model's own mesh, and draws the real item in
+-- its place: the turret kit, ammunition pack and respawn beacon use the
+-- CS:S C4 hands (draw, keypad press, set down); the stimulant uses the GMod
+-- medkit hands. The anchor values come from the stock meshes, measured in
+-- the anchor bone's space: `center` is the hidden mesh's centre. The item
+-- is laid out with its long axis along the anchor's long axis ("upright":
+-- item up along the anchor's face normal; "lying": item up along the long
+-- axis) and its hull centre on `center`.
+CON.KitViewAnchors = {
+        c4 = { model = "models/weapons/cstrike/c_c4.mdl", bone = "v_weapon.c4", center = { x = -1.86, y = 0.96, z = -0.33 } },
+        medkit = { model = "models/weapons/c_medkit.mdl", bone = "medkit_bone", center = { x = -0.7, y = 0.25, z = 0 } },
+}
+
+-- Item placement in the anchor's frame. bone X/Y/Z are the anchor bone
+-- axes; returns the item's forward and up vectors.
+function CON.KitPropBasis( layout, bx, by, bz )
+        if layout == "lying" then
+                return by, bx -- item X -> bone Y, item Z -> bone X (item Y -> bone Z)
+        end
+        return bz, by -- item X -> bone Z, item Z -> bone Y (item Y -> bone X)
+end
+
+function CON.KitViewSetup( swep, prop )
+        local anchor = CON.KitViewAnchors[ prop.anchor ]
+        swep.ViewModel = anchor.model
+        swep.KitViewProp = prop
+        if not CLIENT then return end
+        function swep:PreDrawViewModel( vm )
+                -- Hide the borrowed mesh; the hands draw after this and
+                -- restore the blend (PreDrawPlayerHands below).
+                render.SetBlend( 0 )
+                CON.KitViewBlendHidden = true
+        end
+        function swep:PostDrawViewModel( vm )
+                if CON.KitViewBlendHidden then
+                        render.SetBlend( 1 )
+                        CON.KitViewBlendHidden = false
+                end
+                CON.DrawKitViewProp( self, vm )
+        end
+end
+
+if CLIENT then
+        hook.Add( "PreDrawPlayerHands", "contention_kit_view_hands", function()
+                if CON.KitViewBlendHidden then
+                        render.SetBlend( 1 )
+                        CON.KitViewBlendHidden = false
+                end
+        end )
+
+        function CON.DrawKitViewProp( swep, vm )
+                local prop = swep.KitViewProp
+                local anchor = prop and CON.KitViewAnchors[ prop.anchor ]
+                if not ( anchor and IsValid( vm ) ) then return end
+                local boneId = vm:LookupBone( anchor.bone )
+                local m = boneId and vm:GetBoneMatrix( boneId )
+                if not m then return end
+                -- One hidden clientside copy per item model, shared by every
+                -- kit instance (kits are consumed constantly; nothing leaks).
+                CON.KitViewModels = CON.KitViewModels or {}
+                local mdl = CON.KitViewModels[ prop.model ]
+                if not IsValid( mdl ) then
+                        mdl = ClientsideModel( prop.model, RENDERGROUP_VIEWMODEL )
+                        if not IsValid( mdl ) then return end
+                        mdl:SetNoDraw( true )
+                        CON.KitViewModels[ prop.model ] = mdl
+                end
+                local bx, by, bz = m:GetForward(), -m:GetRight(), m:GetUp()
+                local c = anchor.center
+                local center = m:GetTranslation() + bx * c.x + by * c.y + bz * c.z
+                local f, u = CON.KitPropBasis( prop.layout, bx, by, bz )
+                local l = u:Cross( f )
+                local s = prop.scale or 1
+                local pc = prop.center or { x = 0, y = 0, z = 0 }
+                mdl:SetModelScale( s, 0 )
+                mdl:SetPos( center - ( f * pc.x + l * pc.y + u * pc.z ) * s )
+                mdl:SetAngles( f:AngleEx( u ) )
+                mdl:SetupBones()
+                mdl:DrawModel()
+        end
 end
 
 -- Refill a magazine from its owner's reserve without driving viewmodel anims.

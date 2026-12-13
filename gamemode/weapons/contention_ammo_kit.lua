@@ -13,8 +13,13 @@ SWEP.SlotPos = 2
 -- HL2's SLAM hold pose with the hands from c_slam; the carried model is
 -- the stock supply crate.
 SWEP.HoldType = "slam"
-SWEP.ViewModel = "models/weapons/c_slam.mdl"
+SWEP.ViewModel = "models/weapons/cstrike/c_c4.mdl"
 SWEP.UseHands = true
+-- First person: the C4 hands carry a small supply crate (CON.KitViewSetup).
+if CON and CON.KitViewSetup then
+	CON.KitViewSetup( SWEP, { anchor = "c4", model = "models/items/item_item_crate.mdl",
+		layout = "upright", scale = 0.38, center = { x = 1, y = -1, z = 12 } } )
+end
 SWEP.WorldModel = "models/items/item_item_crate.mdl"
 
 function SWEP:Initialize()

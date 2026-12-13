@@ -233,6 +233,45 @@ function CON.Vehicles.CanSpawnAt( pos )
 	return true
 end
 
+-- Footprint kept clear of living players before a vehicle appears (build 247:
+-- bots got stuck inside vehicles that spawned on top of them). The spawner
+-- waits until nobody stands on the marker.
+local SPAWN_BLOCK_RADIUS = { jeep = 150, apc = 190, heli = 260 }
+
+function CON.Vehicles.SpawnBlocked( pos, vehKey )
+	local radius = SPAWN_BLOCK_RADIUS[ vehKey ] or 190
+	for _, ply in ipairs( player.GetAll() ) do
+		if IsValid( ply ) and ply:Alive() and not ( ply.InVehicle and ply:InVehicle() ) then
+			local p = ply:GetPos()
+			local dx, dy = p.x - pos.x, p.y - pos.y
+			if dx * dx + dy * dy < radius * radius and math.abs( p.z - pos.z ) < 160 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Vehicles belong to the live round (build 247 request: "vehicles should
+-- spawn right after the round timer reaches 0"). The round reset removes the
+-- old hulls, and the spawners stay empty through the warmup and the start
+-- countdown. When the round opens, every spawner drops its respawn cooldown
+-- and spawns on its next check.
+function CON.Vehicles.ResetSpawners()
+	for _, spawner in ipairs( CON.Register and CON.Register.vehicle or {} ) do
+		if IsValid( spawner ) then
+			spawner.spawned = nil
+			spawner.nextSpawnCheck = 0
+			spawner.warnedSpawn = nil
+			spawner:SetNWFloat( "con_cooldown", 0 )
+		end
+	end
+end
+
+hook.Add( "ContentionRoundStart", "contention_vehicles_round_spawn", function()
+	CON.Vehicles.ResetSpawners()
+end )
+
 -- Register before `ent:Spawn()`. Contact or crush damage can occur during
 -- the spawn physics wake. Without a live entry at that moment, such damage
 -- bypasses the vehicle health hook (its `return true` suppression) and lands

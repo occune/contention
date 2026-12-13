@@ -111,6 +111,37 @@ local function SwarmRelations( ent, teamId, feral )
 		-- ("bots attack it (its neutral)") applies to crabs too
 		CON.RelateNPCToVehicles( ent, teamId, D_NU )
 	end
+	CON.Swarm.RelateToSupportNPCs( ent, teamId, feral )
+end
+
+-- Crabs and the other team-owned NPCs (build 247 request: "Combine turrets
+-- attack headcrabs and vice versa"). A loyal crab and its own side's turrets
+-- and antlions leave each other alone; the enemy side's turrets and antlions
+-- fight it. A feral crab is everyone's enemy. Both directions are written so
+-- the floor turret's stock Combine-vs-headcrab hatred cannot win.
+function CON.Swarm.Disposition( crabTeam, feral, otherTeam )
+	if feral or crabTeam ~= otherTeam then return D_HT end
+	return D_LI
+end
+
+function CON.Swarm.RelateToSupportNPCs( crab, teamId, feral )
+	if not ( IsValid( crab ) and crab.AddEntityRelationship ) then return end
+	for _, t in ipairs( ents.FindByClass( "npc_turret_floor" ) ) do
+		local owner = t.GetNWInt and t:GetNWInt( "con_owner", 0 ) or 0
+		if owner ~= 0 then
+			local disp = CON.Swarm.Disposition( teamId, feral, owner )
+			crab:AddEntityRelationship( t, disp, 99 )
+			t:AddEntityRelationship( crab, disp, 99 )
+		end
+	end
+	for _, entry in ipairs( CON.AntlionSupport and CON.AntlionSupport.active or {} ) do
+		local antlion = entry.ent
+		if IsValid( antlion ) and antlion.AddEntityRelationship then
+			local disp = CON.Swarm.Disposition( teamId, feral, entry.team )
+			crab:AddEntityRelationship( antlion, disp, 99 )
+			antlion:AddEntityRelationship( crab, disp, 99 )
+		end
+	end
 end
 
 -- The pinned-crawl replacement. Source anatomy (`npc_headcrab.cpp`): the
@@ -339,6 +370,54 @@ hook.Add( "Think", "contention_swarm_signon", function()
 		end
 	end
 end )
+
+-- Stray crabs (build 247 report: "headcrabs start to attack the Combine
+-- while not being able to receive any damage back"). A crab the sign-on
+-- window missed - born after the window closed, or past the payload count -
+-- kept the engine's stock hatred of every player while carrying no team, so
+-- bots never counted it as a target. Every crab still sitting in or beside a
+-- project shell is now adopted the same way as a signed-on birth, for as
+-- long as the shell exists.
+local STRAY_RADIUS = 300
+local function AdoptStrayCrabs()
+	local shells = {}
+	for _, c in ipairs( ents.FindByClass( "env_headcrabcanister" ) ) do
+		if c.GetNWInt and c:GetNWInt( "con_owner", 0 ) ~= 0 then shells[ #shells + 1 ] = c end
+	end
+	if #shells == 0 then return end
+	for _, ent in ipairs( ents.FindByClass( "npc_headcrab*" ) ) do
+		if IsValid( ent ) and ent:IsNPC() and ent:GetNWInt( "con_owner", 0 ) == 0 then
+			local parent = ent.GetParent and ent:GetParent() or nil
+			local home
+			for _, c in ipairs( shells ) do
+				if parent == c or c:GetPos():DistToSqr( ent:GetPos() ) < STRAY_RADIUS * STRAY_RADIUS then
+					home = c
+					break
+				end
+			end
+			if home and not CON.Swarm.Saturated() then
+				local team = home:GetNWInt( "con_owner", 0 )
+				local entry = { at = home:GetPos(), team = team, caller = home:GetNWEntity( "con_caller" ) }
+				local tagged, crawlData = ReplacePinnedCrab( ent, entry )
+				if tagged ~= nil then
+					tagged:SetNWInt( "con_owner", team )
+					tagged:SetNWEntity( "con_caller", entry.caller )
+					CON.Swarm.active[ #CON.Swarm.active + 1 ] = { ent = tagged,
+						expires = CurTime() + SWARM_LOYALTY, feral = false, team = team,
+						crawl = crawlData }
+					SwarmRelations( tagged, team, false )
+				end
+			elseif home then
+				-- No room under the swarm cap: the stray is removed rather
+				-- than left as an untargetable hunter.
+				ent:Remove()
+			end
+		end
+	end
+end
+CON.Swarm.AdoptStrayCrabs = AdoptStrayCrabs
+
+timer.Create( "contention_swarm_strays", 1, 0, AdoptStrayCrabs )
 
 -- The call only spawns the shell. The entity does the rest: flight,
 -- detonation, opening, and the slow crab release cadence. Per the source's

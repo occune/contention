@@ -844,7 +844,14 @@ local function eligibleTarget( ply, target )
 			and CON.TurretTipped( target ) then return false end
 		local owner = target.GetNWInt and target:GetNWInt( "con_owner", 0 ) or 0
 		if CON.IsCombatTeam( owner ) and owner ~= ply:Team() then return true end
-		return isFeralSwarmNPC( target )
+		if isFeralSwarmNPC( target ) then return true end
+		-- An unowned NPC that hates this bot (a stray headcrab, a hostile
+		-- map NPC) is fought back instead of ignored.
+		if owner == 0 and target.Disposition and D_HT then
+			local ok, disp = pcall( target.Disposition, target, ply )
+			return ok and disp == D_HT
+		end
+		return false
 	end
 	if not CON.Vehicles.Live[ target ] then return false end
 	local owner = target:GetNWInt( "con_owner", 0 )
@@ -881,12 +888,38 @@ local function hasLoadedRPG( ply )
 	return weaponHasAmmo( ply, ply:GetWeapon( "contention_rpg" ) )
 end
 
+-- Performance (build 247, 48-bot listen server): the NPC scan was an
+-- `ents.FindByClass( "npc_*" )` walk over every entity for every bot four
+-- times a second. The list is now built once and shared for NPC_LIST_TTL
+-- seconds; entities that died since are skipped by eligibleTarget.
+local NPC_LIST_TTL = 0.3
+local npcList, npcListAt, npcListSource = {}, -math.huge, nil
+function CON.Bots.NPCList()
+	local now = CurTime()
+	local source = ents and ents.FindByClass
+	if source ~= npcListSource or now < npcListAt or now - npcListAt >= NPC_LIST_TTL then
+		npcListAt, npcListSource = now, source
+		npcList = source and source( "npc_*" ) or {}
+	end
+	return npcList
+end
+
+-- Squared distance on plain coordinates (works on any vector-like value).
+local function dist2( a, b )
+	local dx, dy, dz = a.x - b.x, a.y - b.y, a.z - b.z
+	return dx * dx + dy * dy + dz * dz
+end
+function CON.Bots.InvalidateNPCList() npcListAt = -math.huge end
+
 function CON.Bots.FindTarget( ply )
 	local eye = ply:EyePos()
 	local best, bestScore = nil, math.huge
 	local hasRpg = hasLoadedRPG( ply )
 
 	local function consider( target, limit, weight )
+		if not IsValid( target ) or target == ply then return end
+		local rough = target.GetPos and target:GetPos()
+		if rough and dist2( rough, eye ) > ( limit + 200 ) * ( limit + 200 ) then return end
 		if not eligibleTarget( ply, target ) then return end
 		local pos = targetPosition( target )
 		local distance = eye:Distance( pos )
@@ -923,9 +956,7 @@ function CON.Bots.FindTarget( ply )
 
 	for _, target in ipairs( player.GetAll() ) do consider( target, 2200, 1 ) end
 	for veh in pairs( CON.Vehicles.Live ) do consider( veh, 1400, 1 ) end
-	if ents and ents.FindByClass then
-		for _, target in ipairs( ents.FindByClass( "npc_*" ) ) do consider( target, 2200, 0.95 ) end
-	end
+	for _, target in ipairs( CON.Bots.NPCList() ) do consider( target, 2200, 0.95 ) end
 	return best
 end
 
@@ -1216,7 +1247,10 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 	local plan = state.squadTactics
 	local role = state.tacticalRole
 	local owned = cp:GetNWInt( "con_owner", 0 ) == ply:Team() and cp:GetNWFloat( "con_progress", 0 ) <= 0
-	if not targetOverride and plan and plan.point == cp and plan.role == "attack" and not owned
+	local perch = ( not targetOverride and state.isSniper ) and CON.Bots.SniperPerch( ply, state, cp ) or nil
+	if perch then
+		goal = perch
+	elseif not targetOverride and plan and plan.point == cp and plan.role == "attack" and not owned
 		and ( role == "support" or role == "maneuver" ) then
 		goal = CON.Bots.TacticalSlot( ply, cp, role, plan )
 	elseif not targetOverride and ( owned or ( plan and plan.point == cp and plan.role ~= "attack" ) ) then
@@ -1351,6 +1385,54 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 	state.pathIdent, state.pathGoal, state.pathStartId = goalIdent, cp, startId
 	state.pathFallback = true
 	state.pathAt = 1
+end
+
+-- Sniper overwatch (build 247 report: sniper bots took the danger head on).
+-- A sniper does not walk onto the objective. It picks a perch on the navmesh
+-- PERCH_MIN..PERCH_MAX units back from the point, on its own side, with a
+-- clear line of sight to the point, and fights from there. The perch is kept
+-- until the objective changes or PERCH_TTL runs out.
+local PERCH_DISTANCES = { 1250, 1000, 1550 }
+local PERCH_YAWS = { 0, 28, -28, 55, -55 }
+local PERCH_TTL = 40
+
+function CON.Bots.SniperPerch( ply, state, cp )
+	if not ( IsValid( cp ) and navmesh and navmesh.GetNearestNavArea ) then return nil end
+	local now = CurTime()
+	if state.perchPoint == cp and now < ( state.perchUntil or 0 ) and now >= ( state.perchAt or 0 ) then
+		return state.perchPos
+	end
+	state.perchPoint, state.perchAt, state.perchUntil = cp, now, now + PERCH_TTL
+	state.perchPos = nil
+
+	local base = cp:GetPos()
+	local from = ply:GetPos()
+	local away = Vector( from.x - base.x, from.y - base.y, 0 )
+	if away:LengthSqr() < 1 then away = Vector( 1, 0, 0 ) end
+	away:Normalize()
+	local baseYaw = math.deg( math.atan2( away.y, away.x ) )
+	local eyeTarget = base + Vector( 0, 0, 48 )
+	for _, dist in ipairs( PERCH_DISTANCES ) do
+		for _, yawOff in ipairs( PERCH_YAWS ) do
+			local yaw = math.rad( baseYaw + yawOff )
+			local cand = base + Vector( math.cos( yaw ) * dist, math.sin( yaw ) * dist, 0 )
+			local ok, area = pcall( navmesh.GetNearestNavArea, cand, false, 400 )
+			if ok and area then
+				local okC, spot = pcall( area.GetClosestPointOnArea, area, cand )
+				if not okC or not spot then spot = area:GetCenter() end
+				local tr = util.TraceLine( {
+					start = spot + Vector( 0, 0, 64 ),
+					endpos = eyeTarget,
+					mask = MASK_SOLID_BRUSHONLY,
+				} )
+				if not tr.Hit then
+					state.perchPos = spot
+					return spot
+				end
+			end
+		end
+	end
+	return nil
 end
 
 function CON.Bots.RingSlot( cp, entIndex )
@@ -1670,6 +1752,85 @@ function CON.Bots.NearTeamBase( teamId, pos, radius )
 	return false
 end
 
+-- Another living enemy within 260 units of the target position.
+local function enemyClusterAt( ply, target, tPos )
+	for _, other in ipairs( player.GetAll() ) do
+		if IsValid( other ) and other ~= target and other:Alive() and CON.IsCombatTeam( other:Team() )
+			and other:Team() ~= ply:Team() and dist2( other:GetPos(), tPos ) < 260 * 260 then
+			return true
+		end
+	end
+	return false
+end
+
+-- Support strike sites (build 247 report: bots called headcrab shells on
+-- freshly captured friendly points and on their own base while nobody was
+-- attacking them). A strike site needs a living enemy close by; without one
+-- it must not be the team's base, a point the team holds, or a spot where
+-- teammates stand. With an enemy present, teammates in the blast are still
+-- refused. The same rule checks the aimed point before the throw and the
+-- real landing point afterwards, so a throw that hits a ceiling and drops at
+-- the bot's feet is cancelled too.
+local STRIKE_ENEMY_RADIUS = 900
+local STRIKE_BASE_RADIUS = 1500
+local STRIKE_FRIENDLY_RADIUS = 450
+local STRIKE_DANGER_CLOSE = 300
+
+local function enemyNearPosition( teamId, pos, radius )
+	local r2 = radius * radius
+	for _, other in ipairs( player.GetAll() ) do
+		if IsValid( other ) and other:Alive() and CON.IsCombatTeam( other:Team() )
+			and other:Team() ~= teamId and dist2( other:GetPos(), pos ) < r2 then
+			return true
+		end
+	end
+	for veh in pairs( CON.Vehicles.Live ) do
+		if IsValid( veh ) then
+			local owner = veh:GetNWInt( "con_owner", 0 )
+			if CON.IsCombatTeam( owner ) and owner ~= teamId and dist2( veh:GetPos(), pos ) < r2 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function CON.Bots.StrikeSiteValid( ply, pos )
+	if not ( IsValid( ply ) and pos ) then return false end
+	local myTeam = ply:Team()
+	if enemyNearPosition( myTeam, pos, STRIKE_ENEMY_RADIUS ) then
+		return not friendlyNearPosition( ply, pos, STRIKE_DANGER_CLOSE )
+	end
+	if CON.Bots.NearTeamBase( myTeam, pos, STRIKE_BASE_RADIUS ) then return false end
+	if friendlyNearPosition( ply, pos, STRIKE_FRIENDLY_RADIUS ) then return false end
+	local radius = CON.GetConfig( "CaptureRadius", 300 ) * 1.5
+	for _, cp in ipairs( CON.GetCapturePoints and CON.GetCapturePoints() or {} ) do
+		if IsValid( cp ) and cp:GetNWInt( "con_owner", 0 ) == myTeam
+			and dist2( cp:GetPos(), pos ) < radius * radius then
+			return false
+		end
+	end
+	return true
+end
+
+-- Where a bot would call support: a visible enemy player or enemy vehicle,
+-- or an enemy-held capture point (never a neutral one, and never one the
+-- bot's own team is taking, which would be friendly by the time the call
+-- lands).
+function CON.Bots.SupportStrikePos( ply, target, cp )
+	local myTeam = ply:Team()
+	local pos
+	if IsValid( target ) and ( target:IsPlayer() or CON.Vehicles.Live[ target ] ) then
+		pos = targetPosition( target )
+	elseif IsValid( cp ) then
+		local owner = cp:GetNWInt( "con_owner", 0 )
+		local takingIt = cp:GetNWInt( "con_capturing", 0 ) == myTeam and cp:GetNWFloat( "con_progress", 0 ) > 0
+		if CON.IsCombatTeam( owner ) and owner ~= myTeam and not takingIt then pos = cp:GetPos() end
+	end
+	if pos and CON.Bots.StrikeSiteValid( ply, pos ) then return pos end
+	return nil
+end
+
 local function lowOnReserveAmmo( ply )
 	if not ( ply.GetWeapons and ply.GetAmmoCount ) then return false end
 	for _, wep in ipairs( ply:GetWeapons() ) do
@@ -1820,8 +1981,11 @@ function CON.Bots.UpdateGadgets( ply, state )
 
 	-- 2. Support Faction Call-ins: Gunship Smoke, Headcrab Shell, Antlion Bugbait.
 	-- The weapon announces the action from the position it really used.
-	if IsValid( target ) or ( IsValid( cp ) and cp:GetNWInt( "con_owner", 0 ) ~= myTeam ) then
-		local strikePos = IsValid( target ) and targetPosition( target ) or cp:GetPos()
+	-- The summon gadgets stay locked for the first minutes of the round, and
+	-- the strike site must make sense (CON.Bots.SupportStrikePos).
+	local summonOpen = not CON.SummonLockRemaining or CON.SummonLockRemaining() <= 0
+	local strikePos = summonOpen and CON.Bots.SupportStrikePos( ply, target, cp ) or nil
+	if strikePos then
 		local strikeDist = pos:Distance( strikePos )
 
 		-- The throw speed is 900 and source gravity is 600, so a flat throw
@@ -1829,7 +1993,8 @@ function CON.Bots.UpdateGadgets( ply, state )
 		-- the shell cover the longer shots.
 		local airFree = not ( CON.AirSupport and CON.AirSupport.BotCanCall )
 			or CON.AirSupport.BotCanCall( myTeam )
-		if airFree and ply:HasWeapon( "contention_gunship_smoke" ) and strikeDist >= 300 and strikeDist <= 1200 then
+		if airFree and ply:HasWeapon( "contention_gunship_smoke" ) and strikeDist >= 300 and strikeDist <= 1200
+			and ( not CON.OpenSkyAbove or CON.OpenSkyAbove( strikePos, CON.SKY_CLEAR_GUNSHIP ) ) then
 			local smokePitch = CON.Bots.BallisticPitch( ply:EyePos(), strikePos, 900 )
 			if smokePitch and startKitUse( ply, state, "contention_gunship_smoke", "throw_arc", 2.0, {
 				aimPos = strikePos, consumable = true, throwSpeed = 900,
@@ -1840,7 +2005,8 @@ function CON.Bots.UpdateGadgets( ply, state )
 
 		-- The headcrab shell is a thrown smoke marker too (build 243).
 		local swarmFree = not ( CON.Swarm and CON.Swarm.Saturated ) or not CON.Swarm.Saturated()
-		if swarmFree and ply:HasWeapon( "contention_headcrab_shell" ) and strikeDist >= 350 and strikeDist <= 1200 then
+		if swarmFree and ply:HasWeapon( "contention_headcrab_shell" ) and strikeDist >= 350 and strikeDist <= 1200
+			and ( not CON.OpenSkyAbove or CON.OpenSkyAbove( strikePos, CON.SKY_CLEAR_SHELL ) ) then
 			local shellPitch = CON.Bots.BallisticPitch( ply:EyePos(), strikePos, 900 )
 			if shellPitch and startKitUse( ply, state, "contention_headcrab_shell", "throw_arc", 2.0, {
 				aimPos = strikePos, consumable = true, throwSpeed = 900,
@@ -1920,9 +2086,18 @@ function CON.Bots.UpdateGadgets( ply, state )
 		elseif IsValid( cp ) and cp:GetNWInt( "con_owner", 0 ) ~= myTeam and cp:GetNWFloat( "con_progress", 0 ) > 0 then
 			nadeTarget = cp:GetPos()
 		end
+		-- Frags are for enemies behind cover and for groups (build 247
+		-- report: bots swapped to a frag at point-blank range instead of
+		-- shooting). A visible enemy inside FRAG_GUN_RANGE is answered with
+		-- the gun; a visible one farther out only draws a frag when another
+		-- enemy stands next to it.
+		if nadeTarget and IsValid( target ) and canSee( ply, target, nadeTarget ) then
+			local seenDist = pos:Distance( nadeTarget )
+			if seenDist < 700 or not enemyClusterAt( ply, target, nadeTarget ) then nadeTarget = nil end
+		end
 		if nadeTarget then
 			local nadeDist = pos:Distance( nadeTarget )
-			if nadeDist >= 320 and nadeDist <= 1100 and not friendlyNearPosition( ply, nadeTarget, 240 ) then
+			if nadeDist >= 450 and nadeDist <= 1100 and not friendlyNearPosition( ply, nadeTarget, 240 ) then
 				-- HL2's frag throws at about 1200 u/s; aim a little short of
 				-- that for its drag. The drive releases the pin (see Drive).
 				if startKitUse( ply, state, "weapon_frag", "throw_arc", 3.0, { aimPos = nadeTarget, throwSpeed = 1000 } ) then
@@ -2005,6 +2180,8 @@ function CON.Bots.UpdateBehavior( ply, state )
 	end
 
 	state.tacticalReady = true
+	local classNow = ( CON.GetEffectiveClassId and CON.GetEffectiveClassId( ply ) ) or ply.conClass or "assault"
+	state.isSniper = classNow == "sniper"
 	CON.Bots.TryQueueElite( ply )
 	state.squadTactics = CON.Bots.GetSquadTactics( ply )
 	CON.Bots.UpdateSquadTactics( ply, state )
@@ -2082,6 +2259,46 @@ function CON.Bots.KitNeedsTap( wep, secondary )
 	if not ( wep.IsScripted and wep:IsScripted() ) then return false end
 	local attack = secondary and wep.Secondary or wep.Primary
 	return not ( type( attack ) == "table" and attack.Automatic )
+end
+
+-- Line-of-sight results reused for a few commands (build 247 performance
+-- pass): the fire check traced every command for every bot with a target.
+local SEE_TTL = 0.1
+function CON.Bots.CachedSee( ply, state, target, tPos )
+	local now = CurTime()
+	if state.seeTarget == target and now < ( state.seeUntil or 0 ) and now >= ( state.seeAt or 0 ) then
+		return state.seeResult
+	end
+	state.seeTarget, state.seeAt, state.seeUntil = target, now, now + SEE_TTL
+	state.seeResult = canSee( ply, target, tPos )
+	return state.seeResult
+end
+
+-- Vehicles the bot walks into (build 247 report: bots got stuck on freshly
+-- spawned vehicles while walking their route). The brush-only slide trace
+-- does not see vehicles, so a hull ahead bends the walk direction around it.
+local VEHICLE_AVOID_PAD = 70
+function CON.Bots.VehicleAvoidance( pos, fwd )
+	local steer
+	for veh in pairs( CON.Vehicles.Live ) do
+		if IsValid( veh ) then
+			local center = veh.WorldSpaceCenter and veh:WorldSpaceCenter() or veh:GetPos()
+			local radius = ( veh.BoundingRadius and veh:BoundingRadius() or 150 ) * 0.75 + VEHICLE_AVOID_PAD
+			local dx, dy = center.x - pos.x, center.y - pos.y
+			local d2 = dx * dx + dy * dy
+			if d2 < radius * radius and math.abs( center.z - pos.z ) < 160 then
+				local d = math.sqrt( d2 ) + 0.0001
+				local toVeh = Vector( dx / d, dy / d, 0 )
+				if toVeh:Dot( fwd ) > 0.1 then
+					local tangent = Vector( -toVeh.y, toVeh.x, 0 )
+					if tangent:Dot( fwd ) < 0 then tangent = -tangent end
+					local push = tangent * 1.3 - toVeh * 0.6
+					steer = steer and ( steer + push ) or push
+				end
+			end
+		end
+	end
+	return steer
 end
 
 -- Per-command driving -------------------------------------------------------
@@ -2178,7 +2395,11 @@ function CON.Bots.Drive( ply, cmd )
 			if wepClass == "contention_sniper"
 				or wepClass == "weapon_crossbow" then maxRange = 2600 end
 		end
-		if dYaw < 12 and dPitch < 10 and distToTarget < maxRange and canSee( ply, state.target, tPos ) then
+		-- Snipers wait for a settled aim; everyone else fires inside the
+		-- looser cone.
+		local yawCone, pitchCone = 12, 10
+		if state.isSniper then yawCone, pitchCone = 4, 4 end
+		if dYaw < yawCone and dPitch < pitchCone and distToTarget < maxRange and CON.Bots.CachedSee( ply, state, state.target, tPos ) then
 			wantFire = true
 			if state.tacticalReady then
 				wantCrouch = CON.Bots.ShouldCrouch( state, CurTime(), distToTarget, arrived )
@@ -2227,6 +2448,7 @@ function CON.Bots.Drive( ply, cmd )
 
 	-- Combat tactical movement (strafing, range spacing, low-HP retreat)
 	local combatVector = nil
+	state.sniperHold = nil
 	if state.tacticalReady and IsValid( state.target ) and tPos and not state.fireKit then
 		local now = CurTime()
 		if now >= ( state.nextStrafeFlip or 0 ) then
@@ -2238,7 +2460,8 @@ function CON.Bots.Drive( ply, cmd )
 		if enemyDist > 1 then
 			local toEnemyNorm = toEnemy * ( 1 / enemyDist )
 			local sideVec = Vector( -toEnemyNorm.y, toEnemyNorm.x, 0 ) * ( state.strafeDir or 1 )
-			if util and util.TraceLine and MASK_SOLID_BRUSHONLY then
+			if util and util.TraceLine and MASK_SOLID_BRUSHONLY and now >= ( state.nextStrafeTrace or 0 ) then
+				state.nextStrafeTrace = now + 0.2
 				local strafeTr = util.TraceLine( {
 					start = pos + Vector( 0, 0, 36 ),
 					endpos = pos + Vector( 0, 0, 36 ) + sideVec * 64,
@@ -2256,16 +2479,27 @@ function CON.Bots.Drive( ply, cmd )
 			local wep = ply:GetActiveWeapon()
 			local wepClass = IsValid( wep ) and wep.GetClass and wep:GetClass() or ""
 
+			local sniperGun = wepClass == "contention_sniper" or wepClass == "weapon_crossbow"
 			if lowHp and enemyDist < 950 then
 				combatVector = ( -toEnemyNorm + sideVec * 0.65 ):GetNormalized()
-			elseif ( wepClass == "contention_sniper" or wepClass == "weapon_crossbow" ) and enemyDist < 580 then
+			elseif sniperGun and enemyDist < 700 then
 				combatVector = ( -toEnemyNorm + sideVec * 0.75 ):GetNormalized()
+			elseif state.isSniper and sniperGun then
+				-- Overwatch: stop, settle, shoot. No strafing at range.
+				state.sniperHold = true
 			elseif wepClass == "contention_shotgun" and enemyDist > 320 then
 				combatVector = ( toEnemyNorm + sideVec * 0.45 ):GetNormalized()
 			elseif arrived then
 				combatVector = sideVec
 			end
 		end
+	end
+
+	-- A sniper engaging at range holds its ground and crouches instead of
+	-- walking on toward the objective.
+	if state.sniperHold and not combatVector then
+		moveTarget = nil
+		if IN_DUCK and ply:OnGround() and wantFire then wantCrouch = true end
 	end
 
 	if ( moveTarget and not arrived ) or combatVector then
@@ -2317,20 +2551,37 @@ function CON.Bots.Drive( ply, cmd )
 			end
 
 			local fwd = Vector( moveTarget.x - pos.x, moveTarget.y - pos.y, 0 ):GetNormalized()
-			local slideTr = util.TraceLine( {
-				start = pos + Vector( 0, 0, 44 ),
-				endpos = pos + Vector( 0, 0, 44 ) + fwd * 92,
-				filter = ply,
-				mask = MASK_SOLID_BRUSHONLY,
-			} )
+			-- The wall-slide probe is reused for one following command
+			-- inside a tenth of a second (performance pass: half the
+			-- per-command traces); the walk direction barely changes.
+			local nowSlide = CurTime()
+			local slideHit, slideNormal = state.slideHit, state.slideNormal
+			state.slideReuse = ( state.slideReuse or 0 ) + 1
+			if state.slideReuse > 1 or nowSlide >= ( state.nextSlideTrace or 0 )
+				or nowSlide < ( state.slideTraceAt or 0 ) then
+				state.slideReuse = 0
+				state.slideTraceAt, state.nextSlideTrace = nowSlide, nowSlide + 0.1
+				local slideTr = util.TraceLine( {
+					start = pos + Vector( 0, 0, 44 ),
+					endpos = pos + Vector( 0, 0, 44 ) + fwd * 92,
+					filter = ply,
+					mask = MASK_SOLID_BRUSHONLY,
+				} )
+				slideHit, slideNormal = slideTr.Hit, slideTr.HitNormal
+				state.slideHit, state.slideNormal = slideHit, slideNormal
+			end
 			local pathDesired = fwd
-			if slideTr.Hit and not jumpLeg then
-				local tangent = slideTr.HitNormal:Cross( Vector( 0, 0, 1 ) )
+			if slideHit and slideNormal and not jumpLeg then
+				local tangent = slideNormal:Cross( Vector( 0, 0, 1 ) )
 				if tangent:LengthSqr() > 0.01 then
 					tangent:Normalize()
 					if tangent:Dot( fwd ) < 0 then tangent = -tangent end
 					pathDesired = ( fwd + tangent ):GetNormalized()
 				end
+			end
+			local around = CON.Bots.VehicleAvoidance( pos, fwd )
+			if around then
+				pathDesired = ( pathDesired + around ):GetNormalized()
 			end
 			if desired then
 				desired = ( pathDesired * 0.7 + desired * 0.65 ):GetNormalized()

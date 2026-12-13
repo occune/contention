@@ -36,8 +36,10 @@ for _, entry in ipairs( {
 } ) do
 	assert( entry.swep.HoldType == "slam",
 		entry.name .. " uses HL2's SLAM holding pose" )
-	assert( entry.swep.ViewModel == "models/weapons/c_slam.mdl",
-		entry.name .. " uses the HL2 SLAM holding viewmodel" )
+	-- Build 247: no kit keeps the generic SLAM viewmodel; the C4 hands
+	-- carry the real item (CON.KitViewSetup in sh_util.lua).
+	assert( entry.swep.ViewModel == "models/weapons/cstrike/c_c4.mdl",
+		entry.name .. " uses the C4 hands viewmodel" )
 end
 
 assert( ammo.WorldModel == "models/items/item_item_crate.mdl",

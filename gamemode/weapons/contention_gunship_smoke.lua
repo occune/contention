@@ -36,6 +36,7 @@ function SWEP:PrimaryAttack()
 	self:SetNextPrimaryFire( CurTime() + 1.2 )
 
 	if not CON.RequireTeam( ply, CON.TEAM_COMBINE, "This gear is Combine-only." ) then return end
+	if CON.SummonAllowed and not CON.SummonAllowed( ply ) then return end
 
 	local already = false
 	for _, entry in ipairs( CON.AirSupport.active ) do

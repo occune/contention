@@ -552,6 +552,90 @@ function Voice.Countdown()
 	end )
 end
 
+-- Low tickets (build 247): when a team drops to the warning line, City 17
+-- Overwatch addresses the losing side for everyone, then one fighter of the
+-- winning side near the enemy jeers.
+local overwatchLowTickets = {
+	-- "mission failure will result in permanent off-world assignment"
+	[CON.TEAM_COMBINE] = { "npc/overwatch/cityvoice/fprison_missionfailurereminder.wav" },
+	-- the rebels are sentenced: capital malcompliance, citizenship revoked
+	[CON.TEAM_RESISTANCE] = {
+		"npc/overwatch/cityvoice/f_capitalmalcompliance_spkr.wav",
+		"npc/overwatch/cityvoice/f_citizenshiprevoked_6_spkr.wav",
+	},
+}
+local jeers = {
+	combine = {
+		"npc/combine_soldier/vo/thatsitwrapitup.wav",
+		"npc/combine_soldier/vo/stabilizationteamhassector.wav",
+		"npc/combine_soldier/vo/overwatchtarget1sterilized.wav",
+		"npc/combine_soldier/vo/cleaned.wav",
+	},
+	male = {
+		"vo/npc/male01/likethat.wav",
+		"vo/npc/male01/yeah02.wav",
+		"vo/npc/male01/fantastic01.wav",
+		"vo/npc/male01/fantastic02.wav",
+		"vo/npc/male01/nice.wav",
+	},
+	female = {
+		"vo/npc/female01/likethat.wav",
+		"vo/npc/female01/yeah02.wav",
+		"vo/npc/female01/fantastic01.wav",
+		"vo/npc/female01/fantastic02.wav",
+		"vo/npc/female01/nice01.wav",
+	},
+}
+Voice.LowTicketLines = overwatchLowTickets
+Voice.JeerLines = jeers
+local JEER_VICINITY = 2000
+
+-- The jeering fighter: a random living winner, preferring one with a living
+-- enemy within JEER_VICINITY units so the taunt lands near the losers.
+function Voice.PickJeerer( winningTeam )
+	local candidates = teamSpeakers( winningTeam )
+	if #candidates == 0 then return nil end
+	local near = {}
+	for _, ply in ipairs( candidates ) do
+		local pos = ply:GetPos()
+		for _, other in ipairs( player.GetAll() ) do
+			if other ~= ply and other:Alive() and CON.IsCombatTeam( other:Team() )
+				and other:Team() ~= winningTeam
+				and other:GetPos():DistToSqr( pos ) < JEER_VICINITY * JEER_VICINITY then
+				near[ #near + 1 ] = ply
+				break
+			end
+		end
+	end
+	local pool = #near > 0 and near or candidates
+	return pool[ math.random( #pool ) ]
+end
+
+function Voice.TicketsLow( losingTeam )
+	if not enabled:GetBool() or volume:GetFloat() <= 0 then return false end
+	local lines = overwatchLowTickets[ losingTeam ]
+	if not lines then return false end
+	broadcastOverwatch( lines[ math.random( #lines ) ] )
+	local winningTeam = losingTeam == CON.TEAM_COMBINE and CON.TEAM_RESISTANCE or CON.TEAM_COMBINE
+	timer.Simple( 4, function()
+		if not CON.Round or CON.Round.state ~= 1 then return end
+		local jeerer = Voice.PickJeerer( winningTeam )
+		if not IsValid( jeerer ) then return end
+		local profile = stateFor( jeerer ).profile
+		local choices = {}
+		for _, path in ipairs( jeers[ profile ] or {} ) do
+			if isAvailable( path ) then choices[ #choices + 1 ] = path end
+		end
+		if #choices == 0 then return end
+		jeerer:EmitSound( choices[ math.random( #choices ) ], 85, 100, math.Clamp( volume:GetFloat(), 0, 1 ), CHAN_VOICE )
+	end )
+	return true
+end
+
+hook.Add( "ContentionTicketsLow", "contention_voice_low_tickets", function( teamId )
+	Voice.TicketsLow( teamId )
+end )
+
 -- The countdown presentation runs after the primary-in-hand and cosmetic
 -- reload beat, so the dispatch broadcast follows the reload animation.
 hook.Add( "ContentionRoundStartPresentation", "contention_voice_countdown", function()

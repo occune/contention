@@ -39,6 +39,7 @@ function SWEP:PrimaryAttack()
 	self:SetNextPrimaryFire( CurTime() + 1.2 )
 
 	if not CON.RequireTeam( ply, CON.TEAM_COMBINE, "This gear is Combine-only." ) then return end
+	if CON.SummonAllowed and not CON.SummonAllowed( ply ) then return end
 
 	-- Refuse before the throw while the swarm cap is full; the weapon stays.
 	if CON.Swarm and CON.Swarm.Saturated and CON.Swarm.Saturated() then

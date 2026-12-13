@@ -52,7 +52,7 @@ Bot-only squads follow a team plan. While enemy capture points remain, squads sp
 - A ten-second countdown then starts. The HUD shows the remaining seconds on a dark banner, and a short tick plays for each of the last five. Movement and weapon input are locked while the countdown runs but the camera still turns: players play a cosmetic reload gesture, one fighter per team calls a rally line, and the Overwatch dispatcher broadcasts an order line to both sides so every player hears it.
 - If a team drops below the requirement during the countdown, the countdown is cancelled, movement unlocks, and the WAITING FOR PLAYERS banner returns.
 - While the timer is held, the HUD shows a WAITING FOR PLAYERS banner with the current counts. Capture is idle. You can roam, select a player class, and deploy.
-- Each team starts with tickets. Each death costs one ticket.
+- Each team starts with 400 tickets. Each death costs one ticket. When a team drops to 50 tickets, Overwatch announces it and a nearby enemy jeers.
 - The mode enables speed-scaled fall damage at map startup (`mp_falldamage 1`). An admin can change it after startup.
 - When a team holds more capture points than the other team, the other team loses tickets.
 - A team loses when its tickets reach 0. The team with the most tickets wins when the timer ends. If the teams have equal tickets, the round ends in a draw.
@@ -85,6 +85,9 @@ Bot-only squads follow a team plan. While enemy capture points remain, squads sp
 - Press F3 or run `con_squad` to open squad management.
 - Join another available squad or leave your current squad.
 - The first member becomes the squad leader. If the leader leaves, leadership passes to the next member. A leader can also promote another squad member.
+- Name and health labels appear only over teammates. Enemies show no label.
+- Support summons (gunship smoke, headcrab shell, antlion pheromone) unlock 5 minutes after the round starts. Gunship and shell calls need open sky and are cancelled and refunded under a roof.
+- Vehicles spawn as soon as the round starts.
 - The HUD roster shows squad members, leader status, alive or out status, and approximate distance. The roster uses the team color. It sits at the lower right. It does not cover the ticket, capture point, and health display.
 - This is the first squad implementation. Squad orders, spawning on a squadmate, and squad deploy beacons are implemented. Squad voice bonuses are not implemented.
 

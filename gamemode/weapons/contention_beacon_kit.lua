@@ -10,11 +10,16 @@ SWEP.Spawnable = false
 SWEP.ContentionGadget = true
 SWEP.Slot = 2
 SWEP.SlotPos = 1
--- HL2's SLAM hold pose with the hands from c_slam; the carried model is
--- the citizen radio used as the beacon transmitter.
+-- HL2's SLAM hold pose in third person; first person uses the C4 hands
+-- (draw, keypad press) holding the citizen radio used as the beacon
+-- transmitter (CON.KitViewSetup).
 SWEP.HoldType = "slam"
-SWEP.ViewModel = "models/weapons/c_slam.mdl"
+SWEP.ViewModel = "models/weapons/cstrike/c_c4.mdl"
 SWEP.UseHands = true
+if CON and CON.KitViewSetup then
+	CON.KitViewSetup( SWEP, { anchor = "c4", model = "models/props_lab/citizenradio.mdl",
+		layout = "upright", scale = 0.5, center = { x = 0.55, y = 0, z = 8.55 } } )
+end
 SWEP.WorldModel = "models/props_lab/citizenradio.mdl"
 
 function SWEP:Initialize()

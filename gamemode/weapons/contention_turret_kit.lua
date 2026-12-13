@@ -12,11 +12,15 @@ SWEP.ContentionGadget = true
 -- instead of cycling with the Engineer's welder/RPG, which stay in slot 3.
 SWEP.Slot = 3
 SWEP.SlotPos = 1
--- HL2's SLAM hold pose with the hands from c_slam, shared with the
--- ammunition pack and respawn beacon.
+-- First person: the CS:S C4 hands carry a folded floor turret (see
+-- CON.KitViewSetup); the third-person pose stays HL2's SLAM hold.
 SWEP.HoldType = "slam"
-SWEP.ViewModel = "models/weapons/c_slam.mdl"
+SWEP.ViewModel = "models/weapons/cstrike/c_c4.mdl"
 SWEP.UseHands = true
+if CON and CON.KitViewSetup then
+	CON.KitViewSetup( SWEP, { anchor = "c4", model = "models/combine_turrets/floor_turret.mdl",
+		layout = "lying", scale = 0.22, center = { x = 0, y = 0, z = 32 } } )
+end
 SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
 
 function SWEP:Initialize()

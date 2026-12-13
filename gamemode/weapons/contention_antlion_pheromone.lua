@@ -34,6 +34,7 @@ function SWEP:PrimaryAttack()
 	if not IsValid( ply ) or not ply:Alive() or self.conBugbaitInFlight then return end
 	self:SetNextPrimaryFire( CurTime() + 1.2 )
 	if not CON.RequireTeam( ply, CON.TEAM_RESISTANCE, "This gear is Resistance-only." ) then return end
+	if CON.SummonAllowed and not CON.SummonAllowed( ply ) then return end
 
 	local bait = ents.Create( "prop_physics" )
 	if not IsValid( bait ) then return end
@@ -57,6 +58,10 @@ function SWEP:PrimaryAttack()
 		if not IsValid( self ) then return end
 		self.conBugbaitInFlight = false
 		if not position or not IsValid( ply ) or ply:Team() ~= CON.TEAM_RESISTANCE then return end
+		-- A bot's bait that landed somewhere pointless (its own base, a held
+		-- point with no enemy near) is not spent.
+		if ply.IsBot and ply:IsBot() and CON.Bots and CON.Bots.StrikeSiteValid
+			and not CON.Bots.StrikeSiteValid( ply, position ) then return end
 		if CON.AntlionSupport.Summon( ply, position ) then
 			if CON.Bots and CON.Bots.SupportAction then
 				CON.Bots.SupportAction( ply, "antlion", position )

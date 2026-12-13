@@ -207,6 +207,7 @@ function CON.StartRound( prepared )
         CON.Round = { state = 1, startedAt = CurTime(), winner = 0, overAt = 0 }
         SetGlobalInt( "con_round_state", 1 )
         SetGlobalFloat( "con_round_endat", CurTime() + CFG.RoundTime )
+        SetGlobalFloat( "con_summon_unlock", CurTime() + ( CFG.SummonLockout or 300 ) )
         SetGlobalFloat( "con_round_countdown", 0 )
         SetGlobalInt( "con_round_winner", 0 )
         CON.UnlockRoundStartPlayers()
@@ -402,8 +403,20 @@ end
 
 -- Tickets -------------------------------------------------------------------
 function CON.AddTickets( teamId, delta )
-        CON.Tickets[ teamId ] = math.max( ( CON.Tickets[ teamId ] or 0 ) + delta, 0 )
+        local before = CON.Tickets[ teamId ] or 0
+        CON.Tickets[ teamId ] = math.max( before + delta, 0 )
         CON.UpdateTicketGlobals()
+        -- One low-ticket announcement per team per round, on the drop that
+        -- crosses the warning line (sv_voice.lua plays the lines).
+        local warnAt = CFG.TicketWarning or 50
+        local after = CON.Tickets[ teamId ]
+        if CON.Round.state == 1 and before > warnAt and after <= warnAt and after > 0 then
+                CON.Round.ticketWarned = CON.Round.ticketWarned or {}
+                if not CON.Round.ticketWarned[ teamId ] then
+                        CON.Round.ticketWarned[ teamId ] = true
+                        hook.Run( "ContentionTicketsLow", teamId, after )
+                end
+        end
 end
 
 function GM:Think()
@@ -728,6 +741,17 @@ function CON.TurretRelations()
                                         local disposition = entry.team == teamId and D_LI or D_HT
                                         t:AddEntityRelationship( antlion, disposition, 99 )
                                         antlion:AddEntityRelationship( t, disposition, 99 )
+                                end
+                        end
+                        -- Headcrab swarm: loyal crabs and their own side's
+                        -- turrets leave each other alone; enemy and feral
+                        -- crabs are fought (sv_swarm.lua).
+                        for _, entry in ipairs( CON.Swarm and CON.Swarm.active or {} ) do
+                                local crab = entry.ent
+                                if IsValid( crab ) and crab.AddEntityRelationship and CON.Swarm.Disposition then
+                                        local disposition = CON.Swarm.Disposition( entry.team, entry.feral, teamId )
+                                        t:AddEntityRelationship( crab, disposition, 99 )
+                                        crab:AddEntityRelationship( t, disposition, 99 )
                                 end
                         end
                         -- Vehicles are prop-based scripted entities, and the

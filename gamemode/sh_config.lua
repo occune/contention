@@ -18,7 +18,7 @@ CON.TeamNames = {
 	[CON.TEAM_RESISTANCE] = "Resistance",
 }
 
-CON.BUILD = 246 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
+CON.BUILD = 247 -- bumped with client-visible changes; load lines print it so testers verify their build at a glance
 
 CON.Config = {
 	-- Round / tickets
@@ -26,7 +26,8 @@ CON.Config = {
 	MinPlayersPerTeam = 10, -- the round countdown waits until BOTH sides have this many players (humans + bots)
 	RoundStartCountdown = 10, -- seconds both sides stay full before the round opens
 	RoundTickFrom = 5, -- ticking starts this many seconds before the round opens
-	StartTickets = 250,
+	StartTickets = 400,
+	TicketWarning = 50, -- Overwatch announces the losing side and the winners jeer when a team drops to this many tickets
 	TicketsPerDeath = 1,
 	BleedInterval = 6, -- every N seconds while in the cap-losing position…
 	TicketsPerFlagAdvantage = 2, -- …lose this many tickets per flag behind
@@ -56,6 +57,7 @@ CON.Config = {
 	GunshipSmokeLandingDelay = 10, -- marker plume pops this many seconds before the gunship arrives
 	GunshipSmokeDuration = 30,
 	HeadcrabSmokeLandingDelay = 6, -- headcrab shell lands this many seconds after its smoke marker pops
+	SummonLockout = 300, -- seconds after the round opens before the summon gadgets (gunship, headcrab shell, bugbait) work
 
 	-- Assault stimulant
 	StimDuration = 8,

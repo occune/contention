@@ -37,8 +37,18 @@ function ENT:Think()
 		self:SetNWFloat( "con_cooldown", CurTime() + CON.GetConfig( "VehicleRespawnTime", 40 ) )
 	end
 
+	-- Vehicles only exist in the live round. The round start resets every
+	-- spawner (CON.Vehicles.ResetSpawners), so the fleet appears as soon as
+	-- the round timer starts.
+	if not live and not ( CON.Round and CON.Round.state == 1 ) then return end
+
 	local cooldown = self:GetNWFloat( "con_cooldown", 0 )
 	if not live and CurTime() >= cooldown then
+		-- Never drop a hull on a player standing on the marker.
+		local vehKey = self:GetNWString( "con_vehtype", "jeep" )
+		if CON.Vehicles.SpawnBlocked and CON.Vehicles.SpawnBlocked( self:GetPos(), vehKey ) then
+			return
+		end
 		-- Ground check: there must be solid ground below, and the position
 		-- must be inside the playfield (the same check that placements must
 		-- pass). The old 512-unit any-solid check passed inside the sealed
@@ -59,7 +69,7 @@ function ENT:Think()
 			return
 		end
 
-		self.spawned = CON.Vehicles.SpawnVehicle( self:GetNWString( "con_vehtype", "jeep" ), self )
+		self.spawned = CON.Vehicles.SpawnVehicle( vehKey, self )
 		if not IsValid( self.spawned ) then
 			self.spawned = nil
 			self:SetNWFloat( "con_cooldown", CurTime() + 5 )

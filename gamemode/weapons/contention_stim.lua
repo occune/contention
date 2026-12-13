@@ -11,10 +11,16 @@ SWEP.Spawnable = false
 SWEP.ContentionGadget = true
 SWEP.Slot = 2
 SWEP.SlotPos = 2
-SWEP.HoldType = "pistol"
-SWEP.ViewModel = "models/weapons/c_toolgun.mdl"
+-- The medkit hands (draw, press-to-apply) hold a health vial as the stim
+-- injector (CON.KitViewSetup); the world model is the same vial.
+SWEP.HoldType = "slam"
+SWEP.ViewModel = "models/weapons/c_medkit.mdl"
 SWEP.UseHands = true
-SWEP.WorldModel = "models/weapons/w_toolgun.mdl"
+SWEP.WorldModel = "models/healthvial.mdl"
+if CON and CON.KitViewSetup then
+	CON.KitViewSetup( SWEP, { anchor = "medkit", model = "models/healthvial.mdl",
+		layout = "upright", scale = 0.8, center = { x = 0.15, y = -0.2, z = 5.15 } } )
+end
 
 -- Minimal shared tables: the engine's weapon_base consults them on BOTH
 -- realms (client prediction included), so they must be declared up here.

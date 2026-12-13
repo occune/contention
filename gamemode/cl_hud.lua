@@ -650,7 +650,7 @@ local function drawObjectiveModule( lp, h, scale, myTeam )
 	end
 
 	-- Ticket rows.
-	local startTickets = math.max( CON.GetConfig( "StartTickets", 250 ), 1 )
+	local startTickets = math.max( CON.GetConfig( "StartTickets", 400 ), 1 )
 	for index, teamId in ipairs( { CON.TEAM_COMBINE, CON.TEAM_RESISTANCE } ) do
 		local y = ticketsTop + ( index - 1 ) * 24 * scale
 		local col = teamColor( teamId, 255 )
@@ -1386,6 +1386,54 @@ hook.Add( "HUDPaint", "contention_welder_hud", function()
 			"DermaDefault", w / 2, h - 98, Color( 255, 255, 255 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
 	end
 end )
+
+-- Summon lockout (build 247): while the first minutes of the round keep the
+-- summon gadgets locked, holding one shows the time left.
+hook.Add( "HUDPaint", "contention_summon_lock_hud", function()
+	local lp = LocalPlayer()
+	if not IsValid( lp ) or not lp:Alive() or lp:InVehicle() then return end
+	local wep = lp:GetActiveWeapon()
+	if not IsValid( wep ) or not ( CON.SummonGadgets and CON.SummonGadgets[ wep:GetClass() ] ) then return end
+	if GetGlobalInt( "con_round_state", 0 ) ~= 1 then return end
+	local left = CON.SummonLockRemaining and CON.SummonLockRemaining() or 0
+	if left <= 0 then return end
+	draw.SimpleText( string.format( "SUMMON LOCKED - %d:%02d", math.floor( math.ceil( left ) / 60 ), math.ceil( left ) % 60 ),
+		"DermaDefaultBold", ScrW() / 2, ScrH() - 140, Color( 255, 170, 90 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER )
+end )
+
+-- Aim-over player label (build 247): the stock target ID printed every
+-- player's name and health percentage, enemies included. Only teammates are
+-- labelled now; an enemy under the crosshair shows nothing.
+function CON.ShowTargetID( viewer, target )
+	if not IsValid( viewer ) or not IsValid( target ) or not target:IsPlayer() then return false end
+	if not target:Alive() then return false end
+	return CON.IsCombatTeam( viewer:Team() ) and target:Team() == viewer:Team()
+end
+
+function GM:HUDDrawTargetID()
+	local lp = LocalPlayer()
+	if not IsValid( lp ) then return end
+	local trace = util.TraceLine( util.GetPlayerTrace( lp ) )
+	if not trace.Hit or not trace.HitNonWorld then return end
+	local target = trace.Entity
+	if not CON.ShowTargetID( lp, target ) then return end
+
+	local x, y = gui.MousePos()
+	if x == 0 and y == 0 then x, y = ScrW() / 2, ScrH() / 2 end
+	local col = CON.TeamColor( target:Team(), 255 )
+	local name = target:Nick()
+	surface.SetFont( "TargetID" )
+	local tw, th = surface.GetTextSize( name )
+	y = y + 30
+	draw.SimpleText( name, "TargetID", x - tw / 2 + 1, y + 1, Color( 0, 0, 0, 120 ) )
+	draw.SimpleText( name, "TargetID", x - tw / 2, y, col )
+	local hp = math.max( math.ceil( 100 * target:Health() / math.max( target:GetMaxHealth(), 1 ) ), 0 ) .. "%"
+	surface.SetFont( "TargetIDSmall" )
+	local hw = surface.GetTextSize( hp )
+	y = y + th + 2
+	draw.SimpleText( hp, "TargetIDSmall", x - hw / 2 + 1, y + 1, Color( 0, 0, 0, 120 ) )
+	draw.SimpleText( hp, "TargetIDSmall", x - hw / 2, y, col )
+end
 
 net.Receive( "con_overwatch_vo", function()
 	local path = net.ReadString()
