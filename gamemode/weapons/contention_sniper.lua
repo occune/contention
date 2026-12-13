@@ -151,30 +151,31 @@ end
 if CLIENT then
 
 -- In third person the engine draws this world model at the rifle's center,
--- which leaves most of it buried in the player. Hold the grip at the right
--- hand instead, with the barrel following the hand's posed basis.
+-- which leaves most of it buried in the player. Pin the grip to the posed
+-- right hand, but take the heading from the player's aim: attachment axes
+-- follow each hold animation and can reverse or roll the rifle.
 local WORLD_GRIP_FORWARD = 16
 local WORLD_GRIP_UP = 4
 
 -- The world model and its laser share this transform so the beam always
 -- starts at the visible blue targeting lens, including on other clients.
 -- The model's local +X points from the muzzle to the stock, so flip it
--- around the hand's up axis to send the barrel out of the fist.
+-- around the aim's up axis to send the barrel out of the hand.
 function SWEP:GetWorldModelTransform( owner )
+	local aim = owner:GetAimVector():Angle()
 	local attachment = owner:LookupAttachment( "anim_attachment_RH" )
 	local hand
 	if attachment and attachment > 0 then hand = owner:GetAttachment( attachment ) end
 
-	if not hand then
-		local aim = owner:EyeAngles()
-		local gripPos = owner:EyePos() + aim:Right() * 6 - aim:Up() * 6
-		local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * WORLD_GRIP_UP
-		return pos, Angle( -aim.p, aim.y + 180, -aim.r )
+	local gripPos
+	if hand then
+		gripPos = hand.Pos
+	else
+		gripPos = owner:EyePos() + aim:Right() * 6 - aim:Up() * 6
 	end
 
-	local handAng = hand.Ang
-	local pos = hand.Pos + handAng:Forward() * WORLD_GRIP_FORWARD + handAng:Up() * WORLD_GRIP_UP
-	return pos, Angle( -handAng.p, handAng.y + 180, -handAng.r )
+	local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * WORLD_GRIP_UP
+	return pos, Angle( -aim.p, aim.y + 180, -aim.r )
 end
 
 function SWEP:DrawWorldModel( flags )

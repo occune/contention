@@ -17,6 +17,10 @@ function vec.__add( a, b ) return setmetatable( { x = a.x + b.x, y = a.y + b.y, 
 function vec.__sub( a, b ) return setmetatable( { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }, vec ) end
 function vec.__mul( a, s ) return setmetatable( { x = a.x * s, y = a.y * s, z = a.z * s }, vec ) end
 function Vector( x, y, z ) return setmetatable( { x = x, y = y, z = z }, vec ) end
+function vec:Angle()
+	local z = math.max( -1, math.min( 1, self.z ) )
+	return Angle( -math.deg( math.asin( z ) ), math.deg( math.atan2( self.y, self.x ) ), 0 )
+end
 -- Screen projection mock: keep the world x/y so tests can check the HUD
 -- beam endpoints without a camera matrix.
 function vec:ToScreen() return { x = self.x, y = self.y, visible = true } end
@@ -370,8 +374,9 @@ local remote = setmetatable( { owner = remoteOwner }, { __index = SWEP } )
 remote.GetOwner = function() return remoteOwner end
 remoteOwner.GetActiveWeapon = function() return remote end
 
-local worldPos = handPos + handAng:Forward() * 16 + handAng:Up() * 4
-local worldAng = Angle( -handAng.p, handAng.y + 180, -handAng.r )
+local remoteAimAng = remoteAim:Angle()
+local worldPos = handPos + remoteAim * 16 + remoteAimAng:Up() * 4
+local worldAng = Angle( -remoteAimAng.p, remoteAimAng.y + 180, -remoteAimAng.r )
 local worldMuzzle = SWEP.LaserMuzzle
 local expectedWorldMuzzle = worldPos + worldAng:Forward() * worldMuzzle.x
 	+ worldAng:Right() * worldMuzzle.y + worldAng:Up() * worldMuzzle.z

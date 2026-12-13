@@ -15,6 +15,10 @@ function vec.__sub( a, b ) return setmetatable( { x = a.x - b.x, y = a.y - b.y, 
 function vec.__mul( a, s ) return setmetatable( { x = a.x * s, y = a.y * s, z = a.z * s }, vec ) end
 function vec.__unm( a ) return setmetatable( { x = -a.x, y = -a.y, z = -a.z }, vec ) end
 function Vector( x, y, z ) return setmetatable( { x = x, y = y, z = z }, vec ) end
+function vec:Angle()
+	local z = math.max( -1, math.min( 1, self.z ) )
+	return Angle( -math.deg( math.asin( z ) ), math.deg( math.atan2( self.y, self.x ) ), 0 )
+end
 
 -- Source angle basis, so pitch, yaw and roll compose like the engine does.
 local angle = {}
@@ -71,8 +75,9 @@ for i = 1, #views do
 		"viewmodel stays upright while pitching" )
 end
 
--- Third person: draw the world model with its grip at the right hand and its
--- barrel following the hand's posed basis, not the player's view angles.
+-- Third person: pin the grip to the right hand, but point the barrel along
+-- the player's aim. The attachment axes change with the hold animation and
+-- can point the stock down the aim or roll the rifle onto its side.
 local function makeWeapon( owner )
 	return setmetatable( {
 		owner = owner,
@@ -87,12 +92,14 @@ local function makeWeapon( owner )
 	}, { __index = SWEP } )
 end
 
-local eyeAng = Angle( -20, 10, 4 )
+local aim = Angle( -20, 10, 0 )
+local aimVector = aim:Forward()
 local handAng = Angle( 12, 130, -8 )
 local handPos = Vector( 110, 200, 280 )
 local owner = {
 	EyePos = function() return Vector( 100, 200, 300 ) end,
-	EyeAngles = function() return eyeAng end,
+	EyeAngles = function() return Angle( -20, 10, 4 ) end,
+	GetAimVector = function() return aimVector end,
 	LookupAttachment = function( self, name )
 		assert( name == "anim_attachment_RH", "third-person grip uses the right hand" )
 		return 1
@@ -102,14 +109,14 @@ local owner = {
 local weapon = makeWeapon( owner )
 weapon:DrawWorldModel( 0 )
 assert( weapon.drew, "third-person world model is drawn" )
-assert( nearVec( weapon.originDuringDraw, handPos + handAng:Forward() * 16 + handAng:Up() * 4 ),
-	"third-person grip sits in the right hand" )
-assert( nearVec( weapon.anglesDuringDraw:Forward(), -handAng:Forward() ),
-	"third-person barrel follows the hand pose" )
-assert( nearVec( weapon.anglesDuringDraw:Up(), handAng:Up() ),
-	"third-person rifle keeps the hand's roll" )
-assert( not nearVec( weapon.anglesDuringDraw:Forward(), -eyeAng:Forward() ),
-	"third-person barrel ignores the player's view angles" )
+assert( nearVec( weapon.originDuringDraw, handPos + aimVector * 16 + aim:Up() * 4 ),
+	"third-person grip sits at the right hand along the aim" )
+assert( nearVec( weapon.anglesDuringDraw:Forward(), aimVector * -1 ),
+	"the rifle's stock points away from the aim" )
+assert( nearVec( weapon.anglesDuringDraw:Forward() * -1, aimVector ),
+	"the muzzle points along the player's aim" )
+assert( not nearVec( weapon.anglesDuringDraw:Forward(), handAng:Forward() * -1 ),
+	"the hand's pose must not steer the rifle off aim" )
 assert( weapon.renderOrigin == nil and weapon.renderAngles == nil,
 	"render overrides are cleared after drawing" )
 assert( SWEP.DrawWorldModelTranslucent == SWEP.DrawWorldModel,
