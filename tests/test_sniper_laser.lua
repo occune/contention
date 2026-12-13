@@ -148,6 +148,11 @@ local function hudDotRect()
 	end
 end
 
+function CreateClientConVar( name, default )
+	local value = tonumber( default ) or 0
+	return { GetFloat = function() return value end }
+end
+
 SWEP = {}
 dofile( "gamemode/weapons/contention_sniper.lua" )
 
@@ -381,7 +386,7 @@ remoteOwner.GetActiveWeapon = function() return remote end
 
 -- The third-person laser emitter must share the exact hand-anchored
 -- transform used by DrawWorldModel, including the hand's posed orientation.
-local worldPos = handPos + handAng:Forward() * 16 + handAng:Up() * 16
+local worldPos = handPos + handAng:Forward() * 16 + handAng:Up() * 5
 local worldAng = Angle( -handAng.p, handAng.y + 180, -handAng.r )
 local worldMuzzle = SWEP.LaserMuzzle
 local expectedWorldMuzzle = worldPos + worldAng:Forward() * worldMuzzle.x
