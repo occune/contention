@@ -7,6 +7,8 @@ CLIENT = true
 function AddCSLuaFile() end
 function IsValid( ent ) return ent ~= nil end
 hook = { Add = function() end }
+local registeredCommands = {}
+concommand = { Add = function( name, fn ) registeredCommands[ name ] = fn end }
 function math.Clamp( value, low, high ) return math.max( low, math.min( high, value ) ) end
 
 local vec = {}
@@ -168,5 +170,7 @@ assert( chestWeapon.renderOrigin == nil and chestWeapon.renderAngles == nil,
 	"render overrides are cleared after drawing" )
 assert( SWEP.DrawWorldModelTranslucent == SWEP.DrawWorldModel,
 	"translucent passes use the same third-person placement" )
+assert( type( registeredCommands.con_sniper_debug ) == "function",
+	"the client console exposes the sniper transform diagnostic" )
 
 print( "Combine sniper viewmodel and third-person placement passed" )
