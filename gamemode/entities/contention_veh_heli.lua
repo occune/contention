@@ -182,7 +182,7 @@ local CANNON_VENT_LOCKOUT = 3.75
 -- gunner's uploaded camera direction (`seat.con_tvaim`, unclamped by the
 -- turret gimbal) at a limited rate. One missile flies at a time; the cooldown
 -- starts when it detonates or burns out.
-local TV_MISSILE_SPEED = 575	-- u/s, constant (halved from 1150 for steering)
+local TV_MISSILE_SPEED = 431	-- u/s, constant (build 245: 575 - 25%)
 local TV_MISSILE_TURN = math.rad( 95 )	-- max turn per second
 local TV_MISSILE_LIFE = 12	-- s of flight before it self-destructs
 local TV_MISSILE_COOLDOWN = 8	-- s after detonation before the next launch
@@ -1160,6 +1160,17 @@ function ENT:UpdateSelfRepair( now, dt )
 	end
 end
 
+-- Drive the missile's real flight velocity. `Entity:SetVelocity` on an
+-- `rpg_missile` only feeds base velocity: the build 245 srcds probe saw it
+-- fly off at 3500 u/s along its ignition heading and ignore every steer.
+-- `SetLocalVelocity` (no parent, so the absolute velocity) held 575 u/s and
+-- turned on command. The base velocity is cleared in the same call.
+local function driveTVMissile( rocket, dir )
+	rocket:SetAngles( dir:Angle() )
+	rocket:SetVelocity( vector_origin )
+	rocket:SetLocalVelocity( dir * TV_MISSILE_SPEED )
+end
+
 local function steerToward( cur, want, maxRad )
 	local dot = math.Clamp( cur:Dot( want ), -1, 1 )
 	local ang = math.acos( dot )
@@ -1188,7 +1199,7 @@ function ENT:FireTVMissile( shooter )
 	rocket:SetSaveValue( "m_flDamage", TV_MISSILE_DAMAGE )
 	-- Launch grace: the missile passes through its own hull for a moment.
 	rocket:AddSolidFlags( FSOLID_NOT_SOLID )
-	rocket:SetVelocity( dir * TV_MISSILE_SPEED )
+	driveTVMissile( rocket, dir )
 	rocket.conTVDir = dir
 	rocket.conTVHeli = self
 	self.tvMissile = rocket
@@ -1241,8 +1252,7 @@ function ENT:UpdateTVMissile( gunner, now, dt )
 		if aim then dir = steerToward( dir, aim:Forward(), TV_MISSILE_TURN * dt ) end
 	end
 	rocket.conTVDir = dir
-	rocket:SetAngles( dir:Angle() )
-	rocket:SetVelocity( dir * TV_MISSILE_SPEED )
+	driveTVMissile( rocket, dir )
 end
 
 -- The gunner's camera rides the missile, which can fly beyond the gunner's
