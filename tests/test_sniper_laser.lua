@@ -60,6 +60,22 @@ end
 local function near( a, b, epsilon )
 	return math.abs( a - b ) <= ( epsilon or 1e-6 )
 end
+-- Vector:AngleEx( up ): the angle whose Forward is this vector and whose Up
+-- follows `up`, as the engine builds it.
+function vec:AngleEx( up )
+	local z = math.max( -1, math.min( 1, self.z ) )
+	local p, y = -math.deg( math.asin( z ) ), math.deg( math.atan2( self.y, self.x ) )
+	-- Up( roll ) = Up( 0 ) * cos( roll ) + Up( 90 ) * sin( roll )
+	local u0, u90 = Angle( p, y, 0 ):Up(), Angle( p, y, 90 ):Up()
+	local du = up.x * u0.x + up.y * u0.y + up.z * u0.z
+	local d90 = up.x * u90.x + up.y * u90.y + up.z * u90.z
+	local result = Angle( p, y, math.deg( math.atan2( d90, du ) ) )
+	local cu = result:Up()
+	assert( math.abs( cu.x - up.x ) + math.abs( cu.y - up.y ) + math.abs( cu.z - up.z ) < 1e-6,
+		"AngleEx mock could not match the up vector" )
+	return result
+end
+
 local function nearVec( a, b )
 	return near( a.x, b.x ) and near( a.y, b.y ) and near( a.z, b.z )
 end
@@ -399,8 +415,12 @@ remoteOwner.GetActiveWeapon = function() return remote end
 
 -- The third-person laser emitter must share the exact hand-anchored
 -- transform used by DrawWorldModel, including the hand's posed orientation.
-local worldPos = handPos + handAng:Forward() * 16 + handAng:Up() * 5
-local worldAng = Angle( -handAng.p, handAng.y + 180, -handAng.r )
+local lift = math.rad( 13 )
+local handF, handU = handAng:Forward(), handAng:Up()
+local bore = handF * math.cos( lift ) + handU * math.sin( lift )
+local boreUp = handU * math.cos( lift ) - handF * math.sin( lift )
+local worldPos = handPos + bore * 17 + boreUp * 4.5
+local worldAng = ( bore * -1 ):AngleEx( boreUp )
 local worldMuzzle = SWEP.LaserMuzzle
 local expectedWorldMuzzle = worldPos + worldAng:Forward() * worldMuzzle.x
 	+ worldAng:Right() * worldMuzzle.y + worldAng:Up() * worldMuzzle.z

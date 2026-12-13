@@ -427,16 +427,12 @@ local function drawRoundClock( w )
 		"big", w / 2, 86 * s, Color( 241, 247, 251, 245 ), TEXT_ALIGN_CENTER, TEXT_ALIGN_TOP )
 end
 
--- The round-start countdown banner. A dark rectangle keeps the timer and its
--- instruction readable over bright or busy map geometry. An admin restart can
--- arm the countdown below the normal population, so only claim both sides are
--- full when they actually are.
-local function drawCountdownBanner( w, h, remaining, full )
+-- Centre-screen status banners (waiting for players, round countdown, round
+-- result) share one look: a dark rectangle with an accent outline keeps the
+-- title and its instruction readable over bright or busy map geometry.
+local function drawCenterBanner( w, h, title, subtitle, accent )
 	local titleY = math.max( h * 0.18, 130 )
 	local subtitleY = titleY + 30
-	local title = string.format( "ROUND STARTS IN %d", remaining )
-	local subtitle = full and "Both sides are full - prepare to deploy"
-		or "Prepare to deploy"
 
 	surface.SetFont( "DermaLarge" )
 	local titleW = surface.GetTextSize( title )
@@ -450,11 +446,20 @@ local function drawCountdownBanner( w, h, remaining, full )
 
 	surface.SetDrawColor( 6, 11, 16, 190 )
 	surface.DrawRect( boxX, boxY, boxW, boxH )
-	surface.SetDrawColor( 255, 190, 90, 120 )
+	surface.SetDrawColor( accent.r, accent.g, accent.b, 120 )
 	surface.DrawOutlinedRect( boxX, boxY, boxW, boxH )
 
-	draw.SimpleText( title, "DermaLarge", w / 2, titleY, Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
+	draw.SimpleText( title, "DermaLarge", w / 2, titleY, Color( accent.r, accent.g, accent.b ), TEXT_ALIGN_CENTER )
 	draw.SimpleText( subtitle, "DermaDefault", w / 2, subtitleY, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+end
+
+-- The round-start countdown banner. An admin restart can arm the countdown
+-- below the normal population, so only claim both sides are full when they
+-- actually are.
+local function drawCountdownBanner( w, h, remaining, full )
+	drawCenterBanner( w, h, string.format( "ROUND STARTS IN %d", remaining ),
+		full and "Both sides are full - prepare to deploy" or "Prepare to deploy",
+		Color( 255, 190, 90 ) )
 end
 
 -- Local tactical map: north-up, centred on the player. The scale matches the
@@ -1099,9 +1104,9 @@ hook.Add( "HUDPaint", "contention_hud", function()
 			local remaining = math.max( math.ceil( countdownEnd - CurTime() ), 0 )
 			drawCountdownBanner( w, h, remaining, n1 >= need and n2 >= need )
 		elseif n1 < need or n2 < need then
-			draw.SimpleText( "WAITING FOR PLAYERS", "DermaLarge", w / 2, math.max( h * 0.18, 130 ), Color( 255, 190, 90 ), TEXT_ALIGN_CENTER )
-			draw.SimpleText( string.format( "Combine %d/%d    Resistance %d/%d  -  round timer starts when both sides are filled",
-				n1, need, n2, need ), "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+			drawCenterBanner( w, h, "WAITING FOR PLAYERS",
+				string.format( "Combine %d/%d    Resistance %d/%d  -  round timer starts when both sides are filled",
+					n1, need, n2, need ), Color( 255, 190, 90 ) )
 		end
 	end
 
@@ -1109,8 +1114,8 @@ hook.Add( "HUDPaint", "contention_hud", function()
 	if roundState == 2 then
 		local winner = GetGlobalInt( "con_round_winner", 0 )
 		local col = winner == 0 and CON.Colors.neutral or CON.Colors[ winner ]
-		draw.SimpleText( winner == 0 and "ROUND OVER" or ( CON.TeamName( winner ) .. " VICTORY" ), "DermaLarge", w / 2, math.max( h * 0.18, 130 ), Color( col.r, col.g, col.b ), TEXT_ALIGN_CENTER )
-		draw.SimpleText( "Next round starting soon...", "DermaDefault", w / 2, math.max( h * 0.18, 130 ) + 30, Color( 220, 220, 220 ), TEXT_ALIGN_CENTER )
+		drawCenterBanner( w, h, winner == 0 and "ROUND OVER" or ( CON.TeamName( winner ) .. " VICTORY" ),
+			"Next round starting soon...", Color( col.r, col.g, col.b ) )
 	end
 
 

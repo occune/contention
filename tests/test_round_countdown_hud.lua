@@ -4,7 +4,7 @@
 -- an admin restart can run the countdown below it.
 local f = assert( io.open( "gamemode/cl_hud.lua" ) )
 local src = f:read( "*a" ); f:close()
-local a = assert( src:find( "local function drawCountdownBanner", 1, true ) )
+local a = assert( src:find( "local function drawCenterBanner", 1, true ) )
 local b = assert( src:find( "-- Local tactical map", a, true ) )
 
 local calls = {}
@@ -58,5 +58,14 @@ assert( forcedSubtitle and forcedSubtitle.text == "Prepare to deploy",
 
 assert( src:find( "drawCountdownBanner( w, h, remaining, n1 >= need and n2 >= need )", 1, true ),
 	"the countdown banner is wired into the HUD with the population state" )
+
+-- The waiting-for-players and round-result (victory) banners use the same
+-- boxed background as the countdown.
+assert( src:find( 'drawCenterBanner( w, h, "WAITING FOR PLAYERS"', 1, true ),
+	"the waiting-for-players banner shares the boxed background" )
+assert( src:find( 'drawCenterBanner( w, h, winner == 0 and "ROUND OVER"', 1, true ),
+	"the round-result banner shares the boxed background" )
+assert( not src:find( 'draw.SimpleText( "WAITING FOR PLAYERS"', 1, true ),
+	"no unboxed waiting-for-players text remains" )
 
 print( "Round-start countdown banner background passed" )
