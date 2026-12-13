@@ -148,6 +148,11 @@ local function hudDotRect()
 	end
 end
 
+function CreateClientConVar( name, default )
+	local value = tonumber( default ) or 0
+	return { GetFloat = function() return value end }
+end
+
 SWEP = {}
 dofile( "gamemode/weapons/contention_sniper.lua" )
 
