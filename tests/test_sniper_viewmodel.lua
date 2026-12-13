@@ -83,7 +83,7 @@ end
 -- Third person: keep the grip in the right hand when the hold pose carries it
 -- at chest height, but seat the rifle at the right shoulder when the animation
 -- drops the hand to the hip. The heading always follows the player's aim, not
--- the attachment axes, which change with the hold animation.
+-- the hand axes, which change with the hold animation.
 local function makeWeapon( owner )
 	return setmetatable( {
 		owner = owner,
@@ -103,27 +103,56 @@ local aimVector = aim:Forward()
 local handAng = Angle( 12, 130, -8 )
 local eyePos = Vector( 100, 200, 300 )
 local shoulderGrip = eyePos + aimVector * 13 + aim:Right() * 7 - aim:Up() * 8
+local HAND_GRIP_FORWARD, HAND_GRIP_RIGHT, HAND_GRIP_UP = 4.5, -1.0, -1.5
+local function gripFromHand( pos )
+	return pos + handAng:Forward() * HAND_GRIP_FORWARD
+		+ handAng:Right() * HAND_GRIP_RIGHT + handAng:Up() * HAND_GRIP_UP
+end
 
-local function ownerWithHand( pos )
-	return {
+-- The hand bone is the production source. The attachment is the fallback for
+-- models without ValveBiped.Bip01_R_Hand.
+local function ownerWithHand( pos, useAttachment )
+	local owner = {
 		EyePos = function() return eyePos end,
 		EyeAngles = function() return Angle( -20, 10, 4 ) end,
 		GetAimVector = function() return aimVector end,
-		LookupAttachment = function( self, name )
-			assert( name == "anim_attachment_RH", "third-person grip uses the right hand" )
-			return 1
-		end,
-		GetAttachment = function() return { Pos = pos, Ang = handAng } end,
 	}
+	if useAttachment then
+		owner.LookupAttachment = function( self, name )
+			assert( name == "anim_attachment_RH", "fallback grip uses the right hand" )
+			return 1
+		end
+		owner.GetAttachment = function() return { Pos = pos, Ang = handAng } end
+	else
+		owner.LookupBone = function( self, name )
+			assert( name == "ValveBiped.Bip01_R_Hand", "third-person grip uses the right hand bone" )
+			return 31
+		end
+		owner.GetBoneMatrix = function( self, bone )
+			assert( bone == 31, "the hand matrix comes from the right hand bone" )
+			return {
+				GetTranslation = function() return pos end,
+				GetAngles = function() return handAng end,
+			}
+		end
+	end
+	return owner
 end
 
 -- A chest-height hand near the anchor keeps the grip in the fist.
 local chestHand = shoulderGrip + aimVector * 3
+local chestGrip = gripFromHand( chestHand )
 local chestWeapon = makeWeapon( ownerWithHand( chestHand ) )
 chestWeapon:DrawWorldModel( 0 )
 assert( chestWeapon.drew, "third-person world model is drawn" )
-assert( nearVec( chestWeapon.originDuringDraw, chestHand + aimVector * 18 + aim:Up() * 4 ),
+assert( nearVec( chestWeapon.originDuringDraw, chestGrip + aimVector * 18 + aim:Up() * 4 ),
 	"a chest-height hand holds the grip" )
+
+-- Models without the hand bone use the attachment with the same palm offset.
+local fallbackWeapon = makeWeapon( ownerWithHand( chestHand, true ) )
+fallbackWeapon:DrawWorldModel( 0 )
+assert( nearVec( fallbackWeapon.originDuringDraw, chestGrip + aimVector * 18 + aim:Up() * 4 ),
+	"the attachment fallback uses the same palm placement" )
 
 -- A hip-height hand must not drag the rifle down with it.
 local hipHand = shoulderGrip - aim:Up() * 20
