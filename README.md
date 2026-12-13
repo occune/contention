@@ -180,7 +180,7 @@ Press the number key for a free seat. The APC uses keys 1-5. The helicopter uses
 
 The helicopter gunner cannon has an APC-style heat gauge. Sustained fire can overheat the cannon and lock it while it vents. The TV missile and pilot weapons remain available. A seat change does not reset the heat.
 
-The helicopter gunner fires a TV-guided missile with right-click. The view switches to the missile camera, and the mouse steers the missile until it hits or runs out of fuel after 12 seconds. The next missile is ready 8 seconds after the last one ends.
+The helicopter gunner fires a TV-guided missile with right-click. The view switches to the missile camera, and the mouse steers the missile until it hits or runs out of fuel after 12 seconds. The cannon cannot fire while the missile flies. The next missile is ready 8 seconds after the last one ends.
 
 A helicopter that takes no damage for 45 seconds repairs itself slowly while it is not on fire.
 

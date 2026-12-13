@@ -182,7 +182,7 @@ local CANNON_VENT_LOCKOUT = 3.75
 -- gunner's uploaded camera direction (`seat.con_tvaim`, unclamped by the
 -- turret gimbal) at a limited rate. One missile flies at a time; the cooldown
 -- starts when it detonates or burns out.
-local TV_MISSILE_SPEED = 431	-- u/s, constant (build 245: 575 - 25%)
+local TV_MISSILE_SPEED = 647	-- u/s, constant (build 246: 431 + 50%)
 local TV_MISSILE_TURN = math.rad( 95 )	-- max turn per second
 local TV_MISSILE_LIFE = 12	-- s of flight before it self-destructs
 local TV_MISSILE_COOLDOWN = 8	-- s after detonation before the next launch
@@ -1045,7 +1045,10 @@ function ENT:UpdateCannonHeat( gunner, now, dt )
 	end
 
 	local liveGunner = IsValid( gunner ) and gunner:Alive()
-	if liveGunner and gunner:KeyDown( IN_ATTACK ) and self.cannonLockedUntil == 0 and now >= self.nextShot then
+	-- The gunner flies the TV missile from its camera; the cannon holds fire
+	-- until the missile ends (build 246 request).
+	if liveGunner and gunner:KeyDown( IN_ATTACK ) and self.cannonLockedUntil == 0 and now >= self.nextShot
+		and not IsValid( self.tvMissile ) then
 		self.nextShot = now + 0.11
 		if self:FireCannon( gunner ) then
 			self.cannonHeat = self.cannonHeat + CANNON_HEAT_PER_SHOT

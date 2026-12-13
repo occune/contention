@@ -23,6 +23,8 @@ h:UpdateCannonHeat(nil,now+0.3,0.1); assert(pod.values.con_veheat==-1 and not po
 h:UpdateCannonHeat(gunner,now+0.4,0.1); assert(h.shots==shots and pod.values.con_veheatlocked,'re-entry must not bypass lock')
 gunner.attack=false; h:UpdateCannonHeat(nil,lockedUntil+0.1,0.1); assert(h.cannonHeat==0 and h.cannonLockedUntil==0,'vent completes with empty seat')
 h.cannonHeat=0.8; h:UpdateCannonHeat(nil,lockedUntil+1.1,1); assert(math.abs(h.cannonHeat-0.55)<0.0001,'empty seat cools')
+h.cannonHeat=0; h.nextShot=0; h.tvMissile={}; local before=h.shots; h:UpdateCannonHeat(gunner,lockedUntil+1.5,0.1)
+assert(h.shots==before,'cannon holds fire while the TV missile flies'); h.tvMissile=nil; h.cannonHeat=0.55
 h.fireOK=false; gunner.attack=true; h.nextShot=0; h:UpdateCannonHeat(gunner,lockedUntil+2,0); assert(math.abs(h.cannonHeat-0.55)<0.0001,'failed shot adds no heat')
 -- Exercise the actual Think weapon dispatch while the primary is locked.
 local dispatch=assert(loadstring('return function(self,pilot,gunner,now,dt)\n'..s:sub(weaponStart,weaponEnd-1)..'\nend'))()
