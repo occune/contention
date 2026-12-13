@@ -9,6 +9,17 @@ function IsValid( ent ) return ent ~= nil end
 hook = { Add = function() end }
 local registeredCommands = {}
 concommand = { Add = function( name, fn ) registeredCommands[ name ] = fn end }
+local clientConVars = {}
+function CreateClientConVar( name, default, shouldSave, userInfo, help, min, max )
+	local current = tonumber( default ) or 0
+	local cv = {}
+	function cv:GetFloat() return current end
+	function cv:SetFloat( value )
+		current = math.max( min or -math.huge, math.min( max or math.huge, value ) )
+	end
+	clientConVars[ name ] = cv
+	return cv
+end
 function math.Clamp( value, low, high ) return math.max( low, math.min( high, value ) ) end
 
 local vec = {}
@@ -152,7 +163,7 @@ end
 local chestHand = Vector( 110, 210, 280 )
 local chestWeapon = makeWeapon( ownerWithHand( chestHand ) )
 chestWeapon:DrawWorldModel( 0 )
-local handOrigin = chestHand + handAng:Forward() * 16 + handAng:Up() * 16
+local handOrigin = chestHand + handAng:Forward() * 16 + handAng:Up() * 5
 local renderedModel = chestWeapon.ContentionWorldModel
 assert( renderedModel and renderedModel.modelPath == SWEP.WorldModel,
 	"third-person sniper draws a dedicated clientside copy of its world model" )
@@ -166,7 +177,18 @@ assert( nearVec( renderedModel.angDuringDraw:Up(), handAng:Up() ),
 	"the clientside model keeps the right-hand attachment roll" )
 assert( not nearVec( renderedModel.angDuringDraw:Forward(), aimVector * -1 ),
 	"player aim does not replace the hand attachment orientation" )
-assert( renderedModel.bonesSetup and renderedModel.drawCount == 1,
+assert( clientConVars.con_sniper_grip_up:GetFloat() == 5,
+	"the client grip-height convar defaults to the calibrated five-unit lift" )
+clientConVars.con_sniper_grip_up:SetFloat( 16 )
+chestWeapon:DrawWorldModel( 0 )
+local raisedOrigin = renderedModel.posDuringDraw
+assert( nearVec( raisedOrigin, handOrigin + handAng:Up() * 11 ),
+	"changing con_sniper_grip_up moves the rendered world model without a rebuild" )
+clientConVars.con_sniper_grip_up:SetFloat( 5 )
+chestWeapon:DrawWorldModel( 0 )
+assert( nearVec( renderedModel.posDuringDraw, handOrigin ),
+	"restoring the grip-height convar restores the model position" )
+assert( renderedModel.bonesSetup and renderedModel.drawCount == 4,
 	"the clientside model refreshes its bones before drawing" )
 chestWeapon:DrawWorldModel( 0 )
 assert( chestWeapon.ContentionWorldModel == renderedModel and renderedModel.drawCount == 2,
@@ -188,7 +210,7 @@ local fallbackOwner = {
 local fallbackWeapon = makeWeapon( fallbackOwner )
 fallbackWeapon:DrawWorldModel( 0 )
 local fallbackGrip = eyePos + fallbackAng:Right() * 6 - fallbackAng:Up() * 6
-local fallbackOrigin = fallbackGrip + fallbackAng:Forward() * 16 + fallbackAng:Up() * 16
+local fallbackOrigin = fallbackGrip + fallbackAng:Forward() * 16 + fallbackAng:Up() * 5
 assert( nearVec( fallbackWeapon.ContentionWorldModel.posDuringDraw, fallbackOrigin ),
 	"missing right-hand attachment positions the explicit clientside model at the eye-angle fallback" )
 assert( nearVec( fallbackWeapon.ContentionWorldModel.angDuringDraw:Forward(), fallbackAng:Forward() * -1 ),
