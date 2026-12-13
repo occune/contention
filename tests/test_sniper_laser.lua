@@ -6,6 +6,7 @@ CLIENT = true
 SERVER = false
 function AddCSLuaFile() end
 function IsValid( ent ) return ent ~= nil end
+function math.Clamp( value, low, high ) return math.max( low, math.min( high, value ) ) end
 MASK_SHOT = 1
 
 local renderHooks = {}
@@ -17,6 +18,10 @@ function vec.__add( a, b ) return setmetatable( { x = a.x + b.x, y = a.y + b.y, 
 function vec.__sub( a, b ) return setmetatable( { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }, vec ) end
 function vec.__mul( a, s ) return setmetatable( { x = a.x * s, y = a.y * s, z = a.z * s }, vec ) end
 function Vector( x, y, z ) return setmetatable( { x = x, y = y, z = z }, vec ) end
+function vec:Distance( other )
+	local dx, dy, dz = self.x - other.x, self.y - other.y, self.z - other.z
+	return math.sqrt( dx * dx + dy * dy + dz * dz )
+end
 function vec:Angle()
 	local z = math.max( -1, math.min( 1, self.z ) )
 	return Angle( -math.deg( math.asin( z ) ), math.deg( math.atan2( self.y, self.x ) ), 0 )
@@ -375,7 +380,11 @@ remote.GetOwner = function() return remoteOwner end
 remoteOwner.GetActiveWeapon = function() return remote end
 
 local remoteAimAng = remoteAim:Angle()
-local worldPos = handPos + remoteAim * 16 + remoteAimAng:Up() * 4
+-- The test hand is far below the shoulder anchor, so the rifle falls back
+-- to the eye/aim shoulder placement instead of following the hip.
+local shoulderGrip = remoteEyePos + remoteAim * 13
+	+ remoteAimAng:Right() * 7 - remoteAimAng:Up() * 8
+local worldPos = shoulderGrip + remoteAim * 18 + remoteAimAng:Up() * 4
 local worldAng = Angle( -remoteAimAng.p, remoteAimAng.y + 180, -remoteAimAng.r )
 local worldMuzzle = SWEP.LaserMuzzle
 local expectedWorldMuzzle = worldPos + worldAng:Forward() * worldMuzzle.x

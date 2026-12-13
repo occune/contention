@@ -7,6 +7,7 @@ CLIENT = true
 function AddCSLuaFile() end
 function IsValid( ent ) return ent ~= nil end
 hook = { Add = function() end }
+function math.Clamp( value, low, high ) return math.max( low, math.min( high, value ) ) end
 
 local vec = {}
 vec.__index = vec
@@ -15,6 +16,10 @@ function vec.__sub( a, b ) return setmetatable( { x = a.x - b.x, y = a.y - b.y, 
 function vec.__mul( a, s ) return setmetatable( { x = a.x * s, y = a.y * s, z = a.z * s }, vec ) end
 function vec.__unm( a ) return setmetatable( { x = -a.x, y = -a.y, z = -a.z }, vec ) end
 function Vector( x, y, z ) return setmetatable( { x = x, y = y, z = z }, vec ) end
+function vec:Distance( other )
+	local dx, dy, dz = self.x - other.x, self.y - other.y, self.z - other.z
+	return math.sqrt( dx * dx + dy * dy + dz * dz )
+end
 function vec:Angle()
 	local z = math.max( -1, math.min( 1, self.z ) )
 	return Angle( -math.deg( math.asin( z ) ), math.deg( math.atan2( self.y, self.x ) ), 0 )
@@ -75,9 +80,10 @@ for i = 1, #views do
 		"viewmodel stays upright while pitching" )
 end
 
--- Third person: pin the grip to the right hand, but point the barrel along
--- the player's aim. The attachment axes change with the hold animation and
--- can point the stock down the aim or roll the rifle onto its side.
+-- Third person: keep the grip in the right hand when the hold pose carries it
+-- at chest height, but seat the rifle at the right shoulder when the animation
+-- drops the hand to the hip. The heading always follows the player's aim, not
+-- the attachment axes, which change with the hold animation.
 local function makeWeapon( owner )
 	return setmetatable( {
 		owner = owner,
@@ -95,31 +101,49 @@ end
 local aim = Angle( -20, 10, 0 )
 local aimVector = aim:Forward()
 local handAng = Angle( 12, 130, -8 )
-local handPos = Vector( 110, 200, 280 )
-local owner = {
-	EyePos = function() return Vector( 100, 200, 300 ) end,
-	EyeAngles = function() return Angle( -20, 10, 4 ) end,
-	GetAimVector = function() return aimVector end,
-	LookupAttachment = function( self, name )
-		assert( name == "anim_attachment_RH", "third-person grip uses the right hand" )
-		return 1
-	end,
-	GetAttachment = function() return { Pos = handPos, Ang = handAng } end,
-}
-local weapon = makeWeapon( owner )
-weapon:DrawWorldModel( 0 )
-assert( weapon.drew, "third-person world model is drawn" )
-assert( nearVec( weapon.originDuringDraw, handPos + aimVector * 16 + aim:Up() * 4 ),
-	"third-person grip sits at the right hand along the aim" )
-assert( nearVec( weapon.anglesDuringDraw:Forward(), aimVector * -1 ),
+local eyePos = Vector( 100, 200, 300 )
+local shoulderGrip = eyePos + aimVector * 13 + aim:Right() * 7 - aim:Up() * 8
+
+local function ownerWithHand( pos )
+	return {
+		EyePos = function() return eyePos end,
+		EyeAngles = function() return Angle( -20, 10, 4 ) end,
+		GetAimVector = function() return aimVector end,
+		LookupAttachment = function( self, name )
+			assert( name == "anim_attachment_RH", "third-person grip uses the right hand" )
+			return 1
+		end,
+		GetAttachment = function() return { Pos = pos, Ang = handAng } end,
+	}
+end
+
+-- A chest-height hand near the anchor keeps the grip in the fist.
+local chestHand = shoulderGrip + aimVector * 3
+local chestWeapon = makeWeapon( ownerWithHand( chestHand ) )
+chestWeapon:DrawWorldModel( 0 )
+assert( chestWeapon.drew, "third-person world model is drawn" )
+assert( nearVec( chestWeapon.originDuringDraw, chestHand + aimVector * 18 + aim:Up() * 4 ),
+	"a chest-height hand holds the grip" )
+
+-- A hip-height hand must not drag the rifle down with it.
+local hipHand = shoulderGrip - aim:Up() * 20
+local hipWeapon = makeWeapon( ownerWithHand( hipHand ) )
+hipWeapon:DrawWorldModel( 0 )
+local shoulderOrigin = shoulderGrip + aimVector * 18 + aim:Up() * 4
+assert( nearVec( hipWeapon.originDuringDraw, shoulderOrigin ),
+	"a hip-height hand falls back to the shoulder anchor" )
+assert( hipWeapon.originDuringDraw.z > hipHand.z + 12,
+	"the rifle stays at shoulder height instead of following the hip" )
+
+assert( nearVec( chestWeapon.anglesDuringDraw:Forward(), aimVector * -1 ),
 	"the rifle's stock points away from the aim" )
-assert( nearVec( weapon.anglesDuringDraw:Forward() * -1, aimVector ),
+assert( nearVec( chestWeapon.anglesDuringDraw:Forward() * -1, aimVector ),
 	"the muzzle points along the player's aim" )
-assert( not nearVec( weapon.anglesDuringDraw:Forward(), handAng:Forward() * -1 ),
+assert( not nearVec( chestWeapon.anglesDuringDraw:Forward(), handAng:Forward() * -1 ),
 	"the hand's pose must not steer the rifle off aim" )
-assert( weapon.renderOrigin == nil and weapon.renderAngles == nil,
+assert( chestWeapon.renderOrigin == nil and chestWeapon.renderAngles == nil,
 	"render overrides are cleared after drawing" )
 assert( SWEP.DrawWorldModelTranslucent == SWEP.DrawWorldModel,
-	"translucent passes use the same hand placement" )
+	"translucent passes use the same third-person placement" )
 
 print( "Combine sniper viewmodel and third-person placement passed" )

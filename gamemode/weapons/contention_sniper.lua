@@ -151,11 +151,23 @@ end
 if CLIENT then
 
 -- In third person the engine draws this world model at the rifle's center,
--- which leaves most of it buried in the player. Pin the grip to the posed
--- right hand, but take the heading from the player's aim: attachment axes
--- follow each hold animation and can reverse or roll the rifle.
-local WORLD_GRIP_FORWARD = 16
+-- which leaves most of it buried in the player. The model's pistol grip is
+-- local x ~18, z ~-4 from that center. Keep the grip in the posed right hand
+-- when the hold animation carries it at chest height, but some HL2MP run and
+-- idle cycles drop the hand to the hip. Anchoring the rifle there drags a
+-- long scoped rifle across the waist and stock through the torso, so fall
+-- back to a shoulder anchor derived from the player's eye and aim. That
+-- anchor matches the RPG pose's grip position closely, so the hand still
+-- covers the grip whenever the pose is actually shouldered.
+local WORLD_GRIP_FORWARD = 18
 local WORLD_GRIP_UP = 4
+local SHOULDER_GRIP_FORWARD = 13
+local SHOULDER_GRIP_RIGHT = 7
+local SHOULDER_GRIP_DOWN = 8
+
+local function lerpVector( t, a, b )
+	return a + ( b - a ) * t
+end
 
 -- The world model and its laser share this transform so the beam always
 -- starts at the visible blue targeting lens, including on other clients.
@@ -163,15 +175,21 @@ local WORLD_GRIP_UP = 4
 -- around the aim's up axis to send the barrel out of the hand.
 function SWEP:GetWorldModelTransform( owner )
 	local aim = owner:GetAimVector():Angle()
+	local eye = owner:EyePos()
+	local shoulderGrip = eye + aim:Forward() * SHOULDER_GRIP_FORWARD
+		+ aim:Right() * SHOULDER_GRIP_RIGHT - aim:Up() * SHOULDER_GRIP_DOWN
+
+	local gripPos = shoulderGrip
 	local attachment = owner:LookupAttachment( "anim_attachment_RH" )
 	local hand
 	if attachment and attachment > 0 then hand = owner:GetAttachment( attachment ) end
-
-	local gripPos
 	if hand then
-		gripPos = hand.Pos
-	else
-		gripPos = owner:EyePos() + aim:Right() * 6 - aim:Up() * 6
+		-- Blend out as the hand leaves the shoulder. At chest height the RPG
+		-- pose puts the hand within a couple of units of this anchor, so the
+		-- grip stays in the fist; a hip-height hand is far below it.
+		local distance = hand.Pos:Distance( shoulderGrip )
+		local handWeight = 1 - math.Clamp( ( distance - 8 ) / 8, 0, 1 )
+		gripPos = lerpVector( handWeight, shoulderGrip, hand.Pos )
 	end
 
 	local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * WORLD_GRIP_UP
