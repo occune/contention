@@ -151,34 +151,21 @@ end
 if CLIENT then
 
 -- In third person the engine draws this world model at the rifle's center,
--- which leaves most of it buried in the player. The model's pistol grip is
--- local x ~18, z ~-4 from that center. Anchor that grip to the right hand
--- bone. The bone sits at the wrist, so the hand offset moves the anchor into
--- the palm; the values come from the hand-anchored world-model snippet. Keep
--- the grip in the hand when the hold animation carries it at chest height,
--- but some HL2MP run and idle cycles drop the hand to the hip. Anchoring the
--- rifle there drags a long scoped rifle across the waist and stock through
--- the torso, so fall back to a shoulder anchor derived from the player's eye
--- and aim. That anchor matches the RPG pose's grip position closely, so the
--- hand still covers the grip whenever the pose is actually shouldered.
+-- which leaves most of it buried in the player. Use Garry's Mod's actual
+-- right-hand weapon attachment for the grip position. Do not derive the grip
+-- from the hand bone: bone origins and axes vary with the player model and
+-- animation, while anim_attachment_RH is the engine's weapon attachment.
+-- Some HL2MP run and idle cycles still drop that attachment to the hip. In
+-- that case, keep the long rifle at a shoulder anchor instead of dragging it
+-- across the waist and through the torso.
 local WORLD_GRIP_FORWARD = 18
 local WORLD_GRIP_UP = 4
 local SHOULDER_GRIP_FORWARD = 13
 local SHOULDER_GRIP_RIGHT = 7
 local SHOULDER_GRIP_DOWN = 8
-local HAND_GRIP_FORWARD = 4.5
-local HAND_GRIP_RIGHT = -1.0
-local HAND_GRIP_UP = -1.5
 
 local function lerpVector( t, a, b )
 	return a + ( b - a ) * t
-end
-
-local function handBoneTransform( owner )
-	local bone = owner.LookupBone and owner:LookupBone( "ValveBiped.Bip01_R_Hand" )
-	local matrix = bone and owner.GetBoneMatrix and owner:GetBoneMatrix( bone )
-	if not matrix then return nil end
-	return matrix:GetTranslation(), matrix:GetAngles()
 end
 
 -- The world model and its laser share this transform so the beam always
@@ -191,27 +178,21 @@ function SWEP:GetWorldModelTransform( owner )
 	local shoulderGrip = eye + aim:Forward() * SHOULDER_GRIP_FORWARD
 		+ aim:Right() * SHOULDER_GRIP_RIGHT - aim:Up() * SHOULDER_GRIP_DOWN
 
-	local handPos, handAng = handBoneTransform( owner )
-	if not handPos and owner.LookupAttachment then
+	local handPos
+	if owner.LookupAttachment and owner.GetAttachment then
 		local attachment = owner:LookupAttachment( "anim_attachment_RH" )
 		local hand = attachment and attachment > 0 and owner:GetAttachment( attachment )
-		if hand then handPos, handAng = hand.Pos, hand.Ang end
+		handPos = hand and hand.Pos
 	end
 
 	local gripPos = shoulderGrip
 	if handPos then
-		-- The snippet's 180-degree roll corrects the hand bone's inverted up
-		-- axis and its -10 pitch follows the hand. We keep the rifle on the
-		-- player's aim instead so the barrel and laser stay on the shot; the
-		-- hand bone contributes its position and palm offset.
-		local handGrip = handPos + handAng:Forward() * HAND_GRIP_FORWARD
-			+ handAng:Right() * HAND_GRIP_RIGHT + handAng:Up() * HAND_GRIP_UP
-		-- Blend out as the hand leaves the shoulder. At chest height the RPG
-		-- pose puts the hand within a few units of this anchor, so the grip
-		-- stays in the fist; a hip-height hand is far below it.
-		local distance = handGrip:Distance( shoulderGrip )
+		-- A chest-height attachment is close to the RPG shoulder anchor, so
+		-- it keeps the model's grip in the fist. A hip-height attachment is
+		-- far enough away to select the stable shoulder placement instead.
+		local distance = handPos:Distance( shoulderGrip )
 		local handWeight = 1 - math.Clamp( ( distance - 8 ) / 8, 0, 1 )
-		gripPos = lerpVector( handWeight, shoulderGrip, handGrip )
+		gripPos = lerpVector( handWeight, shoulderGrip, handPos )
 	end
 
 	local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * WORLD_GRIP_UP
