@@ -152,10 +152,11 @@ if CLIENT then
 
 -- Third-person placement: use the engine's right-hand weapon attachment
 -- for both position and orientation. The attachment is authored for held
--- weapons, so do not replace its axes with player aim or a hand-bone matrix:
--- those can diverge from the actual pose and leave the rifle across the waist.
+-- weapons, so do not replace its axes with player aim or a hand-bone matrix.
+-- The rifle mesh sits low relative to its model origin, so lift that origin
+-- above the attachment to bring the receiver and grip into the raised RPG pose.
 local WORLD_GRIP_FORWARD = 16
-local WORLD_GRIP_UP = 4
+local WORLD_GRIP_UP = 16
 
 -- The world model and its laser share this transform so the beam always
 -- starts at the visible blue targeting lens, including on other clients.
