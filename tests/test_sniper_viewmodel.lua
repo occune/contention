@@ -63,6 +63,22 @@ function angle:Up()
 	return Vector( cr * sp * cy - sr * sy, cr * sp * sy + sr * cy, cr * cp )
 end
 
+-- Vector:AngleEx( up ): the angle whose Forward is this vector and whose Up
+-- follows `up`, as the engine builds it.
+function vec:AngleEx( up )
+	local z = math.max( -1, math.min( 1, self.z ) )
+	local p, y = -math.deg( math.asin( z ) ), math.deg( math.atan2( self.y, self.x ) )
+	-- Up( roll ) = Up( 0 ) * cos( roll ) + Up( 90 ) * sin( roll )
+	local u0, u90 = Angle( p, y, 0 ):Up(), Angle( p, y, 90 ):Up()
+	local du = up.x * u0.x + up.y * u0.y + up.z * u0.z
+	local d90 = up.x * u90.x + up.y * u90.y + up.z * u90.z
+	local result = Angle( p, y, math.deg( math.atan2( d90, du ) ) )
+	local cu = result:Up()
+	assert( math.abs( cu.x - up.x ) + math.abs( cu.y - up.y ) + math.abs( cu.z - up.z ) < 1e-6,
+		"AngleEx mock could not match the up vector" )
+	return result
+end
+
 local function near( a, b, epsilon )
 	return math.abs( a - b ) <= ( epsilon or 1e-6 )
 end
@@ -118,9 +134,20 @@ for i = 1, #views do
 		"viewmodel stays upright while pitching" )
 end
 
--- Third person: place the rifle relative to the right-hand attachment.
--- Its model origin needs a raised offset because the mesh sits low relative
--- to the origin; keep orientation tied to the attachment.
+-- Third person: the rifle's pistol grip sits in the right-hand attachment.
+-- The attachment's forward axis droops about 12.5 degrees below the aim in
+-- the RPG pose (HL2's rocket launcher tube is authored 13 degrees above it),
+-- so the rifle is lifted 13 degrees about the hand's side axis.
+local PITCH_UP = math.rad( 13 )
+local GRIP = Vector( 17, 0, -4.5 )
+local function expectedRifle( handPos, ang, lift )
+	local f, u = ang:Forward(), ang:Up()
+	local bore = f * math.cos( PITCH_UP ) + u * math.sin( PITCH_UP )
+	local up = u * math.cos( PITCH_UP ) - f * math.sin( PITCH_UP )
+	-- model +X runs muzzle -> stock, so grip = origin - bore * x + up * z
+	local origin = handPos + bore * GRIP.x - up * GRIP.z + u * ( lift or 0 )
+	return origin, bore, up
+end
 local function makeWeapon( owner )
 	return setmetatable( {
 		owner = owner,
@@ -163,7 +190,7 @@ end
 local chestHand = Vector( 110, 210, 280 )
 local chestWeapon = makeWeapon( ownerWithHand( chestHand ) )
 chestWeapon:DrawWorldModel( 0 )
-local handOrigin = chestHand + handAng:Forward() * 16 + handAng:Up() * 5
+local handOrigin, handBore, handUp = expectedRifle( chestHand, handAng )
 local renderedModel = chestWeapon.ContentionWorldModel
 assert( renderedModel and renderedModel.modelPath == SWEP.WorldModel,
 	"third-person sniper draws a dedicated clientside copy of its world model" )
@@ -171,20 +198,31 @@ assert( renderedModel.noDraw and renderedModel.renderGroup == RENDERGROUP_OPAQUE
 	"clientside world model is hidden from automatic drawing and uses the opaque pass" )
 assert( nearVec( renderedModel.posDuringDraw, handOrigin ),
 	"the explicit clientside model position is offset from the right-hand attachment" )
-assert( nearVec( renderedModel.angDuringDraw:Forward(), handAng:Forward() * -1 ),
-	"the clientside model muzzle follows the right-hand attachment orientation" )
-assert( nearVec( renderedModel.angDuringDraw:Up(), handAng:Up() ),
+assert( nearVec( renderedModel.angDuringDraw:Forward(), handBore * -1 ),
+	"the clientside model muzzle follows the hand attachment, lifted to the RPG bore line" )
+assert( nearVec( renderedModel.angDuringDraw:Up(), handUp ),
 	"the clientside model keeps the right-hand attachment roll" )
+do
+	local a = renderedModel.angDuringDraw
+	local grip = renderedModel.posDuringDraw + a:Forward() * GRIP.x + a:Up() * GRIP.z
+	assert( nearVec( grip, chestHand ), "the pistol grip sits in the right-hand attachment" )
+	local f = handAng:Forward()
+	local muzzle = a:Forward() * -1
+	local lift = math.deg( math.acos( muzzle.x * f.x + muzzle.y * f.y + muzzle.z * f.z ) )
+	assert( math.abs( lift - 13 ) < 1e-4, "the rifle is lifted 13 degrees off the drooping hand axis" )
+end
 assert( not nearVec( renderedModel.angDuringDraw:Forward(), aimVector * -1 ),
 	"player aim does not replace the hand attachment orientation" )
-assert( clientConVars.con_sniper_grip_up:GetFloat() == 5,
-	"the client grip-height convar defaults to the calibrated five-unit lift" )
-clientConVars.con_sniper_grip_up:SetFloat( 16 )
+assert( clientConVars.con_sniper_grip_up == nil,
+	"the old grip-height convar is retired so a stale saved value cannot shift the new grip" )
+assert( clientConVars.con_sniper_grip_adjust:GetFloat() == 0,
+	"the client grip-adjust convar defaults to no extra offset" )
+clientConVars.con_sniper_grip_adjust:SetFloat( 4 )
 chestWeapon:DrawWorldModel( 0 )
 local raisedOrigin = renderedModel.posDuringDraw
-assert( nearVec( raisedOrigin, handOrigin + handAng:Up() * 11 ),
-	"changing con_sniper_grip_up moves the rendered world model without a rebuild" )
-clientConVars.con_sniper_grip_up:SetFloat( 5 )
+assert( nearVec( raisedOrigin, handOrigin + handAng:Up() * 4 ),
+	"changing con_sniper_grip_adjust moves the rendered world model without a rebuild" )
+clientConVars.con_sniper_grip_adjust:SetFloat( 0 )
 chestWeapon:DrawWorldModel( 0 )
 assert( nearVec( renderedModel.posDuringDraw, handOrigin ),
 	"restoring the grip-height convar restores the model position" )
@@ -210,11 +248,20 @@ local fallbackOwner = {
 local fallbackWeapon = makeWeapon( fallbackOwner )
 fallbackWeapon:DrawWorldModel( 0 )
 local fallbackGrip = eyePos + fallbackAng:Right() * 6 - fallbackAng:Up() * 6
-local fallbackOrigin = fallbackGrip + fallbackAng:Forward() * 16 + fallbackAng:Up() * 5
+local fallbackHand = Angle( fallbackAng.p + 13, fallbackAng.y, fallbackAng.r )
+local fallbackOrigin = expectedRifle( fallbackGrip, fallbackHand )
 assert( nearVec( fallbackWeapon.ContentionWorldModel.posDuringDraw, fallbackOrigin ),
 	"missing right-hand attachment positions the explicit clientside model at the eye-angle fallback" )
-assert( nearVec( fallbackWeapon.ContentionWorldModel.angDuringDraw:Forward(), fallbackAng:Forward() * -1 ),
-	"the eye-angle fallback keeps the clientside model flipped muzzle-forward" )
+local fallbackFlat = Angle( -20, 10, 0 )
+local flatWeapon = makeWeapon( {
+	EyePos = function() return eyePos end,
+	EyeAngles = function() return fallbackFlat end,
+	LookupAttachment = function() return 0 end,
+	GetAttachment = function() end,
+} )
+flatWeapon:DrawWorldModel( 0 )
+assert( nearVec( flatWeapon.ContentionWorldModel.angDuringDraw:Forward(), fallbackFlat:Forward() * -1 ),
+	"the eye-angle fallback lays the muzzle along the aim" )
 
 assert( type( SWEP.DrawWorldModelTranslucent ) == "function"
 	and SWEP.DrawWorldModelTranslucent ~= SWEP.DrawWorldModel,

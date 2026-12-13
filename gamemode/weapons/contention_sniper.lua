@@ -155,27 +155,50 @@ end
 
 if CLIENT then
 
--- Third-person placement: use the engine's right-hand weapon attachment
--- for both position and orientation. The attachment is authored for held
--- weapons, so do not replace its axes with player aim or a hand-bone matrix.
--- The rifle mesh sits low relative to its model origin, so lift that origin
--- above the attachment to bring the receiver and grip into the raised RPG pose.
-local WORLD_GRIP_FORWARD = 16
-local WORLD_GRIP_UP_DEFAULT = 5
-local worldGripUp = CreateClientConVar(
-	"con_sniper_grip_up", tostring( WORLD_GRIP_UP_DEFAULT ), true, false,
-	"Vertical offset for the Combine sniper world model relative to the right hand.",
-	-20, 30
+-- Third-person placement: anchor the rifle to the engine's right-hand weapon
+-- attachment. Do not replace it with player aim or a hand-bone matrix.
+--
+-- Measured on a headless server (combine_soldier and prisonguard, idle and
+-- run RPG poses): the anim_attachment_RH forward axis points about 12.5
+-- degrees below the aim, and HL2's own w_rocket_launcher compensates by
+-- running its tube 13 degrees above that axis (exhaust at -27.3/-0.5 and
+-- muzzle at 15.6/9.4 in attachment forward/up). Following the bare
+-- attachment axis left the sniper drooping nose-down against the pose, so the
+-- rifle gets the same 13-degree lift.
+--
+-- WORLD_GRIP is the centre of the rifle's pistol grip in model space (the
+-- mesh's grip column spans x 13..20, z -2..-7). It sits in the right palm;
+-- with the lift, the butt lands on the right shoulder (about 13 units behind
+-- the hand) and the fore-end rests on the left hand of the RPG pose.
+local WORLD_PITCH_UP = 13
+local WORLD_GRIP = { x = 17, y = 0, z = -4.5 }
+local worldGripAdjust = CreateClientConVar(
+	"con_sniper_grip_adjust", "0", true, false,
+	"Extra vertical offset for the Combine sniper world model relative to the right hand.",
+	-10, 10
 )
 
-local function getWorldGripUp()
-	return worldGripUp and worldGripUp:GetFloat() or WORLD_GRIP_UP_DEFAULT
+local function getWorldGripAdjust()
+	return worldGripAdjust and worldGripAdjust:GetFloat() or 0
+end
+
+-- Rifle axes from a hand frame. The model's local +X points from the muzzle
+-- to the stock, so +X runs backwards along the lifted bore line.
+local function rifleTransform( handPos, handAng )
+	local rad = math.rad( WORLD_PITCH_UP )
+	local c, s = math.cos( rad ), math.sin( rad )
+	local f, u = handAng:Forward(), handAng:Up()
+	local back = ( f * c + u * s ) * -1
+	local up = u * c - f * s
+	local left = handAng:Right() * -1
+	-- Model +Y is the hand's right (the yaw-flipped left axis).
+	local pos = handPos - back * WORLD_GRIP.x + left * WORLD_GRIP.y - up * WORLD_GRIP.z
+		+ u * getWorldGripAdjust()
+	return pos, back:AngleEx( up )
 end
 
 -- The world model and its laser share this transform so the beam always
 -- starts at the visible blue targeting lens, including on other clients.
--- The model's local +X points from the muzzle to the stock, so flip it around
--- the attachment's up axis to put the muzzle out in front of the hand.
 function SWEP:GetWorldModelTransform( owner )
 	local attachment
 	if owner.LookupAttachment and owner.GetAttachment then
@@ -183,19 +206,16 @@ function SWEP:GetWorldModelTransform( owner )
 	end
 	local hand = attachment and attachment > 0 and owner:GetAttachment( attachment )
 	if hand then
-		local handAng = hand.Ang
-		local pos = hand.Pos + handAng:Forward() * WORLD_GRIP_FORWARD
-			+ handAng:Up() * getWorldGripUp()
-		return pos, Angle( -handAng.p, handAng.y + 180, -handAng.r )
+		return rifleTransform( hand.Pos, hand.Ang )
 	end
 
 	-- Models without a right-hand weapon attachment use the familiar eye
 	-- anchor. This is only a missing-attachment fallback, not an animation
 	-- heuristic: never override a valid hand attachment with a guessed pose.
+	-- Pre-tilt the virtual hand down so the lifted rifle lies along the aim.
 	local aim = owner:EyeAngles()
 	local gripPos = owner:EyePos() + aim:Right() * 6 - aim:Up() * 6
-	local pos = gripPos + aim:Forward() * WORLD_GRIP_FORWARD + aim:Up() * getWorldGripUp()
-	return pos, Angle( -aim.p, aim.y + 180, -aim.r )
+	return rifleTransform( gripPos, Angle( aim.p + WORLD_PITCH_UP, aim.y, aim.r ) )
 end
 
 -- Draw a dedicated clientside model. The SWEP entity itself stays at
@@ -299,7 +319,7 @@ if concommand and concommand.Add then
 					print( prefix .. "R hand bone id/pos/ang: " .. value( boneID ) .. " / "
 						.. value( bonePos ) .. " / " .. value( boneAng ) )
 					print( prefix .. "scripted rifle pos/ang: " .. value( worldPos ) .. " / " .. value( worldAng ) )
-					print( prefix .. "client grip-up offset: " .. value( getWorldGripUp() ) .. " (set with con_sniper_grip_up)" )
+					print( prefix .. "client grip adjust: " .. value( getWorldGripAdjust() ) .. " (set with con_sniper_grip_adjust)" )
 	
 					if attachment and attachment.Pos and worldPos and isvector( worldPos ) then
 						print( prefix .. "attachment-to-model-origin distance: "
