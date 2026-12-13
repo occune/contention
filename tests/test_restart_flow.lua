@@ -125,7 +125,11 @@ assert( CON.Round.countdownEnd == 0, "a cancelled countdown is cleared" )
 -- The con_restart command uses the forced wait instead of opening instantly.
 local forceCalls = {}
 CON.WaitForRound = function( force ) forceCalls[ #forceCalls + 1 ] = force end
-CON.CenterNotifyAll = function() end
+local notices = {}
+CON.CenterNotifyAll = function( message ) notices[ #notices + 1 ] = message end
+CON.GetRoundQuota = function() return 5 end
+local chats = {}
+CON.ChatAll = function( message ) chats[ #chats + 1 ] = message end
 local registered = {}
 concommand = { Add = function( name, fn ) registered[ name ] = fn end }
 function IsValid( ply ) return ply ~= nil end
@@ -137,10 +141,14 @@ assert( loadstring( src:sub( ca, cb - 1 ) ) )()
 registered.con_restart( { IsAdmin = function() return false end } )
 assert( #forceCalls == 0, "non-admins cannot restart the round" )
 registered.con_restart( { IsAdmin = function() return true end } )
-assert( #forceCalls == 1 and forceCalls[ 1 ] == true,
-	"con_restart enters the forced countdown flow" )
+assert( #forceCalls == 1 and forceCalls[ 1 ] == false,
+	"con_restart honours con_quota instead of forcing the countdown" )
+assert( notices[ #notices ]:find( "waiting for players", 1, true ) and chats[ #chats ]:find( "con_quota", 1, true ),
+	"a restart below the quota says the round waits for players" )
+ready = true
 registered.con_restart( nil )
-assert( #forceCalls == 2 and forceCalls[ 2 ] == true,
-	"the server console can force the countdown flow" )
+assert( #forceCalls == 2 and forceCalls[ 2 ] == false,
+	"the server console restart also honours con_quota" )
+assert( notices[ #notices ] == "Round restarting", "a restart at the quota announces the restart" )
 
-print( "Forced con_restart countdown flow passed" )
+print( "Forced countdown flow and quota-gated con_restart passed" )

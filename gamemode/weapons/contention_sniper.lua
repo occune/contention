@@ -15,7 +15,9 @@ SWEP.SlotPos = 1
 -- world-model transform below then lines the grip up with that hand.
 SWEP.HoldType = "rpg"
 -- HL2 ships no v_/c_ Combine sniper, so the world model doubles as the
--- first-person viewmodel. It has no hand bones, so GMod hands stay off.
+-- first-person viewmodel. It has no hand bones, so the engine hands stay off
+-- and the client draws c_ hands on a hidden donor rig instead (see
+-- SWEP:DrawViewModelHands).
 SWEP.ViewModel = "models/weapons/w_combine_sniper.mdl"
 SWEP.UseHands = false
 SWEP.WorldModel = "models/weapons/w_combine_sniper.mdl"
@@ -109,6 +111,7 @@ function SWEP:OnRemove()
 		self.ContentionWorldModel:Remove()
 		self.ContentionWorldModel = nil
 	end
+	if CLIENT and self.RemoveViewModelHands then self:RemoveViewModelHands() end
 
 	local ply = self:GetOwner()
 	if IsValid( ply ) then
@@ -429,7 +432,91 @@ function SWEP:DrawThirdPersonLaser()
 	drawLaser( self, muzzle, trace )
 end
 
+-- First-person c_ hands. The rifle viewmodel has a single bone, so the
+-- player's hands entity has nothing to bonemerge onto. A hidden c_irifle
+-- (HL2's AR2 viewmodel, a two-handed shouldered rifle pose) supplies the arm
+-- skeleton: a clientside copy of the player's hands model bonemerges onto it,
+-- and only the hands are drawn. The rig is shifted so the AR2's grip (its
+-- "Base" bone, measured on a headless server at forward 13.6, right 5.85,
+-- down 4.17 in view space) lands on the sniper's pistol grip.
+local HANDS_RIG_MODEL = "models/weapons/c_irifle.mdl"
+local RIG_GRIP = { forward = 13.64, right = 5.85, up = -4.17 }
+local RIFLE_GRIP_MODEL = { x = 17, y = 0, z = -4.5 }
+-- Sniper grip in view space: model +X runs backwards along the view.
+local RIG_SHIFT = {
+	forward = ( VIEW_FORWARD - RIFLE_GRIP_MODEL.x ) - RIG_GRIP.forward,
+	right = ( VIEW_RIGHT + RIFLE_GRIP_MODEL.y ) - RIG_GRIP.right,
+	up = ( -VIEW_DOWN + RIFLE_GRIP_MODEL.z ) - RIG_GRIP.up,
+}
+SWEP.HandsRigShift = RIG_SHIFT
+
+local function handsModelFor( ply )
+	local hands = ply.GetHands and ply:GetHands()
+	if IsValid( hands ) and hands.GetModel then
+		local model = hands:GetModel()
+		if model and model ~= "" then return model, hands end
+	end
+	if CON and ply:Team() == CON.TEAM_COMBINE then return "models/weapons/c_arms_combine.mdl" end
+	return "models/weapons/c_arms_citizen.mdl"
+end
+
+function SWEP:RemoveViewModelHands()
+	if IsValid( self.HandsModel ) then self.HandsModel:Remove() end
+	if IsValid( self.HandsRig ) then self.HandsRig:Remove() end
+	self.HandsModel, self.HandsRig = nil, nil
+end
+
+function SWEP:Holster()
+	if CLIENT then self:RemoveViewModelHands() end
+	return true
+end
+
+function SWEP:DrawViewModelHands( vm )
+	local ply = self:GetOwner()
+	if not ( IsValid( ply ) and IsValid( vm ) and ClientsideModel ) then return end
+	local model, source = handsModelFor( ply )
+
+	local rig = self.HandsRig
+	if not IsValid( rig ) then
+		rig = ClientsideModel( HANDS_RIG_MODEL, RENDERGROUP_VIEWMODEL )
+		if not IsValid( rig ) then return end
+		rig:SetNoDraw( true )
+		local idle = rig:SelectWeightedSequence( ACT_VM_IDLE )
+		if idle and idle >= 0 then rig:ResetSequence( idle ) end
+		self.HandsRig = rig
+	end
+	local hands = self.HandsModel
+	if not IsValid( hands ) or hands:GetModel() ~= model then
+		if IsValid( hands ) then hands:Remove() end
+		hands = ClientsideModel( model, RENDERGROUP_VIEWMODEL )
+		if not IsValid( hands ) then return end
+		hands:SetNoDraw( true )
+		hands:SetParent( rig )
+		hands:AddEffects( EF_BONEMERGE )
+		self.HandsModel = hands
+	end
+	if IsValid( source ) then
+		hands:SetSkin( source:GetSkin() )
+		for i = 0, ( source:GetNumBodyGroups() or 1 ) - 1 do
+			hands:SetBodygroup( i, source:GetBodygroup( i ) )
+		end
+	end
+
+	-- Undo the viewmodel's flip to recover the view frame it was placed in,
+	-- so the hands follow the rifle through bob, sway and recoil.
+	local vmAng = vm:GetAngles()
+	local viewAng = Angle( -vmAng.p, vmAng.y - 180, -vmAng.r )
+	local f, r, u = viewAng:Forward(), viewAng:Right(), viewAng:Up()
+	local eye = vm:GetPos() - f * VIEW_FORWARD - r * VIEW_RIGHT + u * VIEW_DOWN
+	rig:SetPos( eye + f * RIG_SHIFT.forward + r * RIG_SHIFT.right + u * RIG_SHIFT.up )
+	rig:SetAngles( viewAng )
+	rig:FrameAdvance()
+	rig:SetupBones()
+	hands:DrawModel()
+end
+
 function SWEP:ViewModelDrawn( vm )
+	self:DrawViewModelHands( vm )
 	local muzzle = self:GetLaserMuzzle( vm )
 	if not muzzle then return end
 	-- The viewmodel transform includes the recoil view punch, while the

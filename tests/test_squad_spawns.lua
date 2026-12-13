@@ -278,6 +278,13 @@ function beaconEnt:SetCollisionGroup() end
 function beaconEnt:SetNWInt( k, v ) self.nw[ k ] = v end
 function beaconEnt:GetNWInt( k, d ) return self.nw[ k ] or d end
 function beaconEnt:SetNWEntity( k, v ) self.nwEnt[ k ] = v end
+local chatter, stopped = {}, {}
+function beaconEnt:EmitSound( path, level ) chatter[ #chatter + 1 ] = { path = path, level = level } end
+function beaconEnt:StopSound( path ) stopped[ #stopped + 1 ] = path end
+local beaconNow = 50
+CurTime = function() return beaconNow end
+SoundDuration = function() return 1.2 end
+math.Rand = math.Rand or function( a ) return a end
 beaconEnt:Initialize()
 beaconEnt:SetupForPlayer( bravoPlacer )
 assert( beaconEnt:GetNWInt( "con_owner", 0 ) == CON.TEAM_COMBINE )
@@ -285,5 +292,21 @@ assert( beaconEnt:GetNWInt( "con_squad", 0 ) == 2, "beacon stamps placer squad i
 assert( beaconModel == "models/props_lab/citizenradio.mdl",
 	"deployed beacon draws the citizen radio model" )
 assert( not beaconNoDraw, "deployed beacon is not hidden" )
+
+-- A deployed beacon loops HL2 radio chatter: one clip on deploy, the next
+-- once the clip and its short gap have passed, and silence on removal.
+assert( #chatter == 1 and chatter[ 1 ].path:find( "^ambient/levels/prison/radio_random%d+%.wav$" ),
+	"deployed beacon starts radio chatter" )
+function beaconEnt:NextThink() end
+beaconEnt.lifeEnds = beaconNow + 100
+beaconEnt:Think()
+assert( #chatter == 1, "chatter waits for the current clip to finish" )
+beaconNow = beaconNow + 1.2 + 1.6
+beaconEnt:Think()
+assert( #chatter == 2 and chatter[ 2 ].path ~= chatter[ 1 ].path, "chatter continues with a different clip" )
+timer = timer or {}
+timer.Simple = function() end
+beaconEnt:OnRemove()
+assert( stopped[ #stopped ] == chatter[ 2 ].path, "removing the beacon stops its chatter" )
 
 print( "Squadmate spawns and squad-scoped deploy beacons passed" )

@@ -50,7 +50,13 @@ assert( beacon.WorldModel == "models/props_lab/citizenradio.mdl",
 local f = assert( io.open( "gamemode/sv_gamemode.lua" ) )
 local source = f:read( "*a" )
 f:close()
-assert( source:find( '["weapon_crossbow"] = 10', 1, true ),
-	"the crossbow is allowed by the stock loadout pickup path" )
+-- The crossbow holds one bolt, so 41 in reserve matches the Combine sniper
+-- rifle's 6 + 36.
+assert( source:find( '["weapon_crossbow"] = 41', 1, true ),
+	"the crossbow is allowed by the stock loadout pickup path with the sniper's ammunition" )
+assert( source:find( '["weapon_slam"] =', 1, true ),
+	"the stock SLAM is allowed by the stock loadout pickup path" )
+assert( source:find( '["XBowBolt"] = 23', 1, true ),
+	"ammunition packs refill crossbow bolts" )
 
 print( "Held sniper, stock crossbow pickup, crate, radio and SLAM hold pose contracts passed" )

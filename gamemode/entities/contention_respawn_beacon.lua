@@ -11,6 +11,37 @@ ENT.Spawnable = false
 
 if SERVER then
 
+-- A deployed beacon plays generic radio chatter so both teams can hear where
+-- it stands. HL2's prison radio clips (hl2_sound_misc) play one after another
+-- with a short gap, which loops the chatter for the beacon's whole life.
+ENT.ChatterSounds = {}
+for i = 1, 15 do
+	ENT.ChatterSounds[ i ] = "ambient/levels/prison/radio_random" .. i .. ".wav"
+end
+ENT.ChatterLevel = 70
+ENT.ChatterGap = { 0.4, 1.5 }
+
+function ENT:PlayChatter()
+	local list = self.ChatterSounds
+	local index = math.random( #list )
+	if index == self.chatterIndex and #list > 1 then index = index % #list + 1 end
+	self.chatterIndex = index
+	local path = list[ index ]
+	self.chatterSound = path
+	self:EmitSound( path, self.ChatterLevel, math.random( 97, 103 ), 0.8, CHAN_VOICE )
+	local length = SoundDuration and SoundDuration( path ) or 0
+	if not length or length <= 0 then length = 4 end
+	self.nextChatter = CurTime() + length + math.Rand( self.ChatterGap[ 1 ], self.ChatterGap[ 2 ] )
+end
+
+function ENT:StopChatter()
+	if self.chatterSound then
+		self:StopSound( self.chatterSound )
+		self.chatterSound = nil
+	end
+	self.nextChatter = nil
+end
+
 function ENT:Initialize()
 	-- The deployed beacon is the same citizen radio the kit carries. The
 	-- old invisible cube plus team-colored beam marker is retired.
@@ -45,10 +76,12 @@ function ENT:SetupForPlayer( placer )
 		local audience = squadId > 0 and "Your squad" or "Your team"
 		CON.Chat( placer, "Respawn beacon deployed. " .. audience .. " can spawn here until it is destroyed." )
 	end
+	self:PlayChatter()
 	if CON.BroadcastSpawnList then CON.BroadcastSpawnList() end
 end
 
 function ENT:OnRemove()
+	self:StopChatter()
 	-- Refresh deploy lists after removal on the next frame so IsValid(self)
 	-- is already false when GetSpawnablesForPlayer scans entities.
 	if CON.BroadcastSpawnList then
@@ -77,7 +110,10 @@ function ENT:Think()
 		self:Remove()
 		return
 	end
-	self:NextThink( CurTime() + 0.5 )
+	if self.nextChatter and CurTime() >= self.nextChatter then
+		self:PlayChatter()
+	end
+	self:NextThink( CurTime() + 0.25 )
 	return true
 end
 

@@ -76,7 +76,7 @@ CON.Classes = {
 	sniper = {
 		id = "sniper",
 		name = "Sniper",
-		desc = "Scoped rifle or crossbow, plus a deployable respawn beacon for your team.",
+		desc = "Scoped rifle or crossbow, a deployable respawn beacon for your team, and SLAM explosives.",
 		speeds = { walk = 150, run = 260 },
 		health = 90,
 		model = {
@@ -84,8 +84,8 @@ CON.Classes = {
 			[CON.TEAM_RESISTANCE] = "models/player/group03/male_06.mdl",
 		},
 		loadout = {
-			[CON.TEAM_COMBINE] = { "contention_sniper", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
-			[CON.TEAM_RESISTANCE] = { "weapon_crossbow", "weapon_pistol", "contention_beacon_kit", "weapon_frag" },
+			[CON.TEAM_COMBINE] = { "contention_sniper", "weapon_pistol", "contention_beacon_kit", "weapon_slam", "weapon_frag" },
+			[CON.TEAM_RESISTANCE] = { "weapon_crossbow", "weapon_pistol", "contention_beacon_kit", "weapon_slam", "weapon_frag" },
 		},
 	},
 }

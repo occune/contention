@@ -63,6 +63,8 @@ assert( table.HasValue( sniperResistance, "weapon_crossbow" ) and not table.HasV
 	"Resistance Sniper carries HL2's stock crossbow" )
 assert( table.HasValue( sniperCombine, "contention_beacon_kit" ) and table.HasValue( sniperResistance, "contention_beacon_kit" ),
 	"both Snipers carry the respawn beacon kit" )
+assert( table.HasValue( sniperCombine, "weapon_slam" ) and table.HasValue( sniperResistance, "weapon_slam" ),
+	"both Snipers carry HL2's SLAM as their second gadget" )
 
 -- Elite classes are team-locked by design, but each still needs a valid
 -- fallback loadout for the other team during spawn validation.

@@ -237,6 +237,17 @@ function CON.BotsTakePending( ply )
 end
 
 -- Creation ------------------------------------------------------------------
+-- Travel lanes. Every bot on the same route used to walk the identical chain
+-- of nav area centers, so a team moved as one single-file line. Each bot
+-- keeps a lateral lane in [-1, 1] and offsets its waypoints sideways inside
+-- each nav area by that fraction. The golden-ratio sequence keeps the lanes
+-- of consecutively created bots far apart.
+CON.Bots.laneSeq = CON.Bots.laneSeq or 0
+function CON.Bots.NextLane()
+	CON.Bots.laneSeq = CON.Bots.laneSeq + 1
+	return ( ( CON.Bots.laneSeq * 0.6180339887 ) % 1 ) * 2 - 1
+end
+
 function CON.Bots.CreateBot( teamId )
 	if game.SinglePlayer() then
 		ErrorNoHalt( "[Contention] Bots need a listen server (multiplayer host with >1 slot); not available in singleplayer.\n" )
@@ -319,6 +330,7 @@ function CON.Bots.CreateBot( teamId )
 		strafeDir = ( math.random( 2 ) == 1 ) and 1 or -1,
 		nextStrafeFlip = CurTime() + math.Rand( 0.8, 1.5 ),
 		flankSign = ( math.random( 2 ) == 1 ) and 1 or -1,
+		lane = CON.Bots.NextLane(),
 	}
 	return bot
 end
@@ -1135,6 +1147,59 @@ local function resolveFlankGoal( ply, state, cp )
 	return cand
 end
 
+-- Largest lateral offset from an area center, and the share of the area's
+-- half width a lane may use. The remaining width keeps the walk line clear
+-- of the area's edges, so doorways and narrow corridors stay centered.
+local LANE_MAX_OFFSET = 140
+local LANE_AREA_SHARE = 0.6
+local LANE_MIN_OFFSET = 16
+
+-- Shift the intermediate waypoints of a nav route sideways along the bot's
+-- lane. `pts` holds area centers (the route cache keeps those), `ids` the
+-- matching area ids. Climbs, drops and ladder links keep their centers, and
+-- so does the final goal point.
+function CON.Bots.SpreadPath( state, pts, ids, jumps )
+	local lane = state and state.lane
+	if not lane or lane == 0 or not pts or #pts < 3 then return pts end
+	if not ( navmesh and navmesh.GetNavAreaByID ) then return pts end
+	local out = {}
+	for i, point in ipairs( pts ) do out[ i ] = point end
+	for i = 1, #pts - 1 do
+		local cur = pts[ i ]
+		local prev = pts[ i - 1 ]
+		local nextPoint = pts[ i + 1 ]
+		local level = math.abs( nextPoint.z - cur.z ) <= 24 and ( not prev or math.abs( cur.z - prev.z ) <= 24 )
+		local plain = not ( jumps and ( jumps[ i ] or jumps[ i + 1 ] ) )
+		local id = ids and ids[ i ]
+		if level and plain and id then
+			local okArea, area = pcall( navmesh.GetNavAreaByID, id )
+			if okArea and area then
+				local from = prev or cur
+				local dir = Vector( nextPoint.x - from.x, nextPoint.y - from.y, 0 )
+				local len = dir:Length()
+				if len > 1 then
+					local sideX, sideY = -dir.y / len, dir.x / len
+					local okSize, sizeX, sizeY = pcall( function() return area:GetSizeX(), area:GetSizeY() end )
+					if okSize and sizeX and sizeY then
+						local reachX = math.abs( sideX ) > 0.001 and ( sizeX * 0.5 / math.abs( sideX ) ) or math.huge
+						local reachY = math.abs( sideY ) > 0.001 and ( sizeY * 0.5 / math.abs( sideY ) ) or math.huge
+						local offset = math.min( math.min( reachX, reachY ) * LANE_AREA_SHARE, LANE_MAX_OFFSET ) * lane
+						if math.abs( offset ) >= LANE_MIN_OFFSET then
+							local shifted = Vector( cur.x + sideX * offset, cur.y + sideY * offset, cur.z )
+							if area.GetZ then
+								local okZ, z = pcall( area.GetZ, area, shifted )
+								if okZ and type( z ) == "number" then shifted.z = z end
+							end
+							out[ i ] = shifted
+						end
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
 function CON.Bots.UpdatePath( ply, state, targetOverride )
 	local cp = targetOverride or state.goalEnt
 	if not IsValid( cp ) then
@@ -1214,6 +1279,7 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 			for i, point in ipairs( cached.pts ) do state.path[ i ] = point end
 			for i, id in ipairs( cached.ids ) do state.pathAreaIds[ i ] = id end
 			for i, jump in ipairs( cached.jumps ) do state.pathJumps[ i ] = jump end
+			state.path = CON.Bots.SpreadPath( state, state.path, state.pathAreaIds, state.pathJumps )
 			local first = state.path[ 1 ]
 			local start = ply:GetPos()
 			state.pathJumps[ 1 ] = ( first.z - start.z > 24 )
@@ -1249,7 +1315,7 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 					table.insert( ids, endId )
 					table.insert( jumps, false )
 
-					state.path = pts
+					state.path = CON.Bots.SpreadPath( state, pts, ids, jumps )
 					state.pathAreaIds = ids
 					state.pathJumps = jumps
 					state.pathIdent, state.pathGoal, state.pathStartId = goalIdent, cp, startId
@@ -1405,6 +1471,8 @@ local function clearKitState( state )
 	state.kitUseSecondary = nil
 	state.kitConsumable = nil
 	state.kitThrowSpeed = nil
+	state.kitReach = nil
+	state.kitPulse = nil
 end
 
 -- Gravity as the projectile will actually feel it. Tests and early boot may
@@ -1455,6 +1523,8 @@ local function startKitUse( ply, state, wepClass, action, duration, opts )
 	state.kitUseSecondary = opts.useSecondary or false
 	state.kitConsumable = opts.consumable or false
 	state.kitThrowSpeed = opts.throwSpeed
+	state.kitReach = opts.reach
+	state.kitPulse = nil
 	state.kitSwapAt = CurTime() + duration
 	return true
 end
@@ -1533,6 +1603,29 @@ local function friendlyNearPosition( ply, pos, radius )
 		end
 	end
 	return false
+end
+
+-- Distance at which a bot stops walking toward its patient. The sandbox
+-- medical kit traces only HealRange (64) units from the eyes, so the old
+-- 145 unit stop left every heal out of reach and the bot stood there
+-- holding the trigger. The Contention kit reaches 220 units.
+local HEAL_REACH = {
+	weapon_medkit = 40,
+	contention_medkit = 140,
+}
+
+-- The sandbox medical kit refuses a heal (and only plays its deny sound)
+-- when its charge is below the amount the patient needs, up to 20 points.
+-- Only start a heal the kit can perform; the charge regenerates over time.
+local function medkitCharged( ply, medWep, patient )
+	if medWep ~= "weapon_medkit" then return true end
+	local wep = ply.GetWeapon and ply:GetWeapon( medWep )
+	if not ( IsValid( wep ) and wep.Clip1 ) then return true end
+	local need = 20
+	if IsValid( patient ) and patient.Health and patient.GetMaxHealth then
+		need = math.min( need, math.max( patient:GetMaxHealth() - patient:Health(), 1 ) )
+	end
+	return wep:Clip1() >= need
 end
 
 local function lowOnReserveAmmo( ply )
@@ -1614,17 +1707,20 @@ function CON.Bots.UpdateGadgets( ply, state )
 	if not closeThreat and ( ply:HasWeapon( "weapon_medkit" ) or ply:HasWeapon( "contention_medkit" ) ) then
 		local medWep = ply:HasWeapon( "weapon_medkit" ) and "weapon_medkit" or "contention_medkit"
 		local patient = findWoundedTeammate( ply, 300 )
-		if IsValid( patient ) then
-			if startKitUse( ply, state, medWep, "heal_beam", 4.5, {
+		local charged = medkitCharged( ply, medWep, patient )
+		if IsValid( patient ) and charged then
+			if startKitUse( ply, state, medWep, "heal_beam", 6.0, {
 				target = patient,
 				moveTarget = patient:GetPos(),
+				reach = HEAL_REACH[ medWep ],
 				aimPos = patient.WorldSpaceCenter and patient:WorldSpaceCenter() or ( patient:GetPos() + Vector( 0, 0, 40 ) ),
 			} ) then
 				if CON.VoiceEvent then CON.VoiceEvent( ply, "heal" ) end
 				CON.Bots.Callout( ply, "heal", "Healing " .. ( patient.Nick and patient:Nick() or "teammate" ) .. "!", true )
 				return
 			end
-		elseif ( ply:Health() or 100 ) <= ( ply:GetMaxHealth() or 100 ) * 0.55 and not IsValid( target ) then
+		elseif not IsValid( patient ) and medWep == "weapon_medkit" and medkitCharged( ply, medWep, ply )
+			and ( ply:Health() or 100 ) <= ( ply:GetMaxHealth() or 100 ) * 0.55 and not IsValid( target ) then
 			if startKitUse( ply, state, medWep, "heal_beam", 3.5, {
 				target = ply,
 				aimPos = pos + Vector( 0, 0, 36 ),
@@ -1913,6 +2009,17 @@ hook.Add( "PostEntityTakeDamage", "contention_bot_damage_react", function( victi
 	end
 end )
 
+-- Scripted weapons (SWEPs) with a non-automatic attack need a fresh press per
+-- shot: the medical kit, the ammunition pack, the beacon and turret kits.
+-- Engine weapons such as the frag grenade read the held button, and the
+-- grenade throws on release, so those keep the button held.
+function CON.Bots.KitNeedsTap( wep, secondary )
+	if not IsValid( wep ) then return false end
+	if not ( wep.IsScripted and wep:IsScripted() ) then return false end
+	local attack = secondary and wep.Secondary or wep.Primary
+	return not ( type( attack ) == "table" and attack.Automatic )
+end
+
 -- Per-command driving -------------------------------------------------------
 function CON.Bots.Drive( ply, cmd )
 	local state = CON.Bots.bots[ ply ]
@@ -2025,7 +2132,7 @@ function CON.Bots.Drive( ply, cmd )
 		jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
 	end
 	if state.kitMoveTarget and ( state.kitAction == "heal_beam" or state.kitAction == "weld_beam" ) then
-		if pos:Distance( state.kitMoveTarget ) > 145 then
+		if pos:Distance( state.kitMoveTarget ) > ( state.kitReach or 145 ) then
 			moveTarget = state.kitMoveTarget
 			arrived = false
 		else
@@ -2183,7 +2290,15 @@ function CON.Bots.Drive( ply, cmd )
 	if IsValid( wep ) then
 		if state.fireKit then
 			local kitBtn = ( state.kitUseSecondary and IN_ATTACK2 ) and IN_ATTACK2 or IN_ATTACK
-			cmd:SetButtons( bit.bor( cmd:GetButtons(), kitBtn ) )
+			-- A semi-automatic scripted weapon fires once per press. A held
+			-- button pressed before the switch or the deploy delay ended
+			-- never fires, so tap it instead: down one command, up the next.
+			local press = true
+			if CON.Bots.KitNeedsTap( wep, state.kitUseSecondary ) then
+				state.kitPulse = not state.kitPulse
+				press = state.kitPulse
+			end
+			if press then cmd:SetButtons( bit.bor( cmd:GetButtons(), kitBtn ) ) end
 		else
 			local clip = wep:Clip1()
 			if clip >= 0 and clip <= 0 then
