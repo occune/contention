@@ -56,8 +56,8 @@ For reproducibility, record these values: the Garry's Mod build, the Contention 
 ## Interpret the Results
 
 - A high **behavior** maximum indicates occasional expensive target scans or route refreshes. Compare it with the average before you optimize.
-- A high **StartCommand** cost indicates expensive movement or aim logic for each command. The mode calls this path more frequently than the 0.25-second behavior pass.
-- High **A*** time with a high expansion count supports an investigation of the open-set implementation or the search work limit. High A* time with a low expansion count indicates expensive navigation mesh calls.
+- A high **StartCommand** cost indicates expensive movement or aim logic for each command. The mode calls this path more frequently than the behavior pass, which runs every 0.25 seconds for a bot in contact and every 0.33 seconds for a calm bot.
+- High **A*** time with a high expansion count supports an investigation of the open-set implementation or the search work limit. A search stops after 6000 expanded areas and the bot uses direct steering for a moment; such a search counts as failed. High A* time with a low expansion count indicates expensive navigation mesh calls.
 - Many **routeCacheHits** and few A* calls show that route sharing is effective.
 - Repeated **directFallbacks** mean that bots navigate by direct steering and do not follow a navigation mesh route. A low A* cost is not useful when pathfinding fails.
 - Do not infer a universal pass or fail threshold from one map. Establish a baseline on the target server hardware. Compare equivalent runs.

@@ -44,6 +44,8 @@ Bots select capture points and respawn automatically. They use navigation mesh r
 
 Bot-only squads follow a team plan. While enemy capture points remain, squads spread across those points instead of stacking on one. A threatened owned point draws one squad to counterattack while the rest keep pressing. An attacking squad splits into a support-by-fire element and a maneuver element; the elements swap roles every few seconds so each bounds under the other's fire. After a capture, bots leave the secured point and move to the next objective. If the team owns every capture point, part of the team garrisons and the rest patrols between owned points. Support and defending bots crouch only in short bursts when under fire at range; attacking bots stay on their feet.
 
+Bots keep their distance from teammates and step out of a teammate's line of fire. One medic heals a wounded teammate at a time. The medic stands at the patient's side, not in front of him and not in a crowd around him. A badly hurt bot without a medical kit falls back to the nearest medic. Sniper bots spread out: each takes its own perch away from the other snipers on its team, and a sniper that takes a hit on its perch moves to a new one. Bots route around places where teammates died recently, run from live grenades, take a moment to react to a new enemy, look toward the last known threat, and scan the approaches while they hold a position.
+
 ## Round Flow
 
 - `con_restart` ends the current round and returns to the waiting state. It does not bypass the player minimum: the ten-second countdown and start presentation run once both teams field `con_quota` players. Every round start respawns all dead players and resets the map (props, doors and debris) with `game.CleanUpMap()`.

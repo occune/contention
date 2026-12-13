@@ -11,6 +11,12 @@ CON.Bots.pendingClass = "assault"
 CON.Bots.pendingPrim = nil
 CON.Bots.pendingGadget = nil
 
+-- Squared distance on plain coordinates (works on any vector-like value).
+local function dist2( a, b )
+	local dx, dy, dz = a.x - b.x, a.y - b.y, a.z - b.z
+	return dx * dx + dy * dy + dz * dz
+end
+
 local botProfile = CreateConVar( "con_bot_profile", "0", FCVAR_ARCHIVE,
 	"Log bot AI, command-driving and navmesh pathfinding timings", 0, 1 )
 local botProfileInterval = CreateConVar( "con_bot_profile_interval", "10", FCVAR_ARCHIVE,
@@ -766,14 +772,17 @@ function CON.Bots.GoalPoint( ply, state )
 	local points = CON.GetCapturePoints and CON.GetCapturePoints() or {}
 	local friendlyNear = {}
 	local captureRadius = CON.GetConfig and CON.GetConfig( "CaptureRadius", 300 ) or 300
-	if player and player.GetAll then
-		for _, mate in ipairs( player.GetAll() ) do
-			if IsValid( mate ) and mate ~= ply and mate.Alive and mate:Alive() and mate:Team() == myTeam then
-				local mPos = mate:GetPos()
-				for _, cp in ipairs( points ) do
-					if IsValid( cp ) and mPos:Distance( cp:GetPos() ) < captureRadius * 1.4 then
-						friendlyNear[ cp ] = ( friendlyNear[ cp ] or 0 ) + 1
-					end
+	local nearR2 = ( captureRadius * 1.4 ) * ( captureRadius * 1.4 )
+	local cpPos = {}
+	for i, cp in ipairs( points ) do
+		if IsValid( cp ) then cpPos[ i ] = cp:GetPos() end
+	end
+	for _, entry in ipairs( CON.Bots.TeamSnapshot( myTeam ) ) do
+		if entry.ply ~= ply then
+			local mPos = entry.pos
+			for i, cp in ipairs( points ) do
+				if cpPos[ i ] and dist2( mPos, cpPos[ i ] ) < nearR2 then
+					friendlyNear[ cp ] = ( friendlyNear[ cp ] or 0 ) + 1
 				end
 			end
 		end
@@ -781,11 +790,26 @@ function CON.Bots.GoalPoint( ply, state )
 
 	local classId = ply.conClass or "assault"
 
+	-- Snipers spread over the objectives (build 248 report: the snipers of a
+	-- team bunched up). Every other sniper bot already overwatching a point
+	-- makes it less attractive to the next one.
+	local snipersOn = nil
+	if classId == "sniper" then
+		snipersOn = {}
+		for other, st in pairs( CON.Bots.bots ) do
+			if other ~= ply and st.isSniper and IsValid( st.goalEnt ) and IsValid( other )
+				and other.Team and other:Team() == myTeam then
+				snipersOn[ st.goalEnt ] = ( snipersOn[ st.goalEnt ] or 0 ) + 1
+			end
+		end
+	end
+
 	for _, cp in ipairs( points ) do
 		if IsValid( cp ) then
 			local owner = cp:GetNWInt( "con_owner", 0 )
 			local progress = cp:GetNWFloat( "con_progress", 0 )
 			local score = cp:GetPos():Distance( pos ) + ( friendlyNear[ cp ] or 0 ) * 280
+				+ ( snipersOn and ( snipersOn[ cp ] or 0 ) * 650 or 0 )
 
 			local hold = owner == myTeam and progress <= 0
 			if owner == myTeam and progress > 0 then
@@ -904,17 +928,130 @@ function CON.Bots.NPCList()
 	return npcList
 end
 
--- Squared distance on plain coordinates (works on any vector-like value).
-local function dist2( a, b )
-	local dx, dy, dz = a.x - b.x, a.y - b.y, a.z - b.z
-	return dx * dx + dy * dy + dz * dz
-end
 function CON.Bots.InvalidateNPCList() npcListAt = -math.huge end
 
+-- Team snapshot (build 248 performance pass). Separation, line-of-fire
+-- clearance, objective crowding, the medic search and the sniper spacing all
+-- need "where are my living teammates". One pass over the player list is
+-- shared for SNAPSHOT_TICKS server ticks instead of every bot walking
+-- player.GetAll() and calling Alive/Team/GetPos on everyone several times a
+-- think. Outside the engine (the offline tests) there is no tick counter and
+-- the snapshot is rebuilt on every call, so a mocked move is never stale.
+local SNAPSHOT_TICKS = 4
+local teamSnapshot = { tick = nil, byTeam = {} }
+function CON.Bots.TeamSnapshot( teamId )
+	local tick = engine and engine.TickCount and engine.TickCount() or nil
+	local cached = teamSnapshot.tick
+	if not ( tick and cached and tick >= cached and tick - cached < SNAPSHOT_TICKS ) then
+		local byTeam = {}
+		for _, p in ipairs( player.GetAll() ) do
+			if IsValid( p ) and p.Alive and p:Alive() and p.Team and p.GetPos then
+				local t = p:Team()
+				local list = byTeam[ t ]
+				if not list then
+					list = {}
+					byTeam[ t ] = list
+				end
+				list[ #list + 1 ] = { ply = p, pos = p:GetPos() }
+			end
+		end
+		teamSnapshot = { tick = tick, byTeam = byTeam }
+	end
+	return teamSnapshot.byTeam[ teamId ] or {}
+end
+
+-- Personal space (build 248 report: medics and teammates surrounded a
+-- wounded friendly and blocked both his view and his movement). Each think a
+-- bot sums two pushes and the drive blends them into its walk direction:
+--  * separation: every living teammate closer than SEPARATION_RADIUS pushes
+--    the bot away, harder the closer he is. Two bots on exactly the same spot
+--    split by entity index so they do not mirror each other forever.
+--  * line of fire: a teammate who is shooting (a bot with a target, or a human
+--    looking that way) owns the lane between his eyes and his aim point. A
+--    bot standing inside LINE_OF_FIRE_WIDTH of that lane steps sideways out
+--    of it, so friendlies stop body-blocking each other's shots.
+-- Medic and patient are exempt from each other's separation push: the
+-- medic has to stand next to him, and the patient must not drift away.
+local SEPARATION_RADIUS = 84
+local LINE_OF_FIRE_WIDTH = 46
+local LINE_OF_FIRE_RANGE = 900
+local HUMAN_LINE_RANGE = 520
+function CON.Bots.PersonalSpace( ply, state )
+	if not ( ply.GetPos and ply.Team ) then return nil end
+	local pos = ply:GetPos()
+	local sx, sy = 0, 0
+	local exempt = state and state.kitTarget
+	local selfIndex = ply.EntIndex and ply:EntIndex() or 1
+	for _, entry in ipairs( CON.Bots.TeamSnapshot( ply:Team() ) ) do
+		local mate = entry.ply
+		if mate ~= ply then
+			local mp = entry.pos
+			local dx, dy = pos.x - mp.x, pos.y - mp.y
+			local d2 = dx * dx + dy * dy
+			local sameFloor = math.abs( pos.z - mp.z ) < 72
+			local mateState = CON.Bots.bots[ mate ]
+			local healingMe = mateState and mateState.kitAction == "heal_beam" and mateState.kitTarget == ply
+			if sameFloor and mate ~= exempt and not healingMe and d2 < SEPARATION_RADIUS * SEPARATION_RADIUS then
+				local d = math.sqrt( d2 )
+				if d < 1 then
+					local a = ( selfIndex * 2.399963 ) % ( math.pi * 2 )
+					dx, dy, d = math.cos( a ), math.sin( a ), 1
+				end
+				local w = 1 - d / SEPARATION_RADIUS
+				sx, sy = sx + dx / d * w, sy + dy / d * w
+			end
+			if sameFloor and d2 < LINE_OF_FIRE_RANGE * LINE_OF_FIRE_RANGE then
+				local aimX, aimY, reach = nil, nil, nil
+				if mateState then
+					if IsValid( mateState.target ) then
+						local tp = targetPosition( mateState.target )
+						aimX, aimY = tp.x - mp.x, tp.y - mp.y
+						reach = math.sqrt( aimX * aimX + aimY * aimY )
+					end
+				elseif mate.IsBot and not mate:IsBot() and mate.EyeAngles
+					and d2 < HUMAN_LINE_RANGE * HUMAN_LINE_RANGE then
+					local fwd = mate:EyeAngles():Forward()
+					aimX, aimY, reach = fwd.x, fwd.y, HUMAN_LINE_RANGE
+					local flat = math.sqrt( aimX * aimX + aimY * aimY )
+					if flat > 0.01 then aimX, aimY = aimX / flat * reach, aimY / flat * reach else reach = nil end
+				end
+				if reach and reach > 1 then
+					local ux, uy = aimX / reach, aimY / reach
+					local rx, ry = pos.x - mp.x, pos.y - mp.y
+					local along = rx * ux + ry * uy
+					if along > 24 and along < reach then
+						local perp = rx * -uy + ry * ux
+						if math.abs( perp ) < LINE_OF_FIRE_WIDTH then
+							local sign = perp >= 0 and 1 or -1
+							local w = 1.4 * ( 1 - math.abs( perp ) / LINE_OF_FIRE_WIDTH ) + 0.3
+							sx, sy = sx + -uy * sign * w, sy + ux * sign * w
+						end
+					end
+				end
+			end
+		end
+	end
+	local len2 = sx * sx + sy * sy
+	if len2 < 0.0025 then return nil end
+	local len = math.sqrt( len2 )
+	local scale = math.min( len, 1.5 ) / len
+	return Vector( sx * scale, sy * scale, 0 )
+end
+
+-- Target search (build 248): candidates are scored first with cheap math
+-- and only the best MAX_SIGHT_TRACES of them are traced, nearest score first.
+-- The old loop traced every candidate that beat the running best, which in
+-- a 24-versus-24 firefight cost a dozen traces per bot per think. The current
+-- target gets a small stickiness bonus so a bot does not flick between two
+-- enemies at similar range every think.
+local MAX_SIGHT_TRACES = 4
+local TARGET_STICKINESS = 0.85
 function CON.Bots.FindTarget( ply )
 	local eye = ply:EyePos()
-	local best, bestScore = nil, math.huge
 	local hasRpg = hasLoadedRPG( ply )
+	local botState = CON.Bots.bots[ ply ]
+	local current = botState and botState.target
+	local candidates = {}
 
 	local function consider( target, limit, weight )
 		if not IsValid( target ) or target == ply then return end
@@ -949,15 +1086,22 @@ function CON.Bots.FindTarget( ply )
 			score = score * 0.85
 		end
 
-		if score < bestScore and canSee( ply, target, pos ) then
-			best, bestScore = target, score
-		end
+		if target == current then score = score * TARGET_STICKINESS end
+		candidates[ #candidates + 1 ] = { target = target, score = score, pos = pos }
 	end
 
 	for _, target in ipairs( player.GetAll() ) do consider( target, 2200, 1 ) end
 	for veh in pairs( CON.Vehicles.Live ) do consider( veh, 1400, 1 ) end
 	for _, target in ipairs( CON.Bots.NPCList() ) do consider( target, 2200, 0.95 ) end
-	return best
+	if #candidates == 0 then return nil end
+	if #candidates > 1 then
+		table.sort( candidates, function( a, b ) return a.score < b.score end )
+	end
+	for i = 1, math.min( #candidates, MAX_SIGHT_TRACES ) do
+		local c = candidates[ i ]
+		if canSee( ply, c.target, c.pos ) then return c.target end
+	end
+	return nil
 end
 
 -- Navmesh pathing ------------------------------------------------------------
@@ -971,11 +1115,16 @@ local function validNavArea( a )
 	return a, id
 end
 
+-- Ladder links are keyed by the source area's id (build 248). A nav area
+-- reached through GetAdjacentAreas is not guaranteed to be the same Lua
+-- object as the one GetAllNavAreas returned, so an object key could miss.
 local function pushLink( dict, from, to )
 	if from == nil or to == nil or from == to then return end
-	local list = dict[ from ] or {}
+	local okId, fromId = pcall( from.GetID, from )
+	if not okId or fromId == nil then return end
+	local list = dict[ fromId ] or {}
 	table.insert( list, to )
-	dict[ from ] = list
+	dict[ fromId ] = list
 end
 
 function CON.Bots.BuildLadders()
@@ -1022,11 +1171,119 @@ function CON.Bots.BuildLadders()
 	if not ok then LADDER_FAILED = true print( "[Contention] nav ladder indexing skipped: " .. tostring( err ) ) end
 end
 
+-- Nav area cache (build 248 performance pass). The navmesh does not change
+-- during a round, but every A* expansion used to call GetCenter (a new
+-- Vector) and GetAdjacentAreas (a new table) on each area it touched, and
+-- searched the same corridors again for every bot. Each area's id, center
+-- and neighbour list are now read once and kept until the mesh reloads.
+-- The search is keyed by area id rather than by the Lua area object, which
+-- the engine is free to hand out fresh for the same area.
+local navInfoCache = {}
+function CON.Bots.ResetNavCache() navInfoCache = {} end
+
+local function navInfo( area )
+	if area == nil then return nil end
+	local okId, id = pcall( area.GetID, area )
+	if not okId or id == nil then return nil end
+	local info = navInfoCache[ id ]
+	if not info then
+		local okC, center = pcall( area.GetCenter, area )
+		if not okC or not center then return nil end
+		info = { id = id, area = area, center = center }
+		navInfoCache[ id ] = info
+	end
+	return info
+end
+
+local function navLinks( info )
+	local links = info.links
+	if links then return links end
+	links = {}
+	local okAdj, adjacent = pcall( info.area.GetAdjacentAreas, info.area )
+	for _, nb in ipairs( okAdj and adjacent or {} ) do
+		local nbInfo = navInfo( nb )
+		if nbInfo then links[ #links + 1 ] = nbInfo end
+	end
+	info.links = links
+	return links
+end
+
 hook.Add( "OnNavMeshLoad", "contention_bots_nav_ladders", function()
+	CON.Bots.ResetNavCache()
 	CON.Bots.BuildLadders()
 end )
 
-function CON.Bots.NavPath( from, to, goalPos, bans )
+-- Danger map (build 248 pathfinding): where a teammate died recently, the
+-- route planner adds DANGER_COST to that area (half to its neighbours) for
+-- DANGER_SECONDS, fading out over that time. Bots then prefer a parallel
+-- corridor over walking single file into the same killzone, but still take
+-- the dangerous way when it is much shorter or the only one. The goal area
+-- is never penalised. The route cache key carries a per-team epoch that
+-- advances at most every DANGER_EPOCH_SECONDS, so shared routes are rebuilt
+-- when the map of danger changes without discarding the cache on every kill.
+local DANGER_COST = 900
+local DANGER_SECONDS = 30
+local DANGER_EPOCH_SECONDS = 5
+CON.Bots.Danger = CON.Bots.Danger or {}
+local dangerEpoch, dangerEpochAt, dangerDirty = {}, {}, {}
+
+function CON.Bots.MarkDanger( teamId, pos )
+	if not ( teamId and pos and navmesh and navmesh.GetNavArea ) then return end
+	local okA, area = pcall( navmesh.GetNavArea, pos + Vector( 0, 0, 8 ), 120 )
+	local info = okA and navInfo( area ) or nil
+	if not info then return end
+	local map = CON.Bots.Danger[ teamId ] or {}
+	CON.Bots.Danger[ teamId ] = map
+	local now = CurTime()
+	local expires = now + DANGER_SECONDS
+	local function mark( id, cost )
+		local entry = map[ id ]
+		if entry and entry.expires > now then
+			entry.cost = math.min( entry.cost + cost, DANGER_COST * 2 )
+			entry.expires = expires
+		else
+			map[ id ] = { cost = cost, expires = expires }
+		end
+	end
+	mark( info.id, DANGER_COST )
+	for _, nb in ipairs( navLinks( info ) ) do mark( nb.id, DANGER_COST * 0.5 ) end
+	dangerDirty[ teamId ] = true
+end
+
+function CON.Bots.DangerEpoch( teamId )
+	local now = CurTime()
+	if dangerDirty[ teamId ] and now - ( dangerEpochAt[ teamId ] or -math.huge ) >= DANGER_EPOCH_SECONDS then
+		dangerEpoch[ teamId ] = ( dangerEpoch[ teamId ] or 0 ) + 1
+		dangerEpochAt[ teamId ] = now
+		dangerDirty[ teamId ] = nil
+		local map = CON.Bots.Danger[ teamId ]
+		if map then
+			for id, entry in pairs( map ) do
+				if entry.expires <= now then map[ id ] = nil end
+			end
+		end
+	end
+	return dangerEpoch[ teamId ] or 0
+end
+
+hook.Add( "PlayerDeath", "contention_bot_danger", function( victim )
+	if not ( IsValid( victim ) and victim.Team and victim.GetPos ) then return end
+	local teamId = victim:Team()
+	if not CON.IsCombatTeam( teamId ) then return end
+	CON.Bots.MarkDanger( teamId, victim:GetPos() )
+end )
+
+hook.Add( "ContentionRoundStart", "contention_bot_danger_reset", function()
+	CON.Bots.Danger = {}
+	dangerEpoch, dangerEpochAt, dangerDirty = {}, {}, {}
+end )
+
+-- A search that expands more areas than this gives up and the bot walks
+-- the direct fallback line for a moment. It bounds the worst frame on a
+-- huge mesh with an unreachable goal.
+local NAV_MAX_EXPANSIONS = 6000
+
+function CON.Bots.NavPath( from, to, goalPos, bans, danger )
 	local profileStarted = botProfileClock()
 	local expanded = 0
 	local function finish( route )
@@ -1037,10 +1294,14 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 	if not from or not to or not goalPos then return finish( nil ) end
 	if from == to then return finish( {} ) end
 	if LADDER == nil then CON.Bots.BuildLadders() end
+	local fromInfo, toInfo = navInfo( from ), navInfo( to )
+	if not fromInfo or not toInfo then return finish( nil ) end
+	if fromInfo.id == toInfo.id then return finish( {} ) end
+	local toId = toInfo.id
 
-	local open = { { area = from, f = 0 } }
-	local openIdx = { [ from ] = 1 }
-	local gScore = { [ from ] = 0 }
+	local open = { { info = fromInfo, f = 0 } }
+	local openIdx = { [ fromInfo.id ] = 1 }
+	local gScore = { [ fromInfo.id ] = 0 }
 	local closed = {}
 	local parent = {}
 	local nowSearch = CurTime()
@@ -1050,8 +1311,8 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 			local p = math.floor( i * 0.5 )
 			if open[ i ].f >= open[ p ].f then break end
 			open[ i ], open[ p ] = open[ p ], open[ i ]
-			openIdx[ open[ i ].area ] = i
-			openIdx[ open[ p ].area ] = p
+			openIdx[ open[ i ].info.id ] = i
+			openIdx[ open[ p ].info.id ] = p
 			i = p
 		end
 	end
@@ -1059,14 +1320,14 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 	local function popMin()
 		local top = open[ 1 ]
 		local n = #open
-		openIdx[ top.area ] = nil
+		openIdx[ top.info.id ] = nil
 		if n == 1 then
 			open[ 1 ] = nil
 			return top
 		end
 		open[ 1 ] = open[ n ]
 		open[ n ] = nil
-		openIdx[ open[ 1 ].area ] = 1
+		openIdx[ open[ 1 ].info.id ] = 1
 		local i = 1
 		n = n - 1
 		while true do
@@ -1076,8 +1337,8 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 			if r <= n and open[ r ].f < open[ best ].f then best = r end
 			if best == i then break end
 			open[ i ], open[ best ] = open[ best ], open[ i ]
-			openIdx[ open[ i ].area ] = i
-			openIdx[ open[ best ].area ] = best
+			openIdx[ open[ i ].info.id ] = i
+			openIdx[ open[ best ].info.id ] = best
 			i = best
 		end
 		return top
@@ -1085,33 +1346,34 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 
 	while #open > 0 do
 		local node = popMin()
-		local cur = node.area
+		local cur = node.info
+		local curId = cur.id
 		expanded = expanded + 1
-		if cur == to then
+		if curId == toId then
 			local out = {}
-			local n = to
-			while n and n ~= from do
-				table.insert( out, n )
-				n = parent[ n ]
+			local n = cur
+			while n and n.id ~= fromInfo.id do
+				out[ #out + 1 ] = n.area
+				n = parent[ n.id ]
 			end
 			local rev = {}
-			for i = #out, 1, -1 do table.insert( rev, out[ i ] ) end
+			for i = #out, 1, -1 do rev[ #rev + 1 ] = out[ i ] end
 			return finish( rev )
 		end
-		closed[ cur ] = true
+		if expanded > NAV_MAX_EXPANSIONS then return finish( nil ) end
+		closed[ curId ] = true
 
-		local curG = gScore[ cur ] or 0
-		local curPos = cur:GetCenter()
-		local curId = cur.GetID and cur:GetID() or nil
+		local curG = gScore[ curId ] or 0
+		local curPos = cur.center
 		local function relax( nb, viaLadder )
-			if nb == nil or closed[ nb ] then return end
-			local aId = nb.GetID and nb:GetID() or nil
-			if aId == nil then return end
-			if bans and curId then
+			if nb == nil then return end
+			local aId = nb.id
+			if closed[ aId ] then return end
+			if bans then
 				local exp = bans[ curId .. ">" .. aId ]
 				if exp and exp > nowSearch then return end
 			end
-			local aPos = nb:GetCenter()
+			local aPos = nb.center
 			local dx, dy = aPos.x - curPos.x, aPos.y - curPos.y
 			if not viaLadder
 				and ( aPos.z - curPos.z ) > 40
@@ -1119,35 +1381,41 @@ function CON.Bots.NavPath( from, to, goalPos, bans )
 				return
 			end
 			local g = curG + curPos:Distance( aPos )
-			local oldG = gScore[ nb ]
+			if danger and aId ~= toId then
+				local entry = danger[ aId ]
+				if entry and entry.expires > nowSearch then
+					g = g + entry.cost * math.min( 1, ( entry.expires - nowSearch ) / DANGER_SECONDS )
+				end
+			end
+			local oldG = gScore[ aId ]
 			if oldG == nil or g < oldG then
-				gScore[ nb ] = g
-				parent[ nb ] = cur
+				gScore[ aId ] = g
+				parent[ aId ] = cur
 				local f = g + aPos:Distance( goalPos )
-				local idx = openIdx[ nb ]
+				local idx = openIdx[ aId ]
 				if idx then
 					open[ idx ].f = f
 					siftUp( idx )
 				else
 					local newIdx = #open + 1
-					open[ newIdx ] = { area = nb, f = f }
-					openIdx[ nb ] = newIdx
+					open[ newIdx ] = { info = nb, f = f }
+					openIdx[ aId ] = newIdx
 					siftUp( newIdx )
 				end
 			end
 		end
 
-		for _, nb in ipairs( cur:GetAdjacentAreas() ) do
+		for _, nb in ipairs( navLinks( cur ) ) do
 			relax( nb )
 		end
 		if LADDER and not LADDER_FAILED then
-			local upList = LADDER.up[ cur ]
+			local upList = LADDER.up[ curId ]
 			if upList then
-				for _, nb in ipairs( upList ) do relax( nb, true ) end
+				for _, nb in ipairs( upList ) do relax( navInfo( nb ), true ) end
 			end
-			local downList = LADDER.down[ cur ]
+			local downList = LADDER.down[ curId ]
 			if downList then
-				for _, nb in ipairs( downList ) do relax( nb, true ) end
+				for _, nb in ipairs( downList ) do relax( navInfo( nb ), true ) end
 			end
 		end
 	end
@@ -1308,7 +1576,11 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 		if not endArea then
 			endArea, endId = validNavArea( navmesh.GetNearestNavArea( goal, true ) )
 		end
+		-- Routes are shared per team: the danger map is team specific.
+		local teamId = ply.Team and ply:Team() or 0
+		local danger = CON.Bots.Danger[ teamId ]
 		local cacheKey = startId .. ">" .. tostring( endId ) .. ">" .. goalIdent
+			.. ">" .. tostring( teamId ) .. ":" .. CON.Bots.DangerEpoch( teamId )
 		local cached = endId and ( not bans ) and CON.Bots.RouteCache[ cacheKey ] or nil
 		if cached then
 			if botProfileClock() then botProfileStats.cacheHits = botProfileStats.cacheHits + 1 end
@@ -1329,7 +1601,7 @@ function CON.Bots.UpdatePath( ply, state, targetOverride )
 		end
 
 		if endArea then
-			local route = CON.Bots.NavPath( startArea, endArea, goal, state.edgeBans )
+			local route = CON.Bots.NavPath( startArea, endArea, goal, state.edgeBans, danger )
 			if route and #route > 0 then
 				local pts, ids, jumps = {}, {}, {}
 				local prev = ply:GetPos()
@@ -1389,12 +1661,45 @@ end
 
 -- Sniper overwatch (build 247 report: sniper bots took the danger head on).
 -- A sniper does not walk onto the objective. It picks a perch on the navmesh
--- PERCH_MIN..PERCH_MAX units back from the point, on its own side, with a
--- clear line of sight to the point, and fights from there. The perch is kept
--- until the objective changes or PERCH_TTL runs out.
-local PERCH_DISTANCES = { 1250, 1000, 1550 }
-local PERCH_YAWS = { 0, 28, -28, 55, -55 }
-local PERCH_TTL = 40
+-- 800..1550 units back from the point, on its own side, with a clear line of
+-- sight to the point, and fights from there.
+--
+-- Build 248 report: the snipers of a team all picked the same perch, since
+-- they all searched the same candidate list from the same side of the same
+-- point. Now:
+--  * a candidate closer than PERCH_SPACING to a perch another sniper of the
+--    team holds (or is walking to) is skipped, so snipers fan out along an
+--    arc around the objective;
+--  * the yaw sweep is mirrored for every other sniper, so two snipers start
+--    searching on opposite sides of the approach line;
+--  * when no candidate is spaced well enough, the one farthest from the
+--    other perches wins rather than the first one in the list;
+--  * a perch is kept for PERCH_TTL_MIN..PERCH_TTL_MAX seconds, and a sniper
+--    hit on his perch "burns" it: he relocates a second later to a perch at
+--    least PERCH_BURN_RADIUS away (shoot and scoot), so the enemy cannot
+--    keep a rifle pinned on one window;
+--  * a failed search retries after PERCH_RETRY seconds instead of the whole
+--    perch lifetime.
+local PERCH_DISTANCES = { 1250, 1000, 1550, 800 }
+local PERCH_YAWS = { 0, 30, -30, 60, -60, 90, -90 }
+local PERCH_TTL_MIN, PERCH_TTL_MAX = 28, 42
+local PERCH_RETRY = 6
+local PERCH_SPACING = 700
+local PERCH_BURN_RADIUS = 500
+CON.Bots.PERCH_SPACING = PERCH_SPACING
+
+-- Perches held by the other snipers of the bot's team.
+function CON.Bots.TeamPerches( ply )
+	local list = {}
+	local teamId = ply:Team()
+	for other, st in pairs( CON.Bots.bots ) do
+		if other ~= ply and st.perchPos and IsValid( other ) and other.Team and other:Team() == teamId
+			and ( not other.Alive or other:Alive() ) then
+			list[ #list + 1 ] = st.perchPos
+		end
+	end
+	return list
+end
 
 function CON.Bots.SniperPerch( ply, state, cp )
 	if not ( IsValid( cp ) and navmesh and navmesh.GetNearestNavArea ) then return nil end
@@ -1402,37 +1707,72 @@ function CON.Bots.SniperPerch( ply, state, cp )
 	if state.perchPoint == cp and now < ( state.perchUntil or 0 ) and now >= ( state.perchAt or 0 ) then
 		return state.perchPos
 	end
-	state.perchPoint, state.perchAt, state.perchUntil = cp, now, now + PERCH_TTL
+	local burned = state.perchBurned or state.perchPos
+	state.perchBurned = nil
+	state.perchPoint, state.perchAt = cp, now
+	state.perchUntil = now + math.Rand( PERCH_TTL_MIN, PERCH_TTL_MAX )
 	state.perchPos = nil
 
+	local others = CON.Bots.TeamPerches( ply )
 	local base = cp:GetPos()
 	local from = ply:GetPos()
-	local away = Vector( from.x - base.x, from.y - base.y, 0 )
-	if away:LengthSqr() < 1 then away = Vector( 1, 0, 0 ) end
-	away:Normalize()
-	local baseYaw = math.deg( math.atan2( away.y, away.x ) )
+	local ax, ay = from.x - base.x, from.y - base.y
+	if ax * ax + ay * ay < 1 then ax, ay = 1, 0 end
+	local baseYaw = math.deg( math.atan2( ay, ax ) )
+	local mirror = ( ( ply.EntIndex and ply:EntIndex() or 1 ) % 2 == 0 ) and -1 or 1
 	local eyeTarget = base + Vector( 0, 0, 48 )
+	local spacing2 = PERCH_SPACING * PERCH_SPACING
+	local burn2 = PERCH_BURN_RADIUS * PERCH_BURN_RADIUS
+	local fallback, fallbackGap = nil, -1
+
 	for _, dist in ipairs( PERCH_DISTANCES ) do
 		for _, yawOff in ipairs( PERCH_YAWS ) do
-			local yaw = math.rad( baseYaw + yawOff )
+			local yaw = math.rad( baseYaw + yawOff * mirror )
 			local cand = base + Vector( math.cos( yaw ) * dist, math.sin( yaw ) * dist, 0 )
 			local ok, area = pcall( navmesh.GetNearestNavArea, cand, false, 400 )
 			if ok and area then
 				local okC, spot = pcall( area.GetClosestPointOnArea, area, cand )
 				if not okC or not spot then spot = area:GetCenter() end
-				local tr = util.TraceLine( {
-					start = spot + Vector( 0, 0, 64 ),
-					endpos = eyeTarget,
-					mask = MASK_SOLID_BRUSHONLY,
-				} )
-				if not tr.Hit then
-					state.perchPos = spot
-					return spot
+				if not ( burned and dist2( spot, burned ) < burn2 ) then
+					local gap = math.huge
+					for _, other in ipairs( others ) do
+						gap = math.min( gap, dist2( spot, other ) )
+					end
+					-- Only trace a candidate that could still win.
+					if gap >= spacing2 or gap > fallbackGap then
+						local tr = util.TraceLine( {
+							start = spot + Vector( 0, 0, 64 ),
+							endpos = eyeTarget,
+							mask = MASK_SOLID_BRUSHONLY,
+						} )
+						if not tr.Hit then
+							if gap >= spacing2 then
+								state.perchPos = spot
+								return spot
+							end
+							fallback, fallbackGap = spot, gap
+						end
+					end
 				end
 			end
 		end
 	end
+	if fallback then
+		state.perchPos = fallback
+		return fallback
+	end
+	state.perchUntil = now + PERCH_RETRY
 	return nil
+end
+
+-- A sniper hit while on (or near) his perch moves to another one shortly.
+function CON.Bots.BurnPerch( ply, state )
+	if not ( state and state.isSniper and state.perchPos and ply.GetPos ) then return false end
+	if dist2( ply:GetPos(), state.perchPos ) > 220 * 220 then return false end
+	local now = CurTime()
+	state.perchBurned = state.perchPos
+	state.perchUntil = math.min( state.perchUntil or now, now + 1 )
+	return true
 end
 
 function CON.Bots.RingSlot( cp, entIndex )
@@ -1560,6 +1900,8 @@ local function clearKitState( state )
 	state.kitPulse = nil
 	state.kitHoldStart = nil
 	state.kitAmmoStart = nil
+	state.kitHpStart = nil
+	state.kitSlotRadius = nil
 end
 
 CON.Bots.FRAG_HOLD = 0.9
@@ -1625,24 +1967,130 @@ local function closeEnemyThreat( ply, target, range )
 	return ply:GetPos():Distance( targetPosition( target ) ) < range
 end
 
-local function findWoundedTeammate( ply, range )
-	if not ( player and player.GetAll ) then return nil end
-	local best, bestFrac = nil, 0.82
+-- Medic coordination (build 248 report: several medics converged on one
+-- wounded teammate, surrounded him and blocked his view and his movement).
+--  * Claims: a medic that starts a heal claims the patient. Other bots skip
+--    a claimed patient while the claiming medic is still beaming him, so one
+--    wounded soldier draws one medic. A claim dies with the medic's beam.
+--  * Crowding: a patient who already has two or more teammates within
+--    HEAL_CROWD_RADIUS is skipped unless he is close to death, so a medic
+--    never adds himself to a huddle.
+--  * Choice: the patient score mixes missing health with distance, so a
+--    medic picks the badly hurt soldier next to him before a slightly hurt
+--    one across the point.
+--  * Failed heals: a beam that ended without raising the patient's health
+--    (blocked trace, patient walked off) puts that patient on a short
+--    per-medic cooldown instead of retrying him every think.
+local HEAL_CLAIM_SECONDS = 7
+local HEAL_CROWD_RADIUS = 64
+local HEAL_SKIP_SECONDS = 6
+CON.Bots.healClaims = CON.Bots.healClaims or {}
+
+function CON.Bots.HealClaimedByOther( patient, ply )
+	local claim = CON.Bots.healClaims[ patient ]
+	if not claim or claim.medic == ply then return false end
+	local medic = claim.medic
+	local medicState = IsValid( medic ) and CON.Bots.bots[ medic ] or nil
+	if CurTime() >= claim.expires or not medicState
+		or ( medic.Alive and not medic:Alive() )
+		or medicState.kitAction ~= "heal_beam" or medicState.kitTarget ~= patient then
+		CON.Bots.healClaims[ patient ] = nil
+		return false
+	end
+	return true
+end
+
+function CON.Bots.ClaimHeal( patient, ply )
+	if not IsValid( patient ) or patient == ply then return end
+	CON.Bots.healClaims[ patient ] = { medic = ply, expires = CurTime() + HEAL_CLAIM_SECONDS }
+end
+
+local function healthFraction( ent )
+	local maxHp = ent.GetMaxHealth and ent:GetMaxHealth() or 100
+	return ( ent.Health and ent:Health() or maxHp ) / math.max( maxHp or 100, 1 )
+end
+
+local function findWoundedTeammate( ply, range, state )
+	local mates = CON.Bots.TeamSnapshot( ply:Team() )
+	local best, bestScore, bestFrac = nil, math.huge, 1
 	local pos = ply:GetPos()
-	for _, mate in ipairs( player.GetAll() ) do
-		if IsValid( mate ) and mate ~= ply and mate:Alive() and mate:Team() == ply:Team()
-			and not ( mate.InVehicle and mate:InVehicle() ) then
-			local dist = pos:Distance( mate:GetPos() )
+	local now = CurTime()
+	local skip = state and state.healSkip
+	local crowdR2 = HEAL_CROWD_RADIUS * HEAL_CROWD_RADIUS
+	for _, entry in ipairs( mates ) do
+		local mate = entry.ply
+		if mate ~= ply and not ( mate.InVehicle and mate:InVehicle() )
+			and not ( skip and ( skip[ mate ] or 0 ) > now ) then
+			local dist = pos:Distance( entry.pos )
 			if dist <= range then
-				local maxHp = mate.GetMaxHealth and mate:GetMaxHealth() or 100
-				local frac = ( mate.Health and mate:Health() or maxHp ) / math.max( maxHp, 1 )
-				if frac < bestFrac then
-					best, bestFrac = mate, frac
+				local frac = healthFraction( mate )
+				if frac < 0.82 and not CON.Bots.HealClaimedByOther( mate, ply ) then
+					local crowd = 0
+					for _, other in ipairs( mates ) do
+						if other.ply ~= mate and other.ply ~= ply and dist2( other.pos, entry.pos ) < crowdR2 then
+							crowd = crowd + 1
+						end
+					end
+					if crowd < 2 or frac < 0.3 then
+						local score = frac + ( dist / math.max( range, 1 ) ) * 0.3
+						if score < bestScore then
+							best, bestScore, bestFrac = mate, score, frac
+						end
+					end
 				end
 			end
 		end
 	end
-	return best
+	return best, bestFrac
+end
+
+-- Where a medic stands to heal (build 248). Not between the patient and
+-- the enemy, and not on top of him: beside him, at the kit's reach, on the
+-- side the medic comes from, a little behind his shoulder. The patient's
+-- facing is his bot target when he has one, else his eye direction. A side
+-- slot inside a wall falls back to the other side, then behind him.
+local HEAL_STANDOFF = { weapon_medkit = 38, contention_medkit = 110 }
+CON.Bots.HEAL_SLOT_RADIUS = 22
+function CON.Bots.HealSlot( ply, patient, medWep )
+	local base = patient:GetPos()
+	local standoff = HEAL_STANDOFF[ medWep ] or 60
+	local fx, fy
+	local patientState = CON.Bots.bots[ patient ]
+	if patientState and IsValid( patientState.target ) then
+		local tp = targetPosition( patientState.target )
+		fx, fy = tp.x - base.x, tp.y - base.y
+	elseif patient.EyeAngles then
+		local fwd = patient:EyeAngles():Forward()
+		fx, fy = fwd.x, fwd.y
+	end
+	local from = ply:GetPos()
+	if not fx or fx * fx + fy * fy < 0.01 then
+		-- Unknown facing: treat the medic's approach line as "behind".
+		fx, fy = base.x - from.x, base.y - from.y
+		if fx * fx + fy * fy < 0.01 then return base end
+	end
+	local flen = math.sqrt( fx * fx + fy * fy )
+	fx, fy = fx / flen, fy / flen
+	local sx, sy = -fy, fx
+	if sx * ( from.x - base.x ) + sy * ( from.y - base.y ) < 0 then sx, sy = -sx, -sy end
+	local function slot( side, back )
+		return Vector( base.x + sx * side * standoff - fx * standoff * back,
+			base.y + sy * side * standoff - fy * standoff * back, base.z )
+	end
+	local function clear( spot )
+		if not ( util and util.TraceLine and MASK_SOLID_BRUSHONLY ) then return true end
+		local tr = util.TraceLine( {
+			start = base + Vector( 0, 0, 36 ),
+			endpos = spot + Vector( 0, 0, 36 ),
+			mask = MASK_SOLID_BRUSHONLY,
+		} )
+		return not tr.Hit
+	end
+	for _, choice in ipairs( { { 0.95, 0.3 }, { -0.95, 0.3 }, { 0, 1 } } ) do
+		local spot = slot( choice[ 1 ], choice[ 2 ] )
+		if clear( spot ) then return spot end
+	end
+	return base
 end
 
 local function findDamagedWeldTarget( ply, range )
@@ -1898,9 +2346,21 @@ function CON.Bots.UpdateGadgets( ply, state )
 		end
 		if validBeam then
 			if ply.SelectWeapon then ply:SelectWeapon( state.kitWeapon ) end
-			state.kitMoveTarget = beamTarget:GetPos()
+			if state.kitAction == "heal_beam" and beamTarget ~= ply then
+				CON.Bots.ClaimHeal( beamTarget, ply )
+				state.kitMoveTarget = CON.Bots.HealSlot( ply, beamTarget, state.kitWeapon )
+			else
+				state.kitMoveTarget = beamTarget:GetPos()
+			end
 			state.kitAimPos = beamTarget.WorldSpaceCenter and beamTarget:WorldSpaceCenter() or ( beamTarget:GetPos() + Vector( 0, 0, 36 ) )
 			return
+		end
+		-- A heal that never raised the patient's health puts him on a short
+		-- cooldown for this medic.
+		if state.kitAction == "heal_beam" and IsValid( beamTarget ) and beamTarget ~= ply
+			and state.kitHpStart and beamTarget.Health and beamTarget:Health() <= state.kitHpStart then
+			state.healSkip = state.healSkip or {}
+			state.healSkip[ beamTarget ] = now + HEAL_SKIP_SECONDS
 		end
 		clearKitState( state )
 		selectBestCombatWeapon( ply, target )
@@ -1917,15 +2377,21 @@ function CON.Bots.UpdateGadgets( ply, state )
 	-- Continuous reactive checks (medic, welder, stimulant, low-ammo callout)
 	if not closeThreat and ( ply:HasWeapon( "weapon_medkit" ) or ply:HasWeapon( "contention_medkit" ) ) then
 		local medWep = ply:HasWeapon( "weapon_medkit" ) and "weapon_medkit" or "contention_medkit"
-		local patient = findWoundedTeammate( ply, 300 )
+		local patient, patientFrac = findWoundedTeammate( ply, 420, state )
 		local charged = medkitCharged( ply, medWep, patient )
-		if IsValid( patient ) and charged then
+		-- A medic in a firefight keeps shooting unless the patient is in
+		-- real trouble.
+		local busy = IsValid( target ) and patientFrac > 0.4
+		if IsValid( patient ) and charged and not busy then
 			if startKitUse( ply, state, medWep, "heal_beam", 6.0, {
 				target = patient,
-				moveTarget = patient:GetPos(),
+				moveTarget = CON.Bots.HealSlot( ply, patient, medWep ),
 				reach = HEAL_REACH[ medWep ],
 				aimPos = patient.WorldSpaceCenter and patient:WorldSpaceCenter() or ( patient:GetPos() + Vector( 0, 0, 40 ) ),
 			} ) then
+				CON.Bots.ClaimHeal( patient, ply )
+				state.kitHpStart = patient.Health and patient:Health() or nil
+				state.kitSlotRadius = CON.Bots.HEAL_SLOT_RADIUS
 				if CON.VoiceEvent then CON.VoiceEvent( ply, "heal" ) end
 				CON.Bots.Callout( ply, "heal", "Healing " .. ( patient.Nick and patient:Nick() or "teammate" ) .. "!", true )
 				return
@@ -2157,6 +2623,183 @@ local function tryOpenDoor( ply, state, dir )
 	door:Use( ply, ply, USE_ON, 0 )
 end
 
+-- Combat senses (build 248 liveliness) --------------------------------------
+-- Reaction time: a bot that sees an enemy after more than a second without
+-- one waits REACTION_* seconds before the first shot, the way a player needs
+-- a moment to aim; switching between two visible enemies has no delay.
+-- Aim error: the drive aims at a point up to aimSpread units off the
+-- target's center, re-rolled every 0.35-0.75 s. Snipers are steadier,
+-- bots under fire shakier, crouched bots steadier.
+local REACTION_MIN, REACTION_MAX = 0.15, 0.35
+local SNIPER_REACTION_MIN, SNIPER_REACTION_MAX = 0.35, 0.6
+function CON.Bots.UpdateCombatSense( ply, state, prevTarget, now )
+	if IsValid( state.target ) then
+		if not IsValid( prevTarget ) and now - ( state.lastSeenAt or -math.huge ) > 1 then
+			state.reactUntil = now + ( state.isSniper
+				and math.Rand( SNIPER_REACTION_MIN, SNIPER_REACTION_MAX )
+				or math.Rand( REACTION_MIN, REACTION_MAX ) )
+		end
+		state.lastSeenAt = now
+	end
+	if now >= ( state.nextAimErrAt or 0 ) then
+		state.nextAimErrAt = now + math.Rand( 0.35, 0.75 )
+		state.aimErrX = math.Rand( -1, 1 )
+		state.aimErrY = math.Rand( -1, 1 )
+	end
+	local spread = state.isSniper and 5 or 13
+	if now < ( state.underFireUntil or 0 ) then spread = spread * 1.5 end
+	if ply.Crouching and ply:Crouching() then spread = spread * 0.7 end
+	state.aimSpread = spread
+end
+
+-- Where to look without a target (build 248 liveliness):
+--  * toward the last known threat while it is fresh (an enemy that ducked
+--    out of sight, a shooter that hit the bot or a nearby teammate);
+--  * holding at the end of a route, scan: defenders and patrols look out
+--    from the objective, attackers and snipers look toward it, and the
+--    heading changes every 1.6-3.4 s;
+--  * walking, glance to one side now and then. Movement is converted into
+--    the view frame by the drive, so a glance does not bend the walk.
+function CON.Bots.UpdateLook( ply, state, now )
+	state.lookPos = nil
+	if IsValid( state.target ) then return end
+	local pos = ply:GetPos()
+	local eye = ply.EyePos and ply:EyePos() or pos
+	if state.lastThreatPos and now < ( state.lastThreatUntil or 0 ) then
+		state.lookPos = state.lastThreatPos
+		return
+	end
+	local path = state.path
+	local holding = path and #path > 0 and ( state.pathAt or 1 ) >= #path
+		and dist2( pos, path[ #path ] ) < 110 * 110
+	if holding then
+		if now >= ( state.nextScanAt or 0 ) or not state.scanYaw then
+			state.nextScanAt = now + math.Rand( 1.6, 3.4 )
+			local cp = state.goalEnt
+			local baseYaw, spread = ( state.aimAng and state.aimAng.yaw ) or 0, 90
+			if IsValid( cp ) then
+				local c = cp:GetPos()
+				local outward = not state.isSniper
+					and ( state.tacticalRole == "defend" or state.tacticalRole == "patrol" )
+				local dx, dy = c.x - pos.x, c.y - pos.y
+				if outward then dx, dy = -dx, -dy end
+				if dx * dx + dy * dy > 900 then
+					baseYaw = math.deg( math.atan2( dy, dx ) )
+					spread = state.isSniper and 25 or 70
+				end
+			end
+			state.scanYaw = baseYaw + math.Rand( -spread, spread )
+		end
+		local r = math.rad( state.scanYaw )
+		state.lookPos = Vector( eye.x + math.cos( r ) * 600, eye.y + math.sin( r ) * 600, eye.z - 8 )
+		return
+	end
+	state.scanYaw = nil
+	if now >= ( state.nextGlanceAt or 0 ) then
+		state.nextGlanceAt = now + math.Rand( 3.5, 7 )
+		state.glanceYaw = ( math.random( 2 ) == 1 and 1 or -1 ) * math.Rand( 35, 75 )
+		state.glanceUntil = now + math.Rand( 0.5, 0.9 )
+	end
+end
+
+-- Grenade evasion (build 248 tactics): a live frag within
+-- GRENADE_EVADE_RADIUS sends the bot sprinting directly away for a moment.
+-- The shared NPC list already contains npc_grenade_frag, so this costs no
+-- extra entity search.
+local GRENADE_EVADE_RADIUS = 320
+function CON.Bots.UpdateGrenadeEvasion( ply, state, now )
+	local pos = ply:GetPos()
+	local ex, ey, found = 0, 0, false
+	local r2 = GRENADE_EVADE_RADIUS * GRENADE_EVADE_RADIUS
+	for _, ent in ipairs( CON.Bots.NPCList() ) do
+		if IsValid( ent ) and ent.GetClass and ent:GetClass() == "npc_grenade_frag" then
+			local gp = ent:GetPos()
+			local dx, dy = pos.x - gp.x, pos.y - gp.y
+			local d2 = dx * dx + dy * dy
+			if d2 < r2 and math.abs( gp.z - pos.z ) < 140 then
+				local d = math.sqrt( d2 )
+				if d < 1 then dx, dy, d = 1, 0, 1 end
+				local w = 1.2 - d / GRENADE_EVADE_RADIUS
+				ex, ey, found = ex + dx / d * w, ey + dy / d * w, true
+			end
+		end
+	end
+	if not found then return false end
+	local len = math.sqrt( ex * ex + ey * ey )
+	if len < 0.01 then ex, ey, len = 1, 0, 1 end
+	state.evadeVec = Vector( ex / len, ey / len, 0 )
+	state.evadeUntil = now + 0.9
+	return true
+end
+
+-- Falling back to a medic (build 248 tactics): a bot below 40% health with
+-- no enemy in sight and no medical kit of its own walks to the nearest
+-- teammate carrying one (within SEEK_MEDIC_RANGE) and waits beside him; the
+-- medic's own search then picks him up. It gives up when healed to 75%,
+-- when an enemy appears, when the medic dies, or after 15 seconds.
+local SEEK_MEDIC_RANGE = 1400
+local function carriesMedkit( ent )
+	return ent.HasWeapon and ( ent:HasWeapon( "weapon_medkit" ) or ent:HasWeapon( "contention_medkit" ) )
+end
+function CON.Bots.UpdateMedicSeek( ply, state, now )
+	local frac = healthFraction( ply )
+	local seek = state.seekMedic
+	if seek then
+		if not IsValid( seek ) or ( seek.Alive and not seek:Alive() ) or frac >= 0.75
+			or IsValid( state.target ) or now >= ( state.seekMedicUntil or 0 ) then
+			state.seekMedic = nil
+		end
+		return state.seekMedic
+	end
+	if frac >= 0.4 or IsValid( state.target ) or carriesMedkit( ply )
+		or now < ( state.nextMedicSeekAt or 0 ) then
+		return nil
+	end
+	state.nextMedicSeekAt = now + 3
+	local pos = ply:GetPos()
+	local best, bestD2 = nil, SEEK_MEDIC_RANGE * SEEK_MEDIC_RANGE
+	for _, entry in ipairs( CON.Bots.TeamSnapshot( ply:Team() ) ) do
+		local mate = entry.ply
+		if mate ~= ply and carriesMedkit( mate ) and not ( mate.InVehicle and mate:InVehicle() ) then
+			local d2 = dist2( pos, entry.pos )
+			if d2 < bestD2 then best, bestD2 = mate, d2 end
+		end
+	end
+	if best then
+		state.seekMedic = best
+		state.seekMedicUntil = now + 15
+		if CON.VoiceEvent then CON.VoiceEvent( ply, "needmedic" ) end
+	end
+	return state.seekMedic
+end
+
+-- Route toward the medic through a stand-in goal that only moves when the
+-- medic has moved SEEK_GOAL_SLACK units, so the A* route is not rebuilt on
+-- every think while he walks around.
+local SEEK_GOAL_SLACK = 160
+local SEEK_WAIT_RADIUS = 150
+local function routeToMedic( ply, state, medic )
+	local mp = medic:GetPos()
+	if dist2( ply:GetPos(), mp ) < SEEK_WAIT_RADIUS * SEEK_WAIT_RADIUS then
+		state.path, state.pathIdent = nil, nil
+		return
+	end
+	local proxy = state.seekProxy
+	if not proxy then
+		proxy = {
+			IsValid = function() return true end,
+			GetPos = function( self ) return self.pos end,
+			GetNWInt = function( _, _, default ) return default end,
+			GetNWFloat = function( _, _, default ) return default end,
+		}
+		state.seekProxy = proxy
+	end
+	if not proxy.pos or dist2( proxy.pos, mp ) > SEEK_GOAL_SLACK * SEEK_GOAL_SLACK then
+		proxy.pos = mp
+	end
+	CON.Bots.UpdatePath( ply, state, proxy )
+end
+
 function CON.Bots.UpdateBehavior( ply, state )
 	if not ply:Alive() then
 		state.target = nil
@@ -2174,6 +2817,9 @@ function CON.Bots.UpdateBehavior( ply, state )
 		state.nextDoorScan, state.doorUseAt, state.doorUseDoor, state.blockingDoor = nil, nil, nil, nil
 		state.stuckSince, state.stuckYaw, state.stuckAnchor, state.stuckGoal = nil, nil, nil, nil
 		state.stuckCount = 0
+		state.seekMedic, state.lookPos, state.personalSpace = nil, nil, nil
+		state.evadeVec, state.evadeUntil, state.reactUntil = nil, nil, nil
+		state.healSkip, state.scanYaw = nil, nil
 		CON.Bots.TryQueueElite( ply )
 		if CON.BotVehicles then CON.BotVehicles.Reset( ply, state ) end
 		return
@@ -2199,10 +2845,19 @@ function CON.Bots.UpdateBehavior( ply, state )
 	state.tacticalRole = role
 	CON.Bots.UpdateTacticalGoal( ply, state )
 	if CON.BotVehicles and CON.BotVehicles.Update( ply, state ) then return end
-	CON.Bots.UpdatePath( ply, state )
+	local now = CurTime()
+	local medic = CON.Bots.UpdateMedicSeek( ply, state, now )
+	if IsValid( medic ) then
+		routeToMedic( ply, state, medic )
+	else
+		CON.Bots.UpdatePath( ply, state )
+	end
 
 	local prevTarget = state.target
 	state.target = CON.Bots.FindTarget( ply )
+	CON.Bots.UpdateCombatSense( ply, state, prevTarget, now )
+	CON.Bots.UpdateGrenadeEvasion( ply, state, now )
+	state.personalSpace = CON.Bots.PersonalSpace( ply, state )
 	if IsValid( state.target ) and state.target ~= prevTarget then
 		state.lastThreatPos = targetPosition( state.target )
 		state.lastThreatUntil = CurTime() + 4
@@ -2216,9 +2871,11 @@ function CON.Bots.UpdateBehavior( ply, state )
 	end
 
 	CON.Bots.UpdateGadgets( ply, state )
+	CON.Bots.UpdateLook( ply, state, now )
 end
 
 -- Damage reaction & ambush awareness ----------------------------------------
+local THREAT_SHARE_RADIUS = 800
 hook.Add( "PostEntityTakeDamage", "contention_bot_damage_react", function( victim, dmg, took )
 	if not took or not IsValid( victim ) or not victim:IsPlayer() then return end
 	local state = CON.Bots.bots[ victim ]
@@ -2237,6 +2894,25 @@ hook.Add( "PostEntityTakeDamage", "contention_bot_damage_react", function( victi
 			state.aimAng = ang
 			victim:SetEyeAngles( ang )
 		end
+		-- Threat sharing (build 248): bot teammates nearby with nothing to
+		-- shoot turn toward the shooter too, the way a squad reacts to one
+		-- member taking fire.
+		local now = CurTime()
+		if now >= ( state.nextThreatShare or 0 ) then
+			state.nextThreatShare = now + 0.75
+			local vpos = victim:GetPos()
+			local teamId = victim:Team()
+			for other, otherState in pairs( CON.Bots.bots ) do
+				if other ~= victim and IsValid( other ) and other:Team() == teamId and other:Alive()
+					and not IsValid( otherState.target )
+					and dist2( other:GetPos(), vpos ) < THREAT_SHARE_RADIUS * THREAT_SHARE_RADIUS then
+					otherState.lastThreatPos = tPos
+					otherState.lastThreatUntil = math.max( otherState.lastThreatUntil or 0, now + 3 )
+				end
+			end
+		end
+		-- A sniper hit on his perch relocates.
+		CON.Bots.BurnPerch( victim, state )
 	end
 
 	local maxHp = victim.GetMaxHealth and victim:GetMaxHealth() or 100
@@ -2366,19 +3042,41 @@ function CON.Bots.Drive( ply, cmd )
 		local tEnt = state.target
 		tPos = targetPosition( tEnt )
 		dirAng = ( tPos - eye ):Angle()
+		-- Aim error (build 248 liveliness): a small offset of about
+		-- aimSpread units around the target, re-rolled by the behavior think.
+		-- It is a distance in the world, not an angle, so close shots wobble
+		-- visibly and long shots still land near the chest.
+		if state.aimErrX then
+			local d = math.max( eye:Distance( tPos ), 64 )
+			local spread = state.aimSpread or 12
+			dirAng = Angle( dirAng.pitch + math.deg( math.atan( state.aimErrY * spread * 0.6 / d ) ),
+				dirAng.yaw + math.deg( math.atan( state.aimErrX * spread / d ) ), 0 )
+		end
 		if eye:Distance( tPos ) < 500 then
 			state.aimAng = dirAng
 		else
 			state.aimAng = LerpAngle( dtAim, state.aimAng, dirAng )
 		end
 	else
-		if state.path and state.pathAt <= #state.path and not arrived then
+		-- No target: look where the behavior think says (the last threat,
+		-- or a scan of the approaches when holding), else along the route
+		-- with an occasional glance to the side. Turns are slower than
+		-- combat snaps.
+		local lookRate = dtAim
+		if state.lookPos then
+			dirAng = ( state.lookPos - eye ):Angle()
+			lookRate = 0.2
+		elseif state.path and state.pathAt <= #state.path and not arrived then
 			local wp = state.path[ state.pathAt ]
 			dirAng = ( wp - eye ):Angle()
+			if state.glanceYaw and CurTime() < ( state.glanceUntil or 0 ) then
+				dirAng = Angle( 0, dirAng.yaw + state.glanceYaw, 0 )
+				lookRate = 0.2
+			end
 		else
 			dirAng = state.aimAng
 		end
-		state.aimAng = LerpAngle( dtAim, state.aimAng, dirAng )
+		state.aimAng = LerpAngle( lookRate, state.aimAng, dirAng )
 	end
 	cmd:SetViewAngles( state.aimAng )
 	ply:SetEyeAngles( state.aimAng )
@@ -2399,7 +3097,9 @@ function CON.Bots.Drive( ply, cmd )
 		-- looser cone.
 		local yawCone, pitchCone = 12, 10
 		if state.isSniper then yawCone, pitchCone = 4, 4 end
-		if dYaw < yawCone and dPitch < pitchCone and distToTarget < maxRange and CON.Bots.CachedSee( ply, state, state.target, tPos ) then
+		-- Reaction time: a fresh contact is not shot at before reactUntil.
+		local reacted = CurTime() >= ( state.reactUntil or 0 )
+		if reacted and dYaw < yawCone and dPitch < pitchCone and distToTarget < maxRange and CON.Bots.CachedSee( ply, state, state.target, tPos ) then
 			wantFire = true
 			if state.tacticalReady then
 				wantCrouch = CON.Bots.ShouldCrouch( state, CurTime(), distToTarget, arrived )
@@ -2417,7 +3117,7 @@ function CON.Bots.Drive( ply, cmd )
 		jumpLeg = ( state.pathJumps and state.pathJumps[ state.pathAt ] ) or false
 	end
 	if state.kitMoveTarget and ( state.kitAction == "heal_beam" or state.kitAction == "weld_beam" ) then
-		if pos:Distance( state.kitMoveTarget ) > ( state.kitReach or 145 ) then
+		if pos:Distance( state.kitMoveTarget ) > ( state.kitSlotRadius or state.kitReach or 145 ) then
 			moveTarget = state.kitMoveTarget
 			arrived = false
 		else
@@ -2435,6 +3135,42 @@ function CON.Bots.Drive( ply, cmd )
 		else
 			if pos:Distance( moveTarget ) < 76 then
 				advanceWaypoint()
+			end
+		end
+
+		-- Corner cutting (build 248 movement): every SMOOTH_INTERVAL the bot
+		-- checks whether it can walk straight to the waypoint after the
+		-- current one: same floor, no wall at chest height, ground under the
+		-- midpoint. If so it skips the current waypoint. Routes through wide
+		-- areas stop zig-zagging between area centers.
+		local nowSmooth = CurTime()
+		local nextIdx = state.pathAt + 1
+		local nextPoint = state.path[ nextIdx ]
+		if nextPoint and not jumpLeg and nowSmooth >= ( state.nextSmoothAt or 0 )
+			and not ( state.pathJumps and state.pathJumps[ nextIdx ] )
+			and util and util.TraceLine and MASK_SOLID_BRUSHONLY then
+			state.nextSmoothAt = nowSmooth + 0.3
+			local dzA, dzB = math.abs( moveTarget.z - pos.z ), math.abs( nextPoint.z - pos.z )
+			local fx, fy = nextPoint.x - pos.x, nextPoint.y - pos.y
+			if dzA < 20 and dzB < 20 and fx * fx + fy * fy < 640 * 640 then
+				local mask = MASK_PLAYERSOLID_BRUSHONLY or MASK_SOLID_BRUSHONLY
+				local wall = util.TraceLine( {
+					start = pos + Vector( 0, 0, 36 ),
+					endpos = nextPoint + Vector( 0, 0, 36 ),
+					filter = ply,
+					mask = mask,
+				} )
+				if not wall.Hit then
+					local mid = Vector( ( pos.x + nextPoint.x ) * 0.5, ( pos.y + nextPoint.y ) * 0.5,
+						( pos.z + nextPoint.z ) * 0.5 )
+					local floor = util.TraceLine( {
+						start = mid + Vector( 0, 0, 24 ),
+						endpos = mid - Vector( 0, 0, 56 ),
+						filter = ply,
+						mask = mask,
+					} )
+					if floor.Hit then advanceWaypoint() end
+				end
 			end
 		end
 	end
@@ -2501,9 +3237,33 @@ function CON.Bots.Drive( ply, cmd )
 		moveTarget = nil
 		if IN_DUCK and ply:OnGround() and wantFire then wantCrouch = true end
 	end
+	-- A sniper waiting on his perch stays low between shots.
+	if state.isSniper and arrived and state.perchPos and not state.fireKit and not IsValid( state.target )
+		and dist2( pos, state.perchPos ) < 90 * 90 then
+		wantCrouch = true
+	end
 
-	if ( moveTarget and not arrived ) or combatVector then
+	-- Grenade evasion overrides everything else for its short window. The
+	-- personal space push (separation and line of fire) is blended into any
+	-- walk, and on its own it nudges a standing bot out of a huddle.
+	local nowMove = CurTime()
+	local evade = ( state.evadeVec and nowMove < ( state.evadeUntil or 0 ) ) and state.evadeVec or nil
+	local space = state.personalSpace
+	if state.fireKit and state.kitAction ~= "heal_beam" and state.kitAction ~= "weld_beam" then space = nil end
+	local walking = moveTarget and not arrived
+	-- A standing bot only moves for a real push (a teammate closer than about
+	-- 55 units, or a firing lane), so neighbours on a defensive ring do not
+	-- jitter in and out of their slots.
+	if space and not walking and not combatVector and space:Length() < 0.3 then space = nil end
+	if evade then
+		local view = Angle( 0, math.NormalizeAngle( state.aimAng.yaw ), 0 )
+		local speed = ply:GetRunSpeed() or 400
+		cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
+		cmd:SetForwardMove( evade:Dot( view:Forward() ) * speed )
+		cmd:SetSideMove( evade:Dot( view:Right() ) * speed )
+	elseif walking or combatVector or space then
 		local desired = combatVector
+		local idleNudge = not walking and not combatVector
 		if moveTarget and not arrived then
 			local doorDir = Vector( moveTarget.x - pos.x, moveTarget.y - pos.y, 0 )
 			if doorDir:LengthSqr() < 0.01 then
@@ -2513,7 +3273,11 @@ function CON.Bots.Drive( ply, cmd )
 			end
 			tryOpenDoor( ply, state, doorDir )
 
-			cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
+			-- Sprint only when not shooting: a running bot strafes and aims
+			-- like a player instead of sprinting through a firefight.
+			if not wantFire then
+				cmd:SetButtons( bit.bor( cmd:GetButtons(), IN_SPEED ) )
+			end
 
 			if jumpLeg and ply:OnGround() and CurTime() > ( state.jumpCd or 0 ) then
 				local jdx, jdy = moveTarget.x - pos.x, moveTarget.y - pos.y
@@ -2590,8 +3354,17 @@ function CON.Bots.Drive( ply, cmd )
 			end
 		end
 
+		if space then
+			if desired then
+				desired = ( desired + space * 0.9 ):GetNormalized()
+			else
+				desired = space:GetNormalized()
+			end
+		end
+
 		local view = Angle( 0, math.NormalizeAngle( state.aimAng.yaw ), 0 )
 		local speed = ply:GetRunSpeed() or 400
+		if idleNudge then speed = speed * 0.45 end
 		cmd:SetForwardMove( desired:Dot( view:Forward() ) * speed )
 		cmd:SetSideMove( desired:Dot( view:Right() ) * speed )
 	end
@@ -2734,7 +3507,13 @@ hook.Add( "Think", "contention_botthink", function()
 			CON.Bots.bots[ bot ] = nil
 		else
 			if now >= state.nextThink then
-				state.nextThink = now + 0.25
+				-- Adaptive think rate (build 248 performance): a bot with no
+				-- target, no fresh threat, no gadget in hand and no grenade to
+				-- dodge thinks every 0.33 s instead of every 0.25 s. Damage
+				-- still pulls the next think forward at once.
+				local calm = not IsValid( state.target ) and now >= ( state.lastThreatUntil or 0 )
+					and not state.fireKit and now >= ( state.evadeUntil or 0 )
+				state.nextThink = now + ( calm and 0.33 or 0.25 )
 				local profileStarted = botProfileClock()
 				CON.Bots.UpdateBehavior( bot, state )
 				recordBotProfile( "behavior", profileStarted )
