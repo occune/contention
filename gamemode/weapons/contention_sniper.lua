@@ -352,6 +352,30 @@ function SWEP:GetLaserTrace( aimDir )
 	} )
 end
 
+-- The blueblackflash dot sprite ignores the depth buffer, so a dot on the far
+-- side of a wall shows through it. Trace from the current view to a point
+-- lifted just off the hit surface; any map brush in between hides the dot.
+local DOT_VIS_LIFT = 2
+
+function SWEP:IsLaserDotVisible( trace )
+	if not EyePos then return true end
+	local eye = EyePos()
+	local hitPos = trace.HitPos
+	local lift = trace.HitNormal
+	if not lift or ( lift.x == 0 and lift.y == 0 and lift.z == 0 ) then
+		local toEye = eye - hitPos
+		local len = toEye:Length()
+		if len <= DOT_VIS_LIFT then return true end
+		lift = toEye * ( 1 / len )
+	end
+	local vis = util.TraceLine( {
+		start = eye,
+		endpos = hitPos + lift * DOT_VIS_LIFT,
+		mask = MASK_SOLID_BRUSHONLY,
+	} )
+	return not vis or not vis.Hit
+end
+
 local function drawLaser( wep, muzzle, trace )
 	laserBeamMat = laserBeamMat or Material( wep.LaserBeamMaterial )
 	laserDotMat = laserDotMat or Material( wep.LaserDotMaterial )
@@ -359,7 +383,7 @@ local function drawLaser( wep, muzzle, trace )
 	render.SetMaterial( laserBeamMat )
 	render.DrawBeam( muzzle, trace.HitPos, wep.LaserBeamWidth, 0, 1,
 		Color( beamColor.r, beamColor.g, beamColor.b, 255 ) )
-	if trace.Hit then
+	if trace.Hit and wep:IsLaserDotVisible( trace ) then
 		render.SetMaterial( laserDotMat )
 		render.DrawSprite( trace.HitPos, wep.LaserDotSize, wep.LaserDotSize, Color( 255, 255, 255, 255 ) )
 	end
@@ -416,7 +440,7 @@ function SWEP:DrawFirstPersonLaserDotHUD()
 	local aimDir = self.laserAimDir
 	if not aimDir then return end
 	local trace = self:GetLaserTrace( aimDir )
-	if not trace or not trace.Hit then return end
+	if not trace or not trace.Hit or not self:IsLaserDotVisible( trace ) then return end
 	local target = trace.HitPos:ToScreen()
 	if not target or not target.x or not target.y then return end
 
@@ -437,14 +461,21 @@ hook.Add( "PostDrawTranslucentRenderables", "contention_sniper_lasers", function
 	end
 end )
 
+-- SWEP:DrawHUD runs after every HUDPaint hook, so a scope mask drawn there
+-- painted over the whole Contention HUD. The scope draws from
+-- HUDPaintBackground instead, beneath the HUD. DrawHUD keeps only the
+-- unscoped dot that covers a widening FOV.
 function SWEP:DrawHUD()
-	local scoped = ( self.zoomLevel or 0 ) > 0
-	-- Draw before the scope mask so the black ring clips the dot, and keep
-	-- it up while the world beam waits for a widening FOV.
-	if scoped or ( self.laserResumeAt or 0 ) > CurTime() then
+	if ( self.zoomLevel or 0 ) > 0 then return end
+	if ( self.laserResumeAt or 0 ) > CurTime() then
 		self:DrawFirstPersonLaserDotHUD()
 	end
-	if not scoped then return end
+end
+
+function SWEP:DrawScopeOverlay()
+	if ( self.zoomLevel or 0 ) <= 0 then return end
+	-- Draw before the scope mask so the black ring clips the dot.
+	self:DrawFirstPersonLaserDotHUD()
 
 	local w, h = ScrW(), ScrH()
 	local cx, cy = w / 2, h / 2
@@ -471,5 +502,14 @@ function SWEP:DrawHUD()
 	surface.DrawLine( cx, cy + 12, cx, cy + radius )
 	surface.DrawRect( cx - 1, cy - 1, 2, 2 )
 end
+
+hook.Add( "HUDPaintBackground", "contention_sniper_scope", function()
+	local lp = LocalPlayer()
+	if not IsValid( lp ) or not lp:Alive() then return end
+	local wep = lp:GetActiveWeapon()
+	if IsValid( wep ) and wep.DrawScopeOverlay then
+		wep:DrawScopeOverlay()
+	end
+end )
 
 end -- CLIENT

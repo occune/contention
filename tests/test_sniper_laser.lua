@@ -8,6 +8,7 @@ function AddCSLuaFile() end
 function IsValid( ent ) return ent ~= nil end
 function math.Clamp( value, low, high ) return math.max( low, math.min( high, value ) ) end
 MASK_SHOT = 1
+MASK_SOLID_BRUSHONLY = 2
 
 local renderHooks = {}
 hook = { Add = function( name, id, fn ) renderHooks[ name .. "/" .. id ] = fn end }
@@ -22,6 +23,7 @@ function vec:Distance( other )
 	local dx, dy, dz = self.x - other.x, self.y - other.y, self.z - other.z
 	return math.sqrt( dx * dx + dy * dy + dz * dz )
 end
+function vec:Length() return math.sqrt( self.x * self.x + self.y * self.y + self.z * self.z ) end
 function vec:Angle()
 	local z = math.max( -1, math.min( 1, self.z ) )
 	return Angle( -math.deg( math.asin( z ) ), math.deg( math.atan2( self.y, self.x ) ), 0 )
@@ -72,9 +74,18 @@ function Color( r, g, b, a ) return { r = r, g = g, b = b, a = a } end
 local now = 0
 function CurTime() return now end
 
-local traceArgs
+-- Laser traces use MASK_SHOT. Dot visibility traces use brush-only
+-- geometry from the view; wallBetween makes a map brush block that view.
+local traceArgs, visArgs
+local wallBetween = false
+local viewPos = Vector( 0, 0, 0 )
+function EyePos() return viewPos end
 util = {
 	TraceLine = function( args )
+		if args.mask == MASK_SOLID_BRUSHONLY then
+			visArgs = args
+			return { Hit = wallBetween, HitPos = args.endpos }
+		end
 		traceArgs = args
 		return { Hit = true, HitPos = args.endpos }
 	end,
@@ -327,6 +338,8 @@ assert( not beam and not dot,
 	"the scoped view does not draw the zoomed world laser" )
 clearHud()
 SWEP:DrawHUD()
+assert( not hudDotRect(), "the scoped dot is not drawn over the HUD from DrawHUD" )
+SWEP:DrawScopeOverlay()
 target = traceArgs.endpos:ToScreen()
 hudDot = hudDotRect()
 assert( hudDot, "the scoped view keeps the first-person laser dot" )
@@ -348,7 +361,7 @@ beam, dot = nil, nil
 SWEP:ViewModelDrawn( vm )
 assert( not beam and not dot, "the wide scope also uses only the dot" )
 clearHud()
-SWEP:DrawHUD()
+SWEP:DrawScopeOverlay()
 assert( hudDotRect() and not hudBeamLine(),
 	"the dot stays visible while zooming in, without a beam" )
 
@@ -434,5 +447,46 @@ assert( beam and dot, "the local laser still draws in third person" )
 beam, dot = nil, nil
 drawSniperLasers( true, false )
 assert( not beam and not dot, "depth passes skip the third-person laser" )
+
+-- The dot sprite ignores depth, so a map brush between the view and the
+-- dot must hide it. The beam itself is depth tested and still draws.
+viewPos = Vector( -500, -500, 0 )
+beam, dot, visArgs = nil, nil, nil
+wallBetween = true
+drawSniperLasers( false, false )
+assert( beam and not dot, "a wall between the view and the dot hides the dot" )
+assert( visArgs and nearVec( visArgs.start, viewPos ),
+	"dot visibility is traced from the current view" )
+wallBetween = false
+beam, dot = nil, nil
+drawSniperLasers( false, false )
+assert( beam and dot, "a clear line of sight shows the dot" )
+
+-- The visibility trace ends just off the hit surface so the surface the
+-- dot lies on does not block it.
+local normal = Vector( 0, 0, 1 )
+local oldTrace2 = util.TraceLine
+util.TraceLine = function( args )
+	if args.mask == MASK_SOLID_BRUSHONLY then visArgs = args; return { Hit = false } end
+	traceArgs = args
+	return { Hit = true, HitPos = args.endpos, HitNormal = normal }
+end
+beam, dot, visArgs = nil, nil, nil
+drawSniperLasers( false, false )
+assert( dot and nearVec( visArgs.endpos, traceArgs.endpos + normal * 2 ),
+	"the visibility trace stops just off the lit surface" )
+util.TraceLine = oldTrace2
+
+-- The scoped HUD dot uses the same check.
+function LocalPlayer() return ply end
+SWEP.zoomLevel = 2
+wallBetween = true
+clearHud()
+SWEP:DrawScopeOverlay()
+assert( not hudDotRect(), "a blocked dot is not drawn on the scope either" )
+wallBetween = false
+clearHud()
+SWEP:DrawScopeOverlay()
+assert( hudDotRect(), "an unblocked dot still draws on the scope" )
 
 print( "Combine sniper blue laser sight passed" )
